@@ -141,6 +141,11 @@ class Category(SoftDeleteModel):
 
     trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="categories")
     name = models.CharField(max_length=80)
+    # Drives ``ExpenseInput.is_food`` — the engine's alcohol-path gate (Pitfall 4): alcohol
+    # sub-splits are allowed only for food-type categories. ``default=False`` so the additive
+    # migration applies without prompting for an existing-rows default; per-trip seeding sets
+    # Food=True (Phase 3 Wave 3).
+    supports_alcohol = models.BooleanField(default=False)
 
     class Meta:
         indexes = [models.Index(fields=["trip"], name="idx_category_trip")]

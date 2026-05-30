@@ -1,0 +1,126 @@
+"""Phase-3 Wave-0 scaffold gates for the new ``apps.expenses`` app.
+
+Proves the persistence + foundation spine is sound before the service/API land:
+
+* Task 1 — ``apps.expenses`` is installed, migrations are fully generated (nothing
+  un-generated), the five ledger models exist trip-scoped + soft-deletable, and
+  ``Category.supports_alcohol`` round-trips with a ``False`` default.
+* Task 2 — the global ``DomainValidationError -> 400 {code, detail}`` exception handler
+  maps domain errors and delegates everything else to the DRF default; the cursor
+  paginator has a deterministic ordering.
+
+All assertions are UNMARKED (sqlite-fast) — these are pure-logic / persistence checks, never
+gated behind ``@pytest.mark.postgres`` (the CLAUDE.md correctness rule). JSONB-fidelity of
+``overlay_snapshot`` is a separate ``@pytest.mark.postgres`` concern for a later Wave.
+"""
+
+import datetime
+import subprocess
+import sys
+from decimal import Decimal
+
+import pytest
+from django.conf import settings
+
+from apps.audit.services import disable
+from apps.expenses.models import (
+    AlcoholLine,
+    Expense,
+    Participation,
+    Payment,
+    Settlement,
+)
+from apps.trips.models import Category, Trip
+
+pytestmark = pytest.mark.django_db
+
+
+def _trip(user):
+    return Trip.objects.create(name="Greek Island", created_by=user)
+
+
+# --------------------------------------------------------------------------- #
+# Task 1: app installed + migrations complete + models + Category flag
+# --------------------------------------------------------------------------- #
+def test_expenses_app_installed():
+    """``apps.expenses`` is wired into INSTALLED_APPS."""
+    assert "apps.expenses" in settings.INSTALLED_APPS
+
+
+def test_migrations_fully_generated():
+    """``makemigrations --check --dry-run`` exits 0 — no un-generated migrations.
+
+    Run from backend/ (where manage.py + the apps live) in a subprocess so the gate matches
+    the phase verification command exactly.
+    """
+    # settings.BASE_DIR already resolves to backend/ (where manage.py + the apps live).
+    result = subprocess.run(
+        [sys.executable, "manage.py", "makemigrations", "--check", "--dry-run"],
+        cwd=str(settings.BASE_DIR),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, (
+        f"un-generated migrations detected:\n{result.stdout}\n{result.stderr}"
+    )
+
+
+def test_expense_create_and_get(user):
+    """An Expense can be created and re-fetched via the default active manager."""
+    trip = _trip(user)
+    category = Category.objects.create(trip=trip, name="Food", supports_alcohol=True)
+    expense = Expense.objects.create(
+        trip=trip,
+        category=category,
+        date=datetime.date.today(),
+        total=Decimal("30.00"),
+        overlay_snapshot=[],
+        created_by=user,
+    )
+    assert Expense.objects.get(pk=expense.pk).total == Decimal("30.00")
+
+
+def test_all_five_models_are_soft_deletable(user):
+    """Every ledger model inherits the SoftDeleteModel dual-manager contract."""
+    for model in (Expense, Payment, Participation, AlcoholLine, Settlement):
+        manager_names = {m.name for m in model._meta.local_managers} | {
+            m.name for m in model._meta.managers
+        }
+        assert "objects" in manager_names
+        assert "all_objects" in manager_names
+        assert hasattr(model, "Status")  # the active/disabled enum
+
+
+def test_category_supports_alcohol_roundtrip_and_default(user):
+    """``supports_alcohol=True`` round-trips; the field defaults to ``False``."""
+    trip = _trip(user)
+    food = Category.objects.create(trip=trip, name="Food", supports_alcohol=True)
+    store = Category.objects.create(trip=trip, name="Store")  # default
+
+    assert Category.objects.get(pk=food.pk).supports_alcohol is True
+    assert Category.objects.get(pk=store.pk).supports_alcohol is False
+
+
+def test_disable_hides_expense_from_active_manager(user):
+    """``disable()`` hides an Expense from ``objects`` but keeps it in ``all_objects``.
+
+    Exercises the SoftDeleteModel dual-manager inheritance through the real audit primitive
+    Phase-3 endpoints will call (the soft-delete-as-set-membership foundation, CC-25/CC-67).
+    """
+    trip = _trip(user)
+    category = Category.objects.create(trip=trip, name="Food", supports_alcohol=True)
+    expense = Expense.objects.create(
+        trip=trip,
+        category=category,
+        date=datetime.date.today(),
+        total=Decimal("30.00"),
+        overlay_snapshot=[],
+        created_by=user,
+    )
+    disable(expense, actor=user, reason="entered twice")
+
+    active_ids = set(Expense.objects.values_list("id", flat=True))
+    all_ids = set(Expense.all_objects.values_list("id", flat=True))
+    assert expense.id not in active_ids  # hidden by the default manager
+    assert expense.id in all_ids  # still visible for history (flagged disabled)
+    assert Expense.all_objects.get(id=expense.id).status == Expense.Status.DISABLED

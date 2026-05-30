@@ -1,0 +1,171 @@
+"""Ledger models — the persistence layer the Phase-3 service maps to the pure engine.
+
+Five trip-scoped, soft-deletable models (:class:`apps.common.models.SoftDeleteModel`
+supplies ``status`` + the ``objects``/``all_objects`` dual managers — disabling flips
+``status`` to ``disabled`` via the audit service ``disable()``; nothing is hard-deleted):
+
+* :class:`Expense` — one bill: category, the user's ``date``, the ``total``, and the
+  per-expense ``overlay_snapshot`` frozen at creation (CC-23 — a later live ``settled_by``
+  change never rewrites historical balances).
+* :class:`Payment` / :class:`Participation` / :class:`AlcoholLine` — the child rows the
+  Wave-2 service mapper iterates as ``expense.payments.all()`` /
+  ``expense.participations.all()`` / ``expense.alcohol_lines.all()`` (the ``related_name``s
+  are load-bearing — 03-RESEARCH Pattern 1).
+* :class:`Settlement` — a direct payer→payer transfer (SETTLE-01), folded into balances
+  post-engine.
+
+MONEY (CLAUDE.md THE CRITICAL SECTION): every money field is
+``DecimalField(max_digits=12, decimal_places=2)`` (EUR major units) — NEVER ``FloatField``
+(the #1 banned antipattern); the DB itself then rejects over-precise EUR values. Decimal↔
+integer-minor-unit conversion is a Phase-3 service concern via ``domain.money`` — this layer
+only stores Decimals. ``AlcoholLine.qty`` is a ``DecimalField`` (litres or count), NOT
+integer/float — the engine's ``AlcoholLineInput.qty`` is ``Decimal`` (CC-47b).
+
+``AlcoholLine.kind`` values are exactly ``"volume"``/``"item"`` to match ``AlcoholMode`` in
+``domain/types.py`` (the service maps ``kind`` → ``AlcoholMode`` by string equality).
+"""
+
+from django.conf import settings
+from django.db import models
+
+from apps.common.models import SoftDeleteModel
+from apps.trips.models import Trip
+
+
+class Expense(SoftDeleteModel):
+    """One shared bill (EXP-01). Trip-scoped + soft-deletable."""
+
+    trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="expenses")
+    category = models.ForeignKey(
+        "trips.Category", on_delete=models.PROTECT, related_name="expenses"
+    )
+    # The user's bill date (A7 — distinct from the server ``created_at`` audit timestamp).
+    date = models.DateField()
+    total = models.DecimalField(max_digits=12, decimal_places=2)  # EUR major units (never float)
+    # [[person_id, payer_id], ...] frozen AS-OF creation/edit (CC-23 snapshot, Pattern 2).
+    # A JSON array of 2-int arrays avoids the jsonb int-vs-str-key trap (Pitfall 6).
+    overlay_snapshot = models.JSONField(default=list)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="expenses"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["trip"], name="idx_expense_trip")]
+        constraints = [
+            # total >= 0 (negative totals are rejected by the engine too — NEGATIVE_TOTAL;
+            # the DB check is the belt-and-braces tamper guard, T-03-02). Django 5.1+ uses
+            # ``condition=`` (NOT ``check=``) — mirror trips.Person's ck constraint.
+            models.CheckConstraint(
+                condition=models.Q(total__gte=0), name="ck_expense_total_nonneg"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Expense #{self.pk} {self.total} @ {self.trip}"
+
+
+class Payment(SoftDeleteModel):
+    """One payer's contribution to an expense (1..N per expense — PAY-01/PAY-02)."""
+
+    expense = models.ForeignKey(Expense, on_delete=models.PROTECT, related_name="payments")
+    payer = models.ForeignKey(
+        "trips.Person", on_delete=models.PROTECT, related_name="payments"
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    # Carry trip_id so the trip-scoped queryset / IsTripMember work uniformly across children.
+    trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="payments")
+
+    class Meta:
+        indexes = [models.Index(fields=["trip"], name="idx_payment_trip")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount__gte=0), name="ck_payment_amount_nonneg"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Payment #{self.pk} {self.amount} by {self.payer_id}"
+
+
+class Participation(SoftDeleteModel):
+    """One person's participation in an expense (FOOD-01/FOOD-02).
+
+    ``ate`` and ``drank`` are independent (mirrors ``ParticipationInput``): a person may be
+    neither, either, or both.
+    """
+
+    expense = models.ForeignKey(
+        Expense, on_delete=models.PROTECT, related_name="participations"
+    )
+    person = models.ForeignKey(
+        "trips.Person", on_delete=models.PROTECT, related_name="participations"
+    )
+    ate = models.BooleanField(default=True)
+    drank = models.BooleanField(default=False)
+    trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="participations")
+
+    class Meta:
+        indexes = [models.Index(fields=["trip"], name="idx_participation_trip")]
+
+    def __str__(self):
+        return f"Participation #{self.pk} person={self.person_id} ate={self.ate} drank={self.drank}"
+
+
+class AlcoholLine(SoftDeleteModel):
+    """A single alcohol line on a food bill (FOOD-03).
+
+    ``kind`` values MUST be exactly ``"volume"``/``"item"`` to match ``AlcoholMode`` in
+    domain/types.py. ``qty`` is ``Decimal`` (litres for by-volume, count for by-item) —
+    NEVER integer/float (CC-47b); wider ``decimal_places=4`` carries by-volume litres.
+    """
+
+    KIND_CHOICES = [("volume", "Volume"), ("item", "Item")]
+
+    expense = models.ForeignKey(
+        Expense, on_delete=models.PROTECT, related_name="alcohol_lines"
+    )
+    kind = models.CharField(max_length=8, choices=KIND_CHOICES)
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2)
+    qty = models.DecimalField(max_digits=12, decimal_places=4)  # litres or count (Decimal)
+    trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="alcohol_lines")
+
+    class Meta:
+        indexes = [models.Index(fields=["trip"], name="idx_alcoholline_trip")]
+
+    def __str__(self):
+        return f"AlcoholLine #{self.pk} {self.kind} {self.unit_price}x{self.qty}"
+
+
+class Settlement(SoftDeleteModel):
+    """A direct payer→payer transfer reducing the pairwise balance (SETTLE-01).
+
+    Folded into ``compute_balances`` as a post-engine signed adjustment (the engine has no
+    settlement input). Both ``from_payer`` and ``to_payer`` are ``trips.Person`` payer nodes.
+    Trip-scoped + soft-deletable + audited.
+    """
+
+    trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="settlements")
+    from_payer = models.ForeignKey(
+        "trips.Person", on_delete=models.PROTECT, related_name="settlements_from"
+    )
+    to_payer = models.ForeignKey(
+        "trips.Person", on_delete=models.PROTECT, related_name="settlements_to"
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    date = models.DateField()
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="settlements"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["trip"], name="idx_settlement_trip")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount__gte=0), name="ck_settlement_amount_nonneg"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Settlement #{self.pk} {self.from_payer_id}->{self.to_payer_id} {self.amount}"
