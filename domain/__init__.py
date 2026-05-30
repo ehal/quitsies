@@ -2,7 +2,7 @@
 
 This package is the correctness core: it computes expense splits, the food/alcohol
 sub-split, payer roll-up, largest-remainder (Hamilton) rounding, and pairwise-from-ledger
-net balances — entirely in integer minor units, with NO Django and NO float.
+net balances — entirely in integer minor units, with NO Django and NO binary IEEE-754 money.
 
 The public API surface (built across Waves 1-4) is re-exported from here so the future
 Django service layer (Phase 2/3) imports a stable seam:
