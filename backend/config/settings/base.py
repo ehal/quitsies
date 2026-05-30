@@ -131,6 +131,11 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "COERCE_DECIMAL_TO_STRING": True,  # money as strings on the wire (Pitfall 1)
+    # Global handler maps DomainValidationError -> 400 {code, detail} wherever it surfaces
+    # (service / audit primitive / overlay reconstruction); non-domain errors fall through to
+    # the DRF default — no stack-trace leak (T-03-01). Pagination is applied PER-VIEW
+    # (LedgerCursorPagination on the history list only), never as a global default.
+    "EXCEPTION_HANDLER": "apps.expenses.exceptions.custom_exception_handler",
 }
 
 # --------------------------------------------------------------------------- #

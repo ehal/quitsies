@@ -21,8 +21,11 @@ from decimal import Decimal
 
 import pytest
 from django.conf import settings
+from rest_framework import status as http_status
+from rest_framework.exceptions import NotFound
 
 from apps.audit.services import disable
+from apps.expenses.exceptions import custom_exception_handler
 from apps.expenses.models import (
     AlcoholLine,
     Expense,
@@ -30,7 +33,9 @@ from apps.expenses.models import (
     Payment,
     Settlement,
 )
+from apps.expenses.pagination import LedgerCursorPagination
 from apps.trips.models import Category, Trip
+from domain.errors import PAYMENTS_SUM_MISMATCH, DomainValidationError
 
 pytestmark = pytest.mark.django_db
 
@@ -124,3 +129,43 @@ def test_disable_hides_expense_from_active_manager(user):
     assert expense.id not in active_ids  # hidden by the default manager
     assert expense.id in all_ids  # still visible for history (flagged disabled)
     assert Expense.all_objects.get(id=expense.id).status == Expense.Status.DISABLED
+
+
+# --------------------------------------------------------------------------- #
+# Task 2: exception handler + cursor pagination
+# --------------------------------------------------------------------------- #
+def test_handler_maps_domain_error_to_400():
+    """A DomainValidationError surfaces as 400 ``{code, detail}`` (the stable .code mapped)."""
+    exc = DomainValidationError(PAYMENTS_SUM_MISMATCH, "payments must sum to total")
+    response = custom_exception_handler(exc, {})
+
+    assert response is not None
+    assert response.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert response.data == {
+        "code": "PAYMENTS_SUM_MISMATCH",
+        "detail": "payments must sum to total",
+    }
+
+
+def test_handler_delegates_non_domain_error_to_drf_default():
+    """A plain DRF exception falls through to the DRF default handler (here: 404)."""
+    response = custom_exception_handler(NotFound("nope"), {})
+
+    assert response is not None
+    assert response.status_code == http_status.HTTP_404_NOT_FOUND
+
+
+def test_handler_returns_none_for_unhandled_exception():
+    """A non-DRF, non-domain exception returns None (DRF default -> a real 500), never a 400.
+
+    This proves the handler does NOT swallow unexpected errors into a misleading 400 / leak a
+    stack trace as a domain rejection (T-03-01).
+    """
+    assert custom_exception_handler(ValueError("boom"), {}) is None
+
+
+def test_ledger_cursor_pagination_is_deterministic():
+    """The history paginator orders by (-date, -id) with page_size 50 (cursor needs a
+    strict, unique order; -id is the deterministic tiebreaker)."""
+    assert LedgerCursorPagination.ordering == ("-date", "-id")
+    assert LedgerCursorPagination.page_size == 50
