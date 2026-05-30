@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-30T14:43:41.122Z"
+last_updated: "2026-05-30T14:58:09.856Z"
 last_activity: 2026-05-30
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 5
-  completed_plans: 3
-  percent: 0
+  completed_plans: 4
+  percent: 80
 ---
 
 # Project State
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 1 (Calculation Domain Engine) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
 Last activity: 2026-05-30
 
-Progress: [██████░░░░] 60%
+Progress: [████████░░] 80%
 
 ## Performance Metrics
 
@@ -54,6 +54,7 @@ Progress: [██████░░░░] 60%
 | Phase 1 P01 | 8 | 3 tasks | 13 files |
 | Phase 1 P02 | 9 min | 2 tasks | 3 files |
 | Phase 1 P03 | 8min | 2 tasks tasks | 6 files files |
+| Phase 1 P4 | 12min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -74,6 +75,9 @@ Recent decisions affecting current work:
 - [Phase 1]: [01-03]: Independent component rounding — food + alcohol each go through their own apply_rounding call; the per-person sum is never re-rounded (CC-43/CC-48 diverge from a single split, correctly). Alcohol tie-break keys on the GLOBAL person_id (CC-08).
 - [Phase 1]: [01-03]: Penny-before-rollup — roll_up_to_payers is a pure integer SUM onto overlay.resolve(pid) (node never re-rounded), so multiple dependents' cents stack on one payer node (CC-24/CC-56); reads only the passed PayerOverlay snapshot (CC-23).
 - [Phase 1]: [01-03]: NO_PARTICIPANTS (CC-34) fires only on empty participation rows; CC-72 (rows-but-all-off, food>0) falls through to FOOD_REQUIRES_EATER on the resolved eater set. Guards key off RESOLVED component/set, not list length; zero-total accepted (CC-55).
+- [Phase ?]: [Phase 1]: [01-04]: net_balances is pairwise-from-ledger built BOTTOM-UP — decompose each expense into directed debtor->creditor obligations then SUM signed per unordered pair; NEVER collapse to aggregate net then re-decompose (that invents the CC-50 non-transacting A<->C edge). simplify_debts is a no-logic v2 stub.
+- [Phase ?]: [Phase 1]: [01-04]: compute_balances is a pure order-independent fold over the ACTIVE subset passed by the caller — the engine reads no status flag and stores no mutable balance, so soft-delete/un-delete/edit are pure set-membership (INV-6/7/8); a deleted leg re-opens a netted pair (CC-67).
+- [Phase ?]: [Phase 1]: [01-04]: CC-32 fixture corrected to canonical per-expense summation (Rule 1) — its catalog 'expected' edges used the aggregate-net method CC-50 forbids; CC-50 is authoritative, so B<->C surfaces as a real edge since they transacted directly.
 
 ### Pending Todos
 
@@ -99,6 +103,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-30T14:40:32.407Z
-Stopped at: Completed 01-01-PLAN.md (Wave 0 scaffold + purity contract)
+Last session: 2026-05-30T14:57:57.766Z
+Stopped at: Completed 01-04-PLAN.md (Wave 3 netting + orchestrators)
 Resume file: None

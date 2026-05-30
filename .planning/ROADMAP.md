@@ -57,7 +57,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 01-04-PLAN.md — netting.py + orchestrators: pairwise-from-ledger net (not greedy), compute_expense_breakdown, compute_balances fold over active ledger
+- [x] 01-04-PLAN.md — netting.py + orchestrators: pairwise-from-ledger net (not greedy), compute_expense_breakdown, compute_balances fold over active ledger
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
@@ -128,7 +128,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Calculation Domain Engine | 3/5 | In Progress|  |
+| 1. Calculation Domain Engine | 4/5 | In Progress|  |
 | 2. Persistence, Accounts & Audit Foundation | 0/TBD | Not started | - |
 | 3. Expense Service Layer & REST API | 0/TBD | Not started | - |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
