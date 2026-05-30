@@ -18,7 +18,7 @@ from decimal import Decimal
 from itertools import permutations
 
 import pytest
-from domain.errors import NEGATIVE_TOTAL, DomainValidationError
+from domain.errors import ALCOHOL_LINE_INVALID, NEGATIVE_TOTAL, DomainValidationError
 from domain.money import apply_rounding, from_minor, resolve_volume_line_minor, to_minor
 
 D = Decimal
@@ -250,6 +250,20 @@ def test_resolve_volume_line_whole_cent_inputs() -> None:
     """CC-14 / CC-07 sanity: whole-cent by-volume products are exact (600 * 3 = 1800)."""
     assert resolve_volume_line_minor(600, D("3")) == 1800
     assert resolve_volume_line_minor(1500, D("2")) == 3000
+
+
+def test_wr05_resolve_volume_line_rejects_negative_inputs() -> None:
+    """WR-05: the by-volume quantizer defends its own domain (negative price or qty -> reject).
+
+    A negative input would resolve to a negative line that bypasses every downstream guard
+    (CR-03); the primitive raises ALCOHOL_LINE_INVALID rather than returning a negative value.
+    """
+    with pytest.raises(DomainValidationError) as exc_price:
+        resolve_volume_line_minor(-100, D("1"))
+    assert exc_price.value.code == ALCOHOL_LINE_INVALID
+    with pytest.raises(DomainValidationError) as exc_qty:
+        resolve_volume_line_minor(100, D("-1"))
+    assert exc_qty.value.code == ALCOHOL_LINE_INVALID
 
 
 # --------------------------------------------------------------------------- #

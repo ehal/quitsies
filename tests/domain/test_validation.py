@@ -20,6 +20,7 @@ from decimal import Decimal
 import pytest
 from domain.errors import (
     ALCOHOL_EXCEEDS_TOTAL,
+    ALCOHOL_LINE_INVALID,
     ALCOHOL_REQUIRES_DRINKER,
     FOOD_REQUIRES_EATER,
     NEGATIVE_TOTAL,
@@ -248,6 +249,110 @@ def test_cc72_everyone_toggled_off_with_positive_food_rejected() -> None:
     with pytest.raises(DomainValidationError) as exc:
         split_expense(e)
     assert exc.value.code == FOOD_REQUIRES_EATER
+
+
+# --------------------------------------------------------------------------- #
+# CR-03 / WR-02 — negative or non-integral alcohol line is rejected, not absorbed
+# --------------------------------------------------------------------------- #
+
+
+def test_cr03_negative_by_volume_unit_price_rejected() -> None:
+    """CR-03: a negative by-volume unit price would resolve to a negative component.
+
+    Without the guard, alcohol = -1000, food = total - (-1000) = 5000 > the 4000 bill, with
+    negative alcohol shares — INV-2 and "no negative shares" (CC-11 / §1.7) both violated.
+    The line is rejected with ALCOHOL_LINE_INVALID.
+    """
+    e = ExpenseInput(
+        total_minor=4000,
+        is_food=True,
+        participations=(P(1, True, True), P(2, True, True)),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_VOLUME, unit_price_minor=1000, qty=D("-1")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=4000),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == ALCOHOL_LINE_INVALID
+
+
+def test_cr03_negative_by_volume_qty_rejected() -> None:
+    """CR-03: a negative by-volume quantity also resolves to a negative component -> reject."""
+    e = ExpenseInput(
+        total_minor=4000,
+        is_food=True,
+        participations=(P(1, True, True), P(2, True, True)),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_VOLUME, unit_price_minor=-1000, qty=D("1")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=4000),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == ALCOHOL_LINE_INVALID
+
+
+def test_cr03_negative_by_item_price_rejected() -> None:
+    """CR-03: a negative by-item price (the exact REVIEW repro shape) is rejected."""
+    e = ExpenseInput(
+        total_minor=4000,
+        is_food=True,
+        participations=(P(1, True, True), P(2, True, True)),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=-1000, qty=D("1")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=4000),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == ALCOHOL_LINE_INVALID
+
+
+def test_wr02_by_item_fractional_qty_rejected() -> None:
+    """WR-02: a by-item count of 2.9 must NOT silently truncate to 2 -> ALCOHOL_LINE_INVALID.
+
+    A by-item quantity is a whole count of shots/bottles; a fractional value is malformed
+    input and a silent int() truncation is a money-determining-quantity corruption.
+    """
+    e = ExpenseInput(
+        total_minor=4000,
+        is_food=True,
+        participations=(P(1, True, True), P(2, True, True)),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=1000, qty=D("2.9")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=4000),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == ALCOHOL_LINE_INVALID
+
+
+def test_cr03_zero_price_zero_qty_lines_remain_benign() -> None:
+    """CR-03 boundary: a 0-price / 0-qty line is NON-negative, so it stays benign (CC-49).
+
+    The new guard rejects only strictly-negative inputs; a line resolving to 0 over an empty
+    drinker set must still be accepted (the resolved-component guard governs — CC-49).
+    """
+    e = ExpenseInput(
+        total_minor=4000,
+        is_food=True,
+        participations=(
+            P(1, True, False),
+            P(2, True, False),
+            P(3, True, False),
+            P(4, True, False),
+        ),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=0, qty=D("3")),
+            AlcoholLineInput(mode=AlcoholMode.BY_VOLUME, unit_price_minor=1000, qty=D("0")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=4000),),
+    )
+    shares = split_expense(e)  # must NOT raise
+    assert shares == {1: 1000, 2: 1000, 3: 1000, 4: 1000}
+    assert sum(shares.values()) == 4000
 
 
 # --------------------------------------------------------------------------- #

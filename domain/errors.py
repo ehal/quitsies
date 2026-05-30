@@ -41,3 +41,8 @@ NO_PARTICIPANTS = "NO_PARTICIPANTS"
 
 #: positive food component but no eater selected. CC-72.
 FOOD_REQUIRES_EATER = "FOOD_REQUIRES_EATER"
+
+#: an alcohol line has a negative unit price or quantity, or a by-item count that is not a
+#: non-negative whole number. A negative line resolves to a negative component that bypasses
+#: every downstream guard (food would exceed total; negative shares arise). CR-03 / WR-02.
+ALCOHOL_LINE_INVALID = "ALCOHOL_LINE_INVALID"

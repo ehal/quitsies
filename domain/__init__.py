@@ -15,6 +15,7 @@ the public re-exports of the orchestrators land in later waves.
 
 from domain.errors import (
     ALCOHOL_EXCEEDS_TOTAL,
+    ALCOHOL_LINE_INVALID,
     ALCOHOL_REQUIRES_DRINKER,
     FOOD_REQUIRES_EATER,
     NEGATIVE_TOTAL,
@@ -54,6 +55,7 @@ __all__ = [
     "NEGATIVE_TOTAL",
     "ALCOHOL_REQUIRES_DRINKER",
     "ALCOHOL_EXCEEDS_TOTAL",
+    "ALCOHOL_LINE_INVALID",
     "PAYMENTS_SUM_MISMATCH",
     "PAYMENT_AMOUNT_NOT_POSITIVE",
     "NO_PARTICIPANTS",

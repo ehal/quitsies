@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
-from domain.errors import NEGATIVE_TOTAL, DomainValidationError
+from domain.errors import ALCOHOL_LINE_INVALID, NEGATIVE_TOTAL, DomainValidationError
 
 
 def apply_rounding(ideal_shares: Mapping[int, Decimal], total_minor: int) -> dict[int, int]:
@@ -107,13 +107,28 @@ def resolve_volume_line_minor(unit_price_minor: int, qty: Decimal) -> int:
     such as ``0.29 * 7`` would yield ``2.0299999999999998`` and truncate to 202 instead of
     203).
 
+    The primitive defends its own domain (WR-05): a negative ``unit_price_minor`` or ``qty``
+    would resolve to a negative line that bypasses every downstream guard (CR-03), so both are
+    rejected with ``DomainValidationError(ALCOHOL_LINE_INVALID)``. The sole caller
+    (``_resolve_alcohol_component``) validates first, so this is defense-in-depth at the seam.
+
     Args:
-        unit_price_minor: Integer price per unit volume, in minor units.
-        qty: Quantity in litres (or 0.5L units), as an exact ``Decimal``.
+        unit_price_minor: Integer price per unit volume, in minor units (must be ``>= 0``).
+        qty: Quantity in litres (or 0.5L units), as an exact ``Decimal`` (must be ``>= 0``).
 
     Returns:
         The line amount in integer minor units (e.g. ``1333 * Decimal('1.5')`` -> ``2000``).
+
+    Raises:
+        DomainValidationError: ``ALCOHOL_LINE_INVALID`` when ``unit_price_minor < 0`` or
+            ``qty < 0`` (WR-05 / CR-03).
     """
+    if unit_price_minor < 0 or qty < 0:
+        raise DomainValidationError(
+            ALCOHOL_LINE_INVALID,
+            f"by-volume alcohol line must be non-negative "
+            f"(got price={unit_price_minor}, qty={qty})",
+        )
     raw = Decimal(unit_price_minor) * qty
     return int(raw.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 

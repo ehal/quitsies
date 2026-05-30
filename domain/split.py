@@ -30,6 +30,7 @@ from decimal import Decimal
 
 from domain.errors import (
     ALCOHOL_EXCEEDS_TOTAL,
+    ALCOHOL_LINE_INVALID,
     ALCOHOL_REQUIRES_DRINKER,
     FOOD_REQUIRES_EATER,
     NEGATIVE_TOTAL,
@@ -46,12 +47,22 @@ def _resolve_alcohol_component(e: ExpenseInput) -> int:
     """Resolve the integer alcohol component, aggregating ALL lines BEFORE any split.
 
     ``is_food=False`` (Store / Excursion / rental) has no alcohol path -> 0 (CC-39). Otherwise
-    each line resolves to its own integer minor-unit product and the products are summed:
+    each line is FIRST validated (reject, don't absorb) then resolves to its own integer
+    minor-unit product, and the products are summed:
 
     * by-volume: ``resolve_volume_line_minor(price, qty)`` quantizes ``price * qty`` ROUND_HALF_UP
       exactly once per line (CC-45b), in Decimal/integer math so the IEEE-754 binary trap cannot
       occur (CC-47b: ``0.29 * 7`` would yield ``2.0299999999999998`` -> 202 instead of 203).
-    * by-item: ``price * int(qty)`` (count is a whole number of shots / bottles).
+    * by-item: ``price * count`` (count is a NON-NEGATIVE WHOLE number of shots / bottles).
+
+    Line validation (CR-03 / WR-02): a negative ``unit_price_minor`` or negative ``qty``
+    resolves to a NEGATIVE component that bypasses both downstream guards
+    (``alcohol > total`` is false for a negative, and ``alcohol > 0`` is false so the
+    drinker guard never fires), making ``food = total - (negative) > total`` with negative
+    alcohol shares — directly violating INV-2 and "no negative shares ever" (CC-11 / §1.7).
+    A by-item ``qty`` that is not a whole number would be silently truncated by ``int()``
+    (``2.9 -> 2``), a silent corruption of a money-determining count. Both are rejected with
+    ``ALCOHOL_LINE_INVALID`` so the component is always ``>= 0`` and exact.
 
     Because each line is its own already-quantized integer product, summing them is the
     round-once-on-the-combined-component behavior CC-47c demands (no second rounding of the sum).
@@ -60,9 +71,24 @@ def _resolve_alcohol_component(e: ExpenseInput) -> int:
         return 0
     component = 0
     for line in e.alcohol_lines:
+        if line.unit_price_minor < 0:
+            raise DomainValidationError(
+                ALCOHOL_LINE_INVALID,
+                f"alcohol line unit price must be >= 0 (got {line.unit_price_minor})",
+            )
+        if line.qty < 0:
+            raise DomainValidationError(
+                ALCOHOL_LINE_INVALID,
+                f"alcohol line quantity must be >= 0 (got {line.qty})",
+            )
         if line.mode is AlcoholMode.BY_VOLUME:
             component += resolve_volume_line_minor(line.unit_price_minor, line.qty)
-        else:  # BY_ITEM: price * count (count is integral)
+        else:  # BY_ITEM: price * count — the count must be a whole number (no silent truncation).
+            if line.qty != int(line.qty):
+                raise DomainValidationError(
+                    ALCOHOL_LINE_INVALID,
+                    f"by-item alcohol quantity must be a whole number (got {line.qty})",
+                )
             component += line.unit_price_minor * int(line.qty)
     return component
 
