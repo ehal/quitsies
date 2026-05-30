@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
 
+from domain.errors import OVERLAY_DUPLICATE_PERSON, DomainValidationError
+
 
 @dataclass(frozen=True, slots=True)
 class ParticipationInput:
@@ -83,16 +85,35 @@ class PayerOverlay:
     ``settled_by`` is a tuple of ``(person_id, payer_person_id)`` pairs (tuple, not
     Mapping, so the DTO stays frozen + hashable — research A3). The overlay is snapshotted
     per expense at creation; later trip-config changes never rewrite history (CC-23).
+
+    ``settled_by`` is a FUNCTION: each ``person_id`` maps to exactly one payer (validated at
+    construction — WR-03). The map is assumed single-level / terminal (a payer node is not
+    itself re-resolved); ``resolve`` does NOT chain, so the service layer is responsible for
+    keeping the overlay acyclic. A duplicate ``person_id`` key is rejected here rather than
+    silently using the first match (which would differ from dict last-write semantics and
+    silently mis-settle).
     """
 
     settled_by: tuple[tuple[int, int], ...]
+
+    def __post_init__(self) -> None:
+        """Reject a duplicate ``person_id`` key (settled_by must be a function — WR-03)."""
+        seen: set[int] = set()
+        for pid, _payer in self.settled_by:
+            if pid in seen:
+                raise DomainValidationError(
+                    OVERLAY_DUPLICATE_PERSON,
+                    f"settled_by must map each person_id once (duplicate person_id {pid})",
+                )
+            seen.add(pid)
 
     def resolve(self, person_id: int) -> int:
         """Return ``person_id``'s settling payer, defaulting to ``person_id`` itself.
 
         An absent mapping entry resolves to the person themselves — the identity overlay
         (CC-21 everyone-for-themselves) and the default for any self-settling person
-        (CC-19 / CC-57 absent-payer materialization).
+        (CC-19 / CC-57 absent-payer materialization). Single-level (no chaining): the returned
+        payer is terminal and is not itself re-resolved.
         """
         for pid, payer in self.settled_by:
             if pid == person_id:

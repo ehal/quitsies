@@ -17,6 +17,7 @@ from domain.errors import (
     FOOD_REQUIRES_EATER,
     NEGATIVE_TOTAL,
     NO_PARTICIPANTS,
+    OVERLAY_DUPLICATE_PERSON,
     PAYMENT_AMOUNT_NOT_POSITIVE,
     PAYMENTS_SUM_MISMATCH,
     DomainValidationError,
@@ -104,6 +105,21 @@ class TestPayerOverlayResolve:
         # CC-21 everyone-for-themselves: empty overlay → identity for everyone.
         overlay = PayerOverlay(())
         assert overlay.resolve(7) == 7
+
+    def test_wr03_duplicate_person_id_rejected_at_construction(self) -> None:
+        # WR-03: settled_by is a function — a duplicate person_id key is a loud error, not a
+        # silent first-match that could mis-settle.
+        with pytest.raises(DomainValidationError) as exc:
+            PayerOverlay(((2, 1), (2, 3)))
+        assert exc.value.code == OVERLAY_DUPLICATE_PERSON
+
+    def test_wr03_distinct_keys_to_same_payer_remain_valid(self) -> None:
+        # WR-03 boundary: many DISTINCT persons settling under ONE payer is legitimate (a
+        # family node) — only a duplicate KEY (person_id) is rejected.
+        overlay = PayerOverlay(((1, 9), (2, 9), (3, 9)))
+        assert overlay.resolve(1) == 9
+        assert overlay.resolve(2) == 9
+        assert overlay.resolve(3) == 9
 
 
 class TestDomainValidationError:

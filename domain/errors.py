@@ -54,3 +54,8 @@ ALCOHOL_LINE_INVALID = "ALCOHOL_LINE_INVALID"
 #: alongside simplify_debts. Single-payer (any number of debtors) and single-debtor (any number of
 #: payers) decompositions remain valid and unique. CR-01.
 AMBIGUOUS_MULTI_PAYER_NETTING = "AMBIGUOUS_MULTI_PAYER_NETTING"
+
+#: a PayerOverlay's settled_by tuple lists the same person_id more than once. settled_by is a
+#: FUNCTION (one payer per person); a duplicate key would silently use the first match (last-write
+#: differs from a dict), a latent mis-settlement. Rejected at construction. WR-03.
+OVERLAY_DUPLICATE_PERSON = "OVERLAY_DUPLICATE_PERSON"
