@@ -1,0 +1,42 @@
+[project]
+name = "trip-budget-planner"
+version = "0.1.0"
+description = "Shared-expense tracker for group trips — pure calculation domain engine (who owes whom)."
+requires-python = ">=3.11"
+# Zero runtime dependencies: the domain engine imports only the Python stdlib
+# (decimal, dataclasses, enum). No Django, no DRF, no third-party runtime deps.
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["domain"]
+branch = true
+
+[tool.coverage.report]
+# ~100% domain coverage gate: the calculation engine is the correctness core
+# and must be exhaustively exercised before any persistence/API/UI exists.
+fail_under = 100
+show_missing = true
+
+[tool.ruff]
+# Recommended-but-optional (research A6): raises quality without being required
+# by any locked decision. Targets the lowest supported runtime (3.11).
+target-version = "py311"
+line-length = 100
+src = ["domain", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+# Recommended-but-optional (research A6): type-checks the typed DTO + function
+# contract. Strict on the pure domain package.
+python_version = "3.11"
+strict = true
+files = ["domain"]

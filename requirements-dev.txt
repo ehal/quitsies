@@ -1,0 +1,11 @@
+# Dev/test tooling only — the runtime engine has ZERO external dependencies.
+# All 7 packages slopcheck-approved [OK] (RESEARCH Package Legitimacy Audit, 2026-05-30).
+# Develop on local Python 3.11.9; target 3.13 in CI/Docker (all tooling supports 3.10–3.14).
+# Do NOT add the web framework, DRF, factory_boy, or any runtime dependency in Phase 1.
+pytest~=9.0
+pytest-cov
+hypothesis~=6.155
+coverage[toml]~=7.14
+import-linter~=2.11
+ruff~=0.15
+mypy~=2.1
