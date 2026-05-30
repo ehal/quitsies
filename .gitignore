@@ -19,6 +19,15 @@ build/
 dist/
 .eggs/
 
+# Secrets / local env (T-02-01: never commit real SECRET_KEY or DB creds)
+.env
+.env.*
+!.env.example
+
+# Django local artifacts
+backend/db.sqlite3
+backend/staticfiles/
+
 # Virtual environments
 .venv/
 venv/

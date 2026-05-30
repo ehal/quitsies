@@ -13,6 +13,14 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 addopts = "-q"
+# Backend (Phase 2+) wiring: pytest-django needs the settings module, and the
+# backend/ dir on pythonpath so `config` and `apps.*` import in tests. The pure
+# domain/ tests are unaffected (they import only the repo-root `domain` package).
+DJANGO_SETTINGS_MODULE = "config.settings.dev"
+pythonpath = ["backend"]
+markers = [
+    "postgres: test requires a real Postgres backend (JSONB / constraint fidelity); deferred from sqlite-fast runs",
+]
 
 [tool.coverage.run]
 source = ["domain"]

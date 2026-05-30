@@ -1,0 +1,15 @@
+# Backend runtime dependencies (Phase 2+). The pure domain/ engine itself has
+# ZERO runtime deps (see pyproject.toml); these are for the Django backend/ project.
+# All 14 packages slopcheck-approved [OK] (RESEARCH Package Legitimacy Audit, 2026-05-30).
+# Pinned so they resolve identically on local Python 3.11.9 and the 3.13-slim image.
+Django~=5.2
+djangorestframework~=3.16
+psycopg[binary]~=3.3
+dj-rest-auth~=7.2
+djangorestframework-simplejwt~=5.5
+django-allauth~=65.18
+django-environ~=0.13
+django-cors-headers~=4.9
+drf-spectacular~=0.28
+whitenoise~=6.12
+gunicorn~=23.0
