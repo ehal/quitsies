@@ -18,7 +18,7 @@ from decimal import Decimal
 from itertools import permutations
 
 import pytest
-from domain.money import apply_rounding
+from domain.money import apply_rounding, from_minor, resolve_volume_line_minor, to_minor
 
 D = Decimal
 
@@ -179,3 +179,83 @@ def test_cc55_zero_amount_expense_primitive() -> None:
     out = apply_rounding(equal_ideal(0, [1, 2, 3]), 0)
     assert out == {1: 0, 2: 0, 3: 0}
     assert sum(out.values()) == 0
+
+
+# --------------------------------------------------------------------------- #
+# resolve_volume_line_minor — by-volume ROUND_HALF_UP quantizer (CC-45b / CC-47b)
+# --------------------------------------------------------------------------- #
+
+
+def test_cc45b_by_volume_fractional_cent_rounds_half_up() -> None:
+    """CC-45b: 1333 cents/L * 1.5L = 1999.5 => ROUND_HALF_UP => 2000.
+
+    Must NOT truncate to 1999 and must NOT banker's-round (ROUND_HALF_EVEN would also give
+    2000 here by luck, but the mode is pinned to ROUND_HALF_UP for reproducibility —
+    PITFALLS Pitfall 4).
+    """
+    assert resolve_volume_line_minor(1333, D("1.5")) == 2000
+
+
+def test_cc47b_by_volume_integer_decimal_product_no_float() -> None:
+    """CC-47b: 29 cents * 7 = 203 via integer/Decimal math, NOT a float-derived 202.
+
+    A float product (0.29 * 7 == 2.0299999999999998) would truncate to 202 cents.
+    """
+    assert resolve_volume_line_minor(29, D("7")) == 203
+
+
+def test_cc45b_half_up_boundary_rounds_up_not_even() -> None:
+    """A .5 boundary proves ROUND_HALF_UP, distinguishing it from banker's ROUND_HALF_EVEN.
+
+    Both decisive cases land on a .5 whose floor is EVEN, so HALF_EVEN would round DOWN
+    while HALF_UP rounds UP:
+      * 5  * 0.5 = 2.5  -> HALF_UP 3   (HALF_EVEN would give 2)
+      * 45 * 0.5 = 22.5 -> HALF_UP 23  (HALF_EVEN would give 22)
+    """
+    assert resolve_volume_line_minor(5, D("0.5")) == 3
+    assert resolve_volume_line_minor(45, D("0.5")) == 23
+
+
+def test_resolve_volume_line_whole_cent_inputs() -> None:
+    """CC-14 / CC-07 sanity: whole-cent by-volume products are exact (600 * 3 = 1800)."""
+    assert resolve_volume_line_minor(600, D("3")) == 1800
+    assert resolve_volume_line_minor(1500, D("2")) == 3000
+
+
+# --------------------------------------------------------------------------- #
+# to_minor / from_minor — scale-agnostic conversion round-trip (CC-38 / CC-29 / CC-54)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("amount", "exponent", "minor"),
+    [
+        pytest.param(D("12.34"), 2, 1234, id="eur-2dp"),
+        pytest.param(D("250.00"), 2, 25000, id="cc38-250"),
+        pytest.param(D("0.01"), 2, 1, id="cc38-penny"),
+        pytest.param(D("100"), 0, 100, id="cc54-zero-decimal"),
+        pytest.param(D("1.000"), 3, 1000, id="cc29-three-decimal"),
+        pytest.param(D("13.337"), 3, 13337, id="three-decimal-nonround"),
+    ],
+)
+def test_to_minor_round_trip_across_exponents(
+    amount: Decimal, exponent: int, minor: int
+) -> None:
+    """CC-38 / CC-29 / CC-54: to_minor/from_minor round-trip exactly across exponents.
+
+    Scale-agnostic via the explicit ``exponent`` arg — NEVER a hardcoded 2 / divide-by-100.
+    """
+    assert to_minor(amount, exponent) == minor
+    assert from_minor(minor, exponent) == amount
+    assert from_minor(to_minor(amount, exponent), exponent) == amount
+
+
+def test_from_minor_serialization_boundary_cc38() -> None:
+    """CC-38: integer cents reconstruct to exact decimal values (string-safe, no float)."""
+    assert from_minor(3333, 2) == D("33.33")
+    assert from_minor(5250, 2) == D("52.50")
+    assert from_minor(1, 2) == D("0.01")
+    assert from_minor(25000, 2) == D("250.00")
+    # Serialized form carries the right number of decimal places.
+    assert str(from_minor(5250, 2)) == "52.50"
+    assert str(from_minor(100, 0)) == "100"
