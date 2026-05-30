@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-30T14:15:40.471Z"
+last_updated: "2026-05-30T14:28:33.305Z"
 last_activity: 2026-05-30
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 5
-  completed_plans: 1
-  percent: 20
+  completed_plans: 2
+  percent: 40
 ---
 
 # Project State
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 1 (Calculation Domain Engine) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Ready to execute
 Last activity: 2026-05-30
 
-Progress: [██░░░░░░░░] 20%
+Progress: [████░░░░░░] 40%
 
 ## Performance Metrics
 
@@ -52,6 +52,7 @@ Progress: [██░░░░░░░░] 20%
 
 *Updated after each plan completion*
 | Phase 1 P01 | 8 | 3 tasks | 13 files |
+| Phase 1 P02 | 9 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -67,6 +68,8 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 1]: Engine at repo-root domain/ with single pyproject.toml; Phase 2 wraps under backend/ (no upward Django imports).
 - [Phase ?]: [Phase 1]: Develop/test on Python 3.11.9 locally; target 3.13 in CI/Docker (pure engine has no 3.13-only requirement).
 - [Phase ?]: [Phase 1]: Two-part purity contract live from Wave 0 — import-linter forbidden-Django (needs include_external_packages) + AST no-float guard over the money path.
+- [Phase 1]: [01-02]: Single canonical Hamilton allocator (integer-floor variant); tie-break remainder DESC -> person_id ASC (CC-44). No rounding mode needed in the allocator.
+- [Phase 1]: [01-02]: Engine stays scale-agnostic — per-currency scale enters only via to_minor/from_minor exponent arg; by-volume fractional cents quantize ROUND_HALF_UP once (CC-45b). No float, no hardcoded ÷100.
 
 ### Pending Todos
 
@@ -92,6 +95,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-30T14:15:40.451Z
+Last session: 2026-05-30T14:25:15.566Z
 Stopped at: Completed 01-01-PLAN.md (Wave 0 scaffold + purity contract)
 Resume file: None
