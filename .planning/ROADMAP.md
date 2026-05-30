@@ -128,7 +128,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Calculation Domain Engine | 5/5 | Complete   | 2026-05-30 |
+| 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 0/TBD | Not started | - |
 | 3. Expense Service Layer & REST API | 0/TBD | Not started | - |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
