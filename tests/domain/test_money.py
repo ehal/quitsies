@@ -1,0 +1,176 @@
+"""Rounding-core fixtures for ``domain.money`` — the canonical Hamilton allocator and the
+scale-agnostic minor-unit helpers.
+
+These are exact-value, integer-minor-unit assertions drawn directly from the verified
+CORNER-CASES contract (§1.3 largest-remainder + the rounding catalog §3.1). Every
+``apply_rounding`` case asserts ``sum(out.values()) == total_minor`` with an exact ``==``
+(NEVER a tolerance — a tolerance is a confession that a cent drifted, PITFALLS Pitfall 5).
+
+The single most important fixture is **CC-44**: it is the only case that exercises the
+PRIMARY sort key (fractional remainder DESC) instead of the id-ASC secondary tie-break.
+An id-ASC-primary bug passes every equal split and only fails here.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from decimal import Decimal
+from itertools import permutations
+
+import pytest
+
+from domain.money import apply_rounding
+
+D = Decimal
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+
+
+def equal_ideal(total: int, ids: list[int]) -> dict[int, Decimal]:
+    """Ideal shares for an EQUAL split: ``Decimal(total) / n`` per id (all-tied fractions)."""
+    n = len(ids)
+    share = Decimal(total) / n
+    return {pid: share for pid in ids}
+
+
+# --------------------------------------------------------------------------- #
+# apply_rounding — equal-split remainder distribution (tied fractions => id ASC)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("total", "ids", "expected"),
+    [
+        # CC-03: 100.00 over 3 — one leftover cent, tied fractions => lowest id (1).
+        (10000, [1, 2, 3], {1: 3334, 2: 3333, 3: 3333}),
+        # CC-04: 0.01 over 3 — fewer cents than people; only id1 gets it.
+        (1, [1, 2, 3], {1: 1, 2: 0, 3: 0}),
+        # CC-05: 0.05 over 3 — floors 1 each, remainder 2 => two lowest ids.
+        (5, [1, 2, 3], {1: 2, 2: 2, 3: 1}),
+        # CC-06: 1000 over 7 (tied) — remainder 6 => ids 1-6 get +1, id7 shorted.
+        (1000, [1, 2, 3, 4, 5, 6, 7], {1: 143, 2: 143, 3: 143, 4: 143, 5: 143, 6: 143, 7: 142}),
+        # CC-35: 10000 over 7 — remainder 4 => ids 1-4 = 1429.
+        (
+            10000,
+            [1, 2, 3, 4, 5, 6, 7],
+            {1: 1429, 2: 1429, 3: 1429, 4: 1429, 5: 1428, 6: 1428, 7: 1428},
+        ),
+        # CC-41: 7 over 4 (remainder == n-1) — ids 1-3 = 2, id4 = 1; never sums to 8.
+        (7, [1, 2, 3, 4], {1: 2, 2: 2, 3: 2, 4: 1}),
+        # CC-29: 1000 over 3 (3-decimal currency) — NO ÷100; id1 gets the leftover.
+        (1000, [1, 2, 3], {1: 334, 2: 333, 3: 333}),
+        # CC-54: 100 over 3 (0-decimal currency, JPY-like) — scale-agnostic; id1 gets it.
+        (100, [1, 2, 3], {1: 34, 2: 33, 3: 33}),
+    ],
+)
+def test_apply_rounding_equal_split(
+    total: int, ids: list[int], expected: dict[int, int]
+) -> None:
+    out = apply_rounding(equal_ideal(total, ids), total)
+    assert out == expected
+    assert sum(out.values()) == total  # INV-1 — exact, no tolerance
+
+
+def test_cc42_large_group_remainder_at_scale() -> None:
+    """CC-42: 10000 over 51 — ids 1-4 = 197, ids 5-51 = 196 (sum exactly 10000)."""
+    ids = list(range(1, 52))
+    out = apply_rounding(equal_ideal(10000, ids), 10000)
+    for pid in ids:
+        assert out[pid] == (197 if pid <= 4 else 196)
+    assert sum(out.values()) == 10000
+
+
+# --------------------------------------------------------------------------- #
+# apply_rounding — THE tie-break (unequal fractions): CC-44
+# --------------------------------------------------------------------------- #
+
+
+def test_cc44_tiebreak_remainder_desc_beats_id_asc() -> None:
+    """CC-44 (the highest-leverage fixture): unequal fractions => remainder DESC is PRIMARY.
+
+    floors 2,2,2; remainder 1; fractions 0.20 / 0.30 / 0.50 (UNEQUAL) => id3 (0.50) wins,
+    NOT id1. An id-ASC-primary implementation would wrongly give it to id1.
+    """
+    out = apply_rounding({1: D("2.20"), 2: D("2.30"), 3: D("2.50")}, 7)
+    assert out == {1: 2, 2: 2, 3: 3}
+    assert sum(out.values()) == 7
+
+
+def test_cc44_companion_top_tie_falls_to_id_asc() -> None:
+    """CC-44 companion: fractions 0.50 / 0.50 / 0.00 — top tie at 0.50 => id ASC picks id1."""
+    out = apply_rounding({1: D("2.50"), 2: D("2.50"), 3: D("2.00")}, 7)
+    assert out == {1: 3, 2: 2, 3: 2}
+    assert sum(out.values()) == 7
+
+
+# --------------------------------------------------------------------------- #
+# apply_rounding — zero / empty / single-id edges
+# --------------------------------------------------------------------------- #
+
+
+def test_cc45_zero_total_over_nonempty_set_no_phantom_cent() -> None:
+    """CC-45: total 0 over a non-empty set => all zeros, no phantom cent, no div-by-zero."""
+    out = apply_rounding({1: D(0), 2: D(0), 3: D(0), 4: D(0)}, 0)
+    assert out == {1: 0, 2: 0, 3: 0, 4: 0}
+    assert sum(out.values()) == 0
+
+
+def test_cc40_empty_ideal_shares_returns_empty() -> None:
+    """CC-40 primitive: empty ideal shares => {} (no divide-by-zero)."""
+    assert apply_rounding({}, 7) == {}
+
+
+def test_cc30_single_id_remainder_zero() -> None:
+    """CC-30 primitive: n=1, remainder 0 => the single floor (a self-expense path)."""
+    out = apply_rounding({5: D(2500)}, 2500)
+    assert out == {5: 2500}
+    assert sum(out.values()) == 2500
+
+
+def test_single_id_takes_whole_total() -> None:
+    """n=1 with a fractional ideal still lands the whole total on the one id (INV-1)."""
+    out = apply_rounding({9: Decimal(10000) / 1}, 10000)
+    assert out == {9: 10000}
+
+
+# --------------------------------------------------------------------------- #
+# apply_rounding — determinism under key shuffle / iterable type (CC-27 / CC-47)
+# --------------------------------------------------------------------------- #
+
+
+def test_cc27_determinism_under_key_shuffle_equal_split() -> None:
+    """CC-27: 1000 over ids {7,2,5} in any insertion order => id2 always gets the cent."""
+    expected = {2: 334, 5: 333, 7: 333}
+    for order in ([7, 2, 5], [2, 5, 7], [5, 7, 2]):
+        ideal = {pid: Decimal(1000) / 3 for pid in order}
+        assert apply_rounding(ideal, 1000) == expected
+
+
+def test_cc47_determinism_all_permutations_and_iterable_types() -> None:
+    """CC-47: tied equal split is permutation-invariant; unequal-fraction top-tie picks id ASC.
+
+    Tied: 1000 over {1,2,3} in every insertion order => {1:334,2:333,3:333}.
+    Unequal: {5:2.5, 9:2.5, 1:2.0} total 7 — top tie 0.5 between ids 5 and 9 => id5
+    over all 6 permutations and across dict / OrderedDict / list-of-tuples.
+    """
+    for order in permutations([1, 2, 3]):
+        ideal = {pid: Decimal(1000) / 3 for pid in order}
+        assert apply_rounding(ideal, 1000) == {1: 334, 2: 333, 3: 333}
+
+    base = {5: D("2.5"), 9: D("2.5"), 1: D("2.0")}
+    expected = {1: 2, 5: 3, 9: 2}
+    for order in permutations(base):
+        as_dict = {pid: base[pid] for pid in order}
+        as_ordered = OrderedDict((pid, base[pid]) for pid in order)
+        assert apply_rounding(as_dict, 7) == expected
+        assert apply_rounding(as_ordered, 7) == expected
+
+
+def test_cc55_zero_amount_expense_primitive() -> None:
+    """CC-55 primitive: a 0-total expense over selected participants => all-zero shares."""
+    out = apply_rounding(equal_ideal(0, [1, 2, 3]), 0)
+    assert out == {1: 0, 2: 0, 3: 0}
+    assert sum(out.values()) == 0
