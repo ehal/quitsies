@@ -29,6 +29,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from domain import (
+    AMBIGUOUS_MULTI_PAYER_NETTING,
     DomainValidationError,
     ExpenseInput,
     PayerOverlay,
@@ -42,6 +43,7 @@ from .conftest import (
     valid_expense,
     valid_expense_with_components,
     valid_ledger,
+    valid_multipayer_expense,
 )
 
 # Keep the suite snappy but thorough (VALIDATION ~10-30s for the whole file).
@@ -147,6 +149,63 @@ def test_inv5_pairwise_antisymmetry(
     assert all(edge.amount_minor > 0 for edge in edges)  # no zero / negative edge
     # No self-edge: a debtor never owes itself.
     assert all(edge.debtor_payer_id != edge.creditor_payer_id for edge in edges)
+
+
+# --------------------------------------------------------------------------- #
+# CR-01 — multi-payer netting is either uniquely decomposable OR rejected as
+#          ambiguous; it NEVER invents an edge between non-transacting payers.
+# --------------------------------------------------------------------------- #
+
+
+@_SETTINGS
+@given(e=valid_multipayer_expense())
+def test_cr01_multipayer_is_unique_or_rejected_never_invented(e: ExpenseInput) -> None:
+    """CR-01: a multi-payer expense nets uniquely (single creditor/debtor) or is rejected.
+
+    The randomized strategy reaches the multi-creditor-AND-multi-debtor shape the catalog
+    never pins (and that ``valid_expense`` — single payer — cannot generate; WR-04). The
+    invariant: either ``compute_balances`` succeeds (a single-creditor or single-debtor
+    expense, which has a unique decomposition) with INV-4 (Σ balances == 0) and INV-5 (one
+    antisymmetric edge per pair, every amount > 0, no self-edge) holding, OR it raises
+    EXACTLY ``AMBIGUOUS_MULTI_PAYER_NETTING`` (>=2 creditors AND >=2 debtors). It must NEVER
+    silently invent a proportional allocation (the CC-50 anti-feature).
+    """
+    overlay = PayerOverlay(settled_by=())
+    try:
+        balances, edges = compute_balances([(e, overlay)])
+    except DomainValidationError as exc:
+        # The ONLY acceptable rejection here is the ambiguous multi/multi shape.
+        assert exc.code == AMBIGUOUS_MULTI_PAYER_NETTING
+        # Confirm the rejection was justified: >=2 creditors AND >=2 debtors.
+        balance_map = _per_payer_balance(e)
+        creditors = [v for v in balance_map.values() if v > 0]
+        debtors = [v for v in balance_map.values() if v < 0]
+        assert len(creditors) >= 2 and len(debtors) >= 2
+        return
+
+    # Succeeded -> it was a single-creditor or single-debtor (unique) decomposition.
+    assert sum(balances.values()) == 0  # INV-4
+    pairs = [frozenset((edge.debtor_payer_id, edge.creditor_payer_id)) for edge in edges]
+    assert len(set(pairs)) == len(edges)  # INV-5: one edge per unordered pair
+    assert all(edge.amount_minor > 0 for edge in edges)
+    assert all(edge.debtor_payer_id != edge.creditor_payer_id for edge in edges)
+
+
+def _per_payer_balance(e: ExpenseInput) -> dict[int, int]:
+    """Reconstruct the per-payer balance map for a non-food equal-split expense (test helper).
+
+    balance[payer] = Σ(paid) − Σ(equal share). Used only to confirm a CR-01 rejection was
+    justified (the expense really had >=2 creditors AND >=2 debtors).
+    """
+    n = len(e.participations)
+    base, remainder = divmod(e.total_minor, n)
+    ids = sorted(p.person_id for p in e.participations)
+    share = {pid: base + (1 if i < remainder else 0) for i, pid in enumerate(ids)}
+    paid: dict[int, int] = {}
+    for pay in e.payments:
+        paid[pay.payer_person_id] = paid.get(pay.payer_person_id, 0) + pay.amount_minor
+    keys = set(paid) | set(share)
+    return {pid: paid.get(pid, 0) - share.get(pid, 0) for pid in keys}
 
 
 # --------------------------------------------------------------------------- #

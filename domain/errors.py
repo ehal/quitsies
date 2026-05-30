@@ -46,3 +46,11 @@ FOOD_REQUIRES_EATER = "FOOD_REQUIRES_EATER"
 #: non-negative whole number. A negative line resolves to a negative component that bypasses
 #: every downstream guard (food would exceed total; negative shares arise). CR-03 / WR-02.
 ALCOHOL_LINE_INVALID = "ALCOHOL_LINE_INVALID"
+
+#: a single expense's per-payer balance has >=2 creditors AND >=2 debtors. The debtor->creditor
+#: decomposition is then NOT uniquely determined by the facts — any allocation invents an edge
+#: between parties who did not directly transact (the exact CC-50 anti-feature, applied inside one
+#: expense). v1 rejects this as ambiguous; true multi-payer-multi-debtor netting is deferred to v2
+#: alongside simplify_debts. Single-payer (any number of debtors) and single-debtor (any number of
+#: payers) decompositions remain valid and unique. CR-01.
+AMBIGUOUS_MULTI_PAYER_NETTING = "AMBIGUOUS_MULTI_PAYER_NETTING"

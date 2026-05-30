@@ -9,11 +9,20 @@ always 0, even though the chain B owes A and C owes B exists).
 
 Per-expense decomposition. A single expense's per-payer balance map splits into creditors
 (balance > 0) and debtors (balance < 0) with ``Σ creditor == Σ |debtor|`` (INV-4 per expense).
-Each debtor's deficit is distributed across the creditors in proportion to each creditor's
-credit, using the canonical largest-remainder allocator so the integer minor units are conserved
-exactly (no cent lost or created). For the catalog's worked cases this decomposition is unique:
-a single creditor (CC-16/31/32/65) or a single debtor (CC-02/64) admits exactly one split, and
-that is what every fixture asserts.
+The decomposition into directed ``(debtor, creditor)`` obligations is uniquely determined by the
+facts ONLY when the expense has a single creditor (CC-16/31/32/65 — every debtor owes the lone
+creditor its full deficit) or a single debtor (CC-02/64 — the lone debtor owes each creditor its
+full credit). Those two shapes are exactly what every catalog fixture asserts.
+
+A multi-creditor AND multi-debtor expense (>=2 of each) has NO unique decomposition: any way of
+matching debtors to creditors invents a directed obligation between two payers who did not
+directly transact — the exact "debt-simplification invents edges between non-transacting parties"
+anti-feature CC-50 / §1.6 declare OUT OF SCOPE for v1, only applied inside a single expense
+instead of across the ledger. v1 therefore REJECTS this shape with
+``DomainValidationError(AMBIGUOUS_MULTI_PAYER_NETTING)`` rather than substituting a
+proportional (or any) allocation; true multi-payer-multi-debtor netting is deferred to v2
+alongside ``simplify_debts``. In practice this shape is only reachable from a multi-payer split
+where the payments do not net to a single creditor or debtor.
 
 Aggregation. Signed obligations are summed per unordered pair across the ledger; opposing legs
 cancel (CC-02: Женя↔Тимофей -> 0, emit NO edge) and unequal opposing legs net to ONE residual
@@ -28,9 +37,8 @@ parties. Money is integer minor units throughout; no binary IEEE-754 in the mone
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from decimal import Decimal
 
-from domain.money import apply_rounding
+from domain.errors import AMBIGUOUS_MULTI_PAYER_NETTING, DomainValidationError
 from domain.types import Edge
 
 
@@ -38,29 +46,48 @@ def _decompose_expense(balance: Mapping[int, int]) -> dict[tuple[int, int], int]
     """Decompose ONE expense's per-payer balance map into directed ``(debtor, creditor) -> amount``.
 
     Creditors (balance > 0) are owed; debtors (balance < 0) owe. ``Σ creditor == Σ |debtor|``
-    (per-expense INV-4). Each debtor's deficit is distributed across the creditors in proportion
-    to credit, allocated through ``apply_rounding`` so integer minor units are conserved exactly.
-    A single-creditor or single-debtor expense (every catalog case) has a unique decomposition.
+    (per-expense INV-4). The decomposition is exact integer arithmetic (no rounding) and is
+    well-defined ONLY for the two unambiguous shapes:
+
+    * single creditor (any number of debtors): each debtor owes the lone creditor its FULL
+      deficit (CC-16 / CC-31 / CC-32 / CC-65);
+    * single debtor (any number of creditors): the lone debtor owes each creditor its FULL
+      credit (CC-02 / CC-64).
+
+    A multi-creditor AND multi-debtor expense (>=2 of each) has no unique decomposition — any
+    matching invents an obligation between two payers who did not directly transact (CC-50). v1
+    REJECTS it with ``DomainValidationError(AMBIGUOUS_MULTI_PAYER_NETTING)`` (CR-01); v2 will
+    define true multi-payer-multi-debtor netting alongside ``simplify_debts``.
+
+    Raises:
+        DomainValidationError: ``AMBIGUOUS_MULTI_PAYER_NETTING`` when the expense has >=2
+            creditors AND >=2 debtors (CR-01).
     """
     creditors = {pid: amt for pid, amt in balance.items() if amt > 0}
     debtors = {pid: -amt for pid, amt in balance.items() if amt < 0}  # store as positive deficit
     if not creditors or not debtors:
         return {}  # self-expense / all-zero -> no obligation (CC-30)
 
-    total_credit = sum(creditors.values())
-    obligations: dict[tuple[int, int], int] = {}
+    # CR-01: >=2 creditors AND >=2 debtors is ambiguous — reject rather than invent edges (CC-50).
+    if len(creditors) >= 2 and len(debtors) >= 2:
+        raise DomainValidationError(
+            AMBIGUOUS_MULTI_PAYER_NETTING,
+            "a single expense with >=2 creditors and >=2 debtors has no unique who-owes-whom "
+            "decomposition; matching debtors to creditors would invent an obligation between "
+            "non-transacting payers (CC-50). Multi-payer-multi-debtor netting is a v2 feature.",
+        )
 
-    for debtor, deficit in debtors.items():
-        # Split this debtor's deficit across creditors in proportion to each creditor's credit.
-        # Largest-remainder over the integer deficit conserves cents exactly (no drift).
-        ideal = {
-            creditor: Decimal(deficit) * Decimal(credit) / Decimal(total_credit)
-            for creditor, credit in creditors.items()
-        }
-        allocated = apply_rounding(ideal, deficit)
-        for creditor, amount in allocated.items():
-            if amount > 0:
-                obligations[(debtor, creditor)] = obligations.get((debtor, creditor), 0) + amount
+    obligations: dict[tuple[int, int], int] = {}
+    if len(creditors) == 1:
+        # Single creditor: every debtor owes the lone creditor its full deficit (unique).
+        (creditor,) = creditors
+        for debtor, deficit in debtors.items():
+            obligations[(debtor, creditor)] = deficit
+    else:
+        # Single debtor (creditors may be many): the lone debtor owes each creditor its credit.
+        (debtor,) = debtors
+        for creditor, credit in creditors.items():
+            obligations[(debtor, creditor)] = credit
 
     return obligations
 

@@ -17,6 +17,7 @@ These pin the product's single most consequential decision (§1.6, "Most dangero
 from __future__ import annotations
 
 import pytest
+from domain.errors import AMBIGUOUS_MULTI_PAYER_NETTING, DomainValidationError
 from domain.netting import net_balances, simplify_debts
 from domain.orchestrators import compute_balances
 from domain.types import (
@@ -443,16 +444,67 @@ def test_net_balances_single_creditor_decomposition_is_unique() -> None:
     assert _edge_map(edges) == {(2, 1): 600, (3, 1): 400}
 
 
-def test_net_balances_creditor_allocated_zero_emits_no_edge() -> None:
-    """A creditor whose proportional share rounds to 0 receives NO edge (no phantom 0-amount edge).
+def test_net_balances_single_debtor_decomposition_is_unique() -> None:
+    """One debtor, two creditors -> the lone debtor owes each creditor its FULL credit (unique).
 
-    Single debtor C(3) owes 3; creditors A(1) credit 1000, B(2) credit 1. The proportional split
-    `3*1000/1001 ≈ 2.997` and `3*1/1001 ≈ 0.003` floors to {A:2, B:0}, remainder 1 goes to the
-    larger fraction (A) -> A 3, B 0. B's 0 obligation must NOT become a `(3, 2): 0` edge.
+    A VALID per-expense balance map conserves money (Σ creditor == |debtor| — per-expense INV-4).
+    Debtor C(3) owes 1001; creditors A(1) credit 1000 and B(2) credit 1. The decomposition is
+    exact integer arithmetic with no rounding: C owes A 1000 and C owes B 1 (no invented edge,
+    no phantom 0-amount edge — a 0-credit payer is not a creditor at all).
     """
-    edges = net_balances([{1: 1000, 2: 1, 3: -3}])
-    assert _edge_map(edges) == {(3, 1): 3}  # only the non-zero obligation; B gets no edge
+    edges = net_balances([{1: 1000, 2: 1, 3: -1001}])
+    assert _edge_map(edges) == {(3, 1): 1000, (3, 2): 1}
     assert all(e.amount_minor > 0 for e in edges)
+
+
+# --------------------------------------------------------------------------- #
+# CR-01 — multi-creditor AND multi-debtor expense is REJECTED as ambiguous (CC-50)
+# --------------------------------------------------------------------------- #
+
+
+def test_cr01_multi_payer_multi_debtor_expense_is_rejected() -> None:
+    """CR-01: >=2 creditors AND >=2 debtors has no unique decomposition -> reject (CC-50).
+
+    Repro from the review: A pays 6000 / B pays 4000, eaters A,B,C,D equal over a 10000 bill ->
+    per-payer balances {1:+3500, 2:+1500, 3:-2500, 4:-2500} (2 creditors, 2 debtors). Any
+    matching invents an edge between non-transacting parties (e.g. "C owes B"), the exact CC-50
+    anti-feature. v1 raises AMBIGUOUS_MULTI_PAYER_NETTING instead of inventing an allocation.
+    """
+    with pytest.raises(DomainValidationError) as exc:
+        net_balances([{1: 3500, 2: 1500, 3: -2500, 4: -2500}])
+    assert exc.value.code == AMBIGUOUS_MULTI_PAYER_NETTING
+
+
+def test_cr01_multi_payer_multi_debtor_via_compute_balances_is_rejected() -> None:
+    """CR-01: the rejection also fires through the orchestrator on a real multi-payer expense.
+
+    Bill 10000, payments A(1) 6000 + B(2) 4000, eaters A,B,C,D equal -> 2 creditors, 2 debtors.
+    """
+    e = (
+        ExpenseInput(
+            total_minor=10000,
+            is_food=False,
+            participations=(_part(1), _part(2), _part(3), _part(4)),
+            alcohol_lines=(),
+            payments=(_pay(1, 6000), _pay(2, 4000)),
+        ),
+        _overlay(),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        compute_balances([e])
+    assert exc.value.code == AMBIGUOUS_MULTI_PAYER_NETTING
+
+
+def test_cr01_single_creditor_multi_debtor_remains_valid() -> None:
+    """CR-01 boundary: a single creditor with MANY debtors stays valid and unique (CC-65)."""
+    edges = net_balances([{1: 1000, 2: -400, 3: -300, 4: -300}])
+    assert _edge_map(edges) == {(2, 1): 400, (3, 1): 300, (4, 1): 300}
+
+
+def test_cr01_single_debtor_multi_creditor_remains_valid() -> None:
+    """CR-01 boundary: a single debtor with MANY creditors stays valid and unique (CC-16)."""
+    edges = net_balances([{1: 400, 2: 300, 3: 300, 4: -1000}])
+    assert _edge_map(edges) == {(4, 1): 400, (4, 2): 300, (4, 3): 300}
 
 
 # --------------------------------------------------------------------------- #

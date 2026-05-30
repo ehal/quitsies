@@ -184,6 +184,67 @@ def valid_expense(draw: st.DrawFn) -> ExpenseInput:
 
 
 @st.composite
+def valid_multipayer_expense(draw: st.DrawFn) -> ExpenseInput:
+    """A well-formed non-food equal-split expense whose total is split across 1..k payers.
+
+    Unlike ``valid_expense`` (always a single payer covering the whole bill), this strategy
+    partitions a positive total into ``1..k`` strictly-positive payment lines drawn from the
+    participant ids, so multi-payer netting shapes — including the ambiguous multi-creditor +
+    multi-debtor case (CR-01) — are actually generated. Payments sum to total exactly (INV-3);
+    each amount > 0. Equal split over all participants (every participant is an eater).
+    """
+    total = draw(st.integers(min_value=1, max_value=MAX_TOTAL_MINOR))
+    n = draw(st.integers(min_value=2, max_value=MAX_GROUP_SIZE))
+    ids = draw(
+        st.lists(
+            st.integers(min_value=0, max_value=MAX_PERSON_ID),
+            min_size=n,
+            max_size=n,
+            unique=True,
+        )
+    )
+
+    participations = tuple(
+        ParticipationInput(person_id=pid, ate=True, drank=False) for pid in ids
+    )
+
+    # Partition `total` into k positive parts (k <= number of distinct payers <= n). Choose k
+    # cut points in 1..total-1 to split the integer total into k contiguous positive chunks.
+    k = draw(st.integers(min_value=1, max_value=min(n, max(1, total))))
+    if k == 1:
+        amounts = [total]
+    else:
+        cuts = sorted(
+            draw(
+                st.lists(
+                    st.integers(min_value=1, max_value=total - 1),
+                    min_size=k - 1,
+                    max_size=k - 1,
+                    unique=True,
+                )
+            )
+        )
+        bounds = [0, *cuts, total]
+        amounts = [bounds[i + 1] - bounds[i] for i in range(k)]
+
+    payer_ids = draw(
+        st.lists(st.sampled_from(ids), min_size=k, max_size=k, unique=True)
+    )
+    payments = tuple(
+        PaymentInput(payer_person_id=pid, amount_minor=amt)
+        for pid, amt in zip(payer_ids, amounts, strict=True)
+    )
+
+    return ExpenseInput(
+        total_minor=total,
+        is_food=False,
+        participations=participations,
+        alcohol_lines=(),
+        payments=payments,
+    )
+
+
+@st.composite
 def valid_expense_with_components(
     draw: st.DrawFn,
 ) -> tuple[ExpenseInput, int, int]:
