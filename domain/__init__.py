@@ -23,6 +23,7 @@ from domain.errors import (
     PAYMENTS_SUM_MISMATCH,
     DomainValidationError,
 )
+from domain.money import apply_rounding, from_minor, to_minor
 from domain.types import (
     AlcoholLineInput,
     AlcoholMode,
@@ -51,4 +52,8 @@ __all__ = [
     "PAYMENT_AMOUNT_NOT_POSITIVE",
     "NO_PARTICIPANTS",
     "FOOD_REQUIRES_EATER",
+    # Money primitives (Wave 1): the canonical allocator + scale-agnostic conversion
+    "apply_rounding",
+    "to_minor",
+    "from_minor",
 ]

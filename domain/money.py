@@ -18,7 +18,7 @@ remainder is the PRIMARY key and ``person_id`` is ONLY the secondary tie-break (
 from __future__ import annotations
 
 from collections.abc import Mapping
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 
 def apply_rounding(ideal_shares: Mapping[int, Decimal], total_minor: int) -> dict[int, int]:
@@ -66,3 +66,69 @@ def apply_rounding(ideal_shares: Mapping[int, Decimal], total_minor: int) -> dic
     for pid in order[:remainder]:  # EXACTLY `remainder` bumps (CC-04 / CC-05 / CC-41)
         out[pid] += 1
     return out
+
+
+def resolve_volume_line_minor(unit_price_minor: int, qty: Decimal) -> int:
+    """Resolve one by-volume alcohol line (``unit_price_minor * qty``) to integer minor units.
+
+    The product ``price x qty`` is computed in exact ``Decimal`` arithmetic (the unit price
+    is integer minor units; ``qty`` is a ``Decimal`` of litres) and quantized to an integer
+    minor unit with ``ROUND_HALF_UP``, applied exactly ONCE on the per-line product.
+
+    The rounding mode is pinned to ``ROUND_HALF_UP`` (CC-45b): Decimal's default is
+    ``ROUND_HALF_EVEN`` (banker's rounding), which is non-reproducible for this domain
+    (PITFALLS Pitfall 4). The IEEE-754 binary type is never used (CC-47b — a binary product
+    such as ``0.29 * 7`` would yield ``2.0299999999999998`` and truncate to 202 instead of
+    203).
+
+    Args:
+        unit_price_minor: Integer price per unit volume, in minor units.
+        qty: Quantity in litres (or 0.5L units), as an exact ``Decimal``.
+
+    Returns:
+        The line amount in integer minor units (e.g. ``1333 * Decimal('1.5')`` -> ``2000``).
+    """
+    raw = Decimal(unit_price_minor) * qty
+    return int(raw.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def to_minor(amount: Decimal, exponent: int) -> int:
+    """Convert a ``Decimal`` major-unit amount to integer minor units for the given scale.
+
+    ``exponent`` is the number of minor-unit decimal places for the currency (2 for EUR,
+    0 for JPY, 3 for a 3-decimal currency) — passed explicitly so the engine stays
+    scale-agnostic; there is NO hardcoded 2 / divide-by-100 (CC-29 / CC-54). The shift is
+    exact ``Decimal`` arithmetic with ``ROUND_HALF_UP`` on any residual fraction; the binary
+    IEEE-754 type is never used.
+
+    Args:
+        amount: The major-unit amount as an exact ``Decimal`` (e.g. ``Decimal('12.34')``).
+        exponent: Minor-unit decimal places for the currency (>= 0).
+
+    Returns:
+        The amount in integer minor units (e.g. ``to_minor(Decimal('12.34'), 2)`` -> ``1234``).
+    """
+    scale = Decimal(10) ** exponent
+    return int((amount * scale).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def from_minor(minor: int, exponent: int) -> Decimal:
+    """Convert integer minor units back to a ``Decimal`` major-unit amount at the given scale.
+
+    Inverse of :func:`to_minor` for representable amounts:
+    ``from_minor(to_minor(d, e), e) == d``. The result is quantized to exactly ``exponent``
+    decimal places so it serializes as an exact decimal string (CC-38 — money crosses the
+    API as strings, never JSON numbers). Scale-agnostic via the explicit ``exponent`` arg
+    (no hardcoded divide-by-100; CC-29 / CC-54). The binary IEEE-754 type is never used.
+
+    Args:
+        minor: The amount in integer minor units.
+        exponent: Minor-unit decimal places for the currency (>= 0).
+
+    Returns:
+        The major-unit amount as a ``Decimal`` with ``exponent`` decimal places
+        (e.g. ``from_minor(5250, 2)`` -> ``Decimal('52.50')``).
+    """
+    scale = Decimal(10) ** exponent
+    quantum = Decimal(1).scaleb(-exponent)  # 10**-exponent, e.g. Decimal('0.01') for 2
+    return (Decimal(minor) / scale).quantize(quantum, rounding=ROUND_HALF_UP)
