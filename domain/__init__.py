@@ -24,12 +24,14 @@ from domain.errors import (
     DomainValidationError,
 )
 from domain.money import apply_rounding, from_minor, to_minor
+from domain.orchestrators import compute_expense_breakdown
 from domain.rollup import roll_up_to_payers
 from domain.split import split_expense
 from domain.types import (
     AlcoholLineInput,
     AlcoholMode,
     Edge,
+    ExpenseBreakdown,
     ExpenseInput,
     ParticipationInput,
     PayerOverlay,
@@ -45,6 +47,7 @@ __all__ = [
     "ExpenseInput",
     "PayerOverlay",
     "Edge",
+    "ExpenseBreakdown",
     # Typed error contract
     "DomainValidationError",
     "NEGATIVE_TOTAL",
@@ -62,4 +65,6 @@ __all__ = [
     "split_expense",
     # Roll-up (Wave 2): collapse already-rounded individual shares onto settled_by nodes
     "roll_up_to_payers",
+    # Orchestrators (Wave 3): per-expense pipeline (split -> roll-up -> per-payer balances)
+    "compute_expense_breakdown",
 ]

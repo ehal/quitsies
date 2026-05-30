@@ -107,3 +107,23 @@ class Edge:
     debtor_payer_id: int
     creditor_payer_id: int
     amount_minor: int
+
+
+@dataclass(frozen=True, slots=True)
+class ExpenseBreakdown:
+    """The per-expense result of ``compute_expense_breakdown`` (CORNER-CASES §1.6).
+
+    A frozen view of one expense's three derived layers, each a tuple of
+    ``(person_id, amount_minor)`` pairs (tuple, not Mapping, so the DTO stays frozen +
+    hashable — same rationale as ``PayerOverlay``):
+
+    * ``per_individual`` — each participant's integer share (from ``split_expense``);
+      ``Σ == total_minor`` (INV-1).
+    * ``per_payer_charge`` — each payer node's rolled-up charge (from ``roll_up_to_payers``).
+    * ``per_payer_balance`` — each payer's signed balance ``Σ(paid) − charge`` for this
+      expense; positive = is owed, negative = owes; ``Σ == 0`` (INV-4).
+    """
+
+    per_individual: tuple[tuple[int, int], ...]
+    per_payer_charge: tuple[tuple[int, int], ...]
+    per_payer_balance: tuple[tuple[int, int], ...]
