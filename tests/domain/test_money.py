@@ -18,7 +18,6 @@ from decimal import Decimal
 from itertools import permutations
 
 import pytest
-
 from domain.money import apply_rounding
 
 D = Decimal
@@ -45,25 +44,31 @@ def equal_ideal(total: int, ids: list[int]) -> dict[int, Decimal]:
     ("total", "ids", "expected"),
     [
         # CC-03: 100.00 over 3 — one leftover cent, tied fractions => lowest id (1).
-        (10000, [1, 2, 3], {1: 3334, 2: 3333, 3: 3333}),
+        pytest.param(10000, [1, 2, 3], {1: 3334, 2: 3333, 3: 3333}, id="cc03"),
         # CC-04: 0.01 over 3 — fewer cents than people; only id1 gets it.
-        (1, [1, 2, 3], {1: 1, 2: 0, 3: 0}),
+        pytest.param(1, [1, 2, 3], {1: 1, 2: 0, 3: 0}, id="cc04"),
         # CC-05: 0.05 over 3 — floors 1 each, remainder 2 => two lowest ids.
-        (5, [1, 2, 3], {1: 2, 2: 2, 3: 1}),
+        pytest.param(5, [1, 2, 3], {1: 2, 2: 2, 3: 1}, id="cc05"),
         # CC-06: 1000 over 7 (tied) — remainder 6 => ids 1-6 get +1, id7 shorted.
-        (1000, [1, 2, 3, 4, 5, 6, 7], {1: 143, 2: 143, 3: 143, 4: 143, 5: 143, 6: 143, 7: 142}),
+        pytest.param(
+            1000,
+            [1, 2, 3, 4, 5, 6, 7],
+            {1: 143, 2: 143, 3: 143, 4: 143, 5: 143, 6: 143, 7: 142},
+            id="cc06",
+        ),
         # CC-35: 10000 over 7 — remainder 4 => ids 1-4 = 1429.
-        (
+        pytest.param(
             10000,
             [1, 2, 3, 4, 5, 6, 7],
             {1: 1429, 2: 1429, 3: 1429, 4: 1429, 5: 1428, 6: 1428, 7: 1428},
+            id="cc35",
         ),
         # CC-41: 7 over 4 (remainder == n-1) — ids 1-3 = 2, id4 = 1; never sums to 8.
-        (7, [1, 2, 3, 4], {1: 2, 2: 2, 3: 2, 4: 1}),
+        pytest.param(7, [1, 2, 3, 4], {1: 2, 2: 2, 3: 2, 4: 1}, id="cc41"),
         # CC-29: 1000 over 3 (3-decimal currency) — NO ÷100; id1 gets the leftover.
-        (1000, [1, 2, 3], {1: 334, 2: 333, 3: 333}),
+        pytest.param(1000, [1, 2, 3], {1: 334, 2: 333, 3: 333}, id="cc29"),
         # CC-54: 100 over 3 (0-decimal currency, JPY-like) — scale-agnostic; id1 gets it.
-        (100, [1, 2, 3], {1: 34, 2: 33, 3: 33}),
+        pytest.param(100, [1, 2, 3], {1: 34, 2: 33, 3: 33}, id="cc54"),
     ],
 )
 def test_apply_rounding_equal_split(
