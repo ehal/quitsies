@@ -123,14 +123,19 @@ def compute_balances(
         for payer, amount in expense_balance.items():
             accumulated[payer] = accumulated.get(payer, 0) + amount
 
-    # INV-4: each per-expense fold conserves money, so the running total does too.
-    assert sum(accumulated.values()) == 0, "INV-4 violated: per-payer balances must sum to 0"
+    # INV-4: each per-expense fold conserves money, so the running total does too. This is a
+    # load-bearing money-conservation guarantee, so it is an explicit raise — NOT an `assert`,
+    # which `python -O` strips, silently disabling the check in an optimized deployment (WR-01).
+    if sum(accumulated.values()) != 0:
+        raise AssertionError("INV-4 violated: per-payer balances must sum to 0")
 
     edges = net_balances(per_expense_balances)
 
-    # INV-5: at most one antisymmetric edge per unordered payer pair.
+    # INV-5: at most one antisymmetric edge per unordered payer pair. Explicit raise (not an
+    # `assert`) for the same -O-stripping reason (WR-01).
     seen_pairs = {frozenset((edge.debtor_payer_id, edge.creditor_payer_id)) for edge in edges}
-    assert len(seen_pairs) == len(edges), "INV-5 violated: more than one edge per payer pair"
+    if len(seen_pairs) != len(edges):
+        raise AssertionError("INV-5 violated: more than one edge per payer pair")
 
     return accumulated, edges
 

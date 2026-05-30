@@ -23,15 +23,20 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from domain.orchestrators import compute_expense_breakdown
+import pytest
+from domain.orchestrators import compute_balances, compute_expense_breakdown
 from domain.types import (
     AlcoholLineInput,
     AlcoholMode,
+    Edge,
+    ExpenseBreakdown,
     ExpenseInput,
     ParticipationInput,
     PayerOverlay,
     PaymentInput,
 )
+
+from domain import orchestrators
 
 
 def _part(person_id: int, *, ate: bool = True, drank: bool = False) -> ParticipationInput:
@@ -230,3 +235,67 @@ def test_breakdown_exposes_shares_and_charges() -> None:
     assert dict(b.per_individual) == {1: 3334, 2: 3333, 3: 3333}  # INV-1: sums to 10000
     assert dict(b.per_payer_charge) == {1: 3334, 2: 3333, 3: 3333}  # identity overlay
     assert sum(dict(b.per_individual).values()) == e.total_minor  # INV-1
+
+
+# --------------------------------------------------------------------------- #
+# WR-01 — INV-4 / INV-5 conservation guards are explicit raises (survive `-O`),
+#          not `assert`s. These force the guard via a non-conserving stub so the
+#          load-bearing money-conservation check is proven to fire.
+# --------------------------------------------------------------------------- #
+
+
+def test_wr01_inv4_violation_raises_not_silently_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WR-01: a non-conserving per-expense balance must raise (INV-4), not slip through under -O.
+
+    The guard is unreachable on valid input (the fold always conserves), so we stub
+    ``compute_expense_breakdown`` to return a balance whose Σ != 0 and assert the explicit
+    raise fires — proving the conservation check is not an `assert` that `python -O` strips.
+    """
+    e = ExpenseInput(
+        total_minor=10000,
+        is_food=False,
+        participations=(_part(1), _part(2)),
+        alcohol_lines=(),
+        payments=(_pay(1, 10000),),
+    )
+
+    def _broken_breakdown(_e: ExpenseInput, _o: PayerOverlay) -> ExpenseBreakdown:
+        # Σ balances == 7 != 0 -> money not conserved.
+        return ExpenseBreakdown(
+            per_individual=((1, 10000),),
+            per_payer_charge=((1, 10000),),
+            per_payer_balance=((1, 7),),
+        )
+
+    monkeypatch.setattr(orchestrators, "compute_expense_breakdown", _broken_breakdown)
+    with pytest.raises(AssertionError, match="INV-4"):
+        compute_balances([(e, _overlay())])
+
+
+def test_wr01_inv5_violation_raises_not_silently_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WR-01: more than one edge per unordered pair must raise (INV-5), not slip through under -O.
+
+    Stub ``net_balances`` to return two edges on the SAME unordered pair (1,2). The balance fold
+    still conserves (the real breakdown runs), so INV-4 passes and we reach the INV-5 guard.
+    """
+    e = ExpenseInput(
+        total_minor=10000,
+        is_food=False,
+        participations=(_part(1), _part(2)),
+        alcohol_lines=(),
+        payments=(_pay(1, 10000),),
+    )
+
+    def _duplicate_pair_edges(_balances: object) -> list[Edge]:
+        return [
+            Edge(debtor_payer_id=2, creditor_payer_id=1, amount_minor=5000),
+            Edge(debtor_payer_id=1, creditor_payer_id=2, amount_minor=1),
+        ]
+
+    monkeypatch.setattr(orchestrators, "net_balances", _duplicate_pair_edges)
+    with pytest.raises(AssertionError, match="INV-5"):
+        compute_balances([(e, _overlay())])
