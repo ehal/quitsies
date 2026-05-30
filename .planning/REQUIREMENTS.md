@@ -17,8 +17,8 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 ### Accounts & Access (AUTH)
 
 - [x] **AUTH-01**: User can register an account with email and password
-- [ ] **AUTH-02**: User can log in and stay logged in across sessions (httpOnly JWT cookie)
-- [ ] **AUTH-03**: User can log out
+- [x] **AUTH-02**: User can log in and stay logged in across sessions (httpOnly JWT cookie)
+- [x] **AUTH-03**: User can log out
 - [ ] **AUTH-04**: Only authenticated members of a trip can view or modify that trip's data
 
 ### Participants & Payer Overlay (MEMBER)
@@ -125,8 +125,8 @@ Which phases cover which requirements. Populated during roadmap creation.
 | TRIP-03 | Phase 2 | Pending |
 | TRIP-04 | Phase 2 | Pending |
 | AUTH-01 | Phase 2 | Complete |
-| AUTH-02 | Phase 2 | Pending |
-| AUTH-03 | Phase 2 | Pending |
+| AUTH-02 | Phase 2 | Complete |
+| AUTH-03 | Phase 2 | Complete |
 | AUTH-04 | Phase 2 | Pending |
 | MEMBER-01 | Phase 2 | Pending |
 | MEMBER-02 | Phase 3 | Pending |

@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-30T16:52:13.296Z"
+last_updated: "2026-05-30T17:02:40.047Z"
 last_activity: 2026-05-30
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 9
-  completed_plans: 6
+  completed_plans: 7
   percent: 20
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 2 (Persistence, Accounts & Audit Foundation) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-05-30
 
-Progress: [███████░░░] 67%
+Progress: [████████░░] 78%
 
 ## Performance Metrics
 
@@ -57,6 +57,7 @@ Progress: [███████░░░] 67%
 | Phase 1 P4 | 12min | 2 tasks | 6 files |
 | Phase 1 P5 | 14 | 2 tasks | 3 files |
 | Phase 2 P01 | 9 min | 3 tasks | 33 files |
+| Phase 2 P02 | 6min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -86,6 +87,8 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 2]: [02-01]: Backend wraps domain/ under backend/ with split settings (base/dev/prod via django-environ); custom email User (accounts.User, no username) owns accounts 0001_initial so AUTH_USER_MODEL is never set late; import-linter domain purity KEPT after backend/ added.
 - [Phase ?]: [Phase 2]: [02-01]: SoftDeleteModel dual managers (objects=active-only filtering literal 'active' to avoid manager<->model cycle, all_objects=everything); TripScopedQuerysetMixin scopes get_queryset by membership (list-endpoint IDOR fix) + IsTripMember via lazy apps.get_model so it imports before trips models exist.
 - [Phase ?]: [Phase 2]: [02-01]: Backend pins follow installed/resolvable versions on Python 3.11.9 (DRF ~=3.16, drf-spectacular ~=0.28, gunicorn ~=23.0); tests default to DJANGO_TEST_DB=sqlite-fast with Postgres JSONB tests deferred behind @pytest.mark.postgres.
+- [Phase ?]: [Phase 2]: [02-02]: Email-only cookie-JWT auth wired via dj-rest-auth — RegisterSerializer strips username + adds an explicit duplicate-email 400 guard (base only rejects VERIFIED dupes under EMAIL_VERIFICATION=none); UserDetailsSerializer is explicit fields=[id,email] (no __all__). allauth.socialaccount must be INSTALLED (hard import dep of dj_rest_auth.registration) even though only email registration is used.
+- [Phase ?]: [Phase 2]: [02-02]: Logout is a real invalidation, not just a cookie wipe — token_blacklist + ROTATE/BLACKLIST_AFTER_ROTATION mean a captured refresh returns 401 'Token is blacklisted' after logout (proven). Session survives a simulated restart via the refresh cookie alone; CSRF gate (JWT_AUTH_COOKIE_USE_CSRF=True) fires on cookie-authed unsafe requests.
 
 ### Pending Todos
 
@@ -111,6 +114,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-30T16:51:42.455Z
+Last session: 2026-05-30T17:02:08.981Z
 Stopped at: Completed 01-04-PLAN.md (Wave 3 netting + orchestrators)
 Resume file: None
