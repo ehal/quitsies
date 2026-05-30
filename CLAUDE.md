@@ -198,7 +198,20 @@ If everything else fails, the money math must be **provably correct** and the le
 <!-- GSD:conventions-start source:CONVENTIONS.md -->
 ## Conventions
 
-Conventions not yet established. Will populate as patterns emerge during development.
+**Local dev environment (Windows host):**
+- Shell is **PowerShell** (use `python -m pip`, `python -m pytest`, `python backend/manage.py ...`). Avoid Unix-only console-script shims.
+- Only **Python 3.11.9** is installed locally (no `uv`/`poetry`). The Docker image targets **3.13** — develop/test on 3.11; do NOT require 3.13 locally.
+- Console entry-point scripts are **not on PATH** (Windows Store Python). Run tools via their module: `python -m pytest`, `python -m pip`. **import-linter has no `__main__`** — run the purity gate as: `python -c "from importlinter.cli import lint_imports; import sys; sys.exit(lint_imports())"`.
+- **Postgres daemon is not running locally** — the test suite defaults to **sqlite-fast**; Postgres-fidelity (JSONB) tests are marked `@pytest.mark.postgres` and skipped by default. Critical logic/isolation assertions MUST also run unmarked on sqlite-fast (never gate a correctness check behind the postgres marker).
+- **Docker daemon is not running locally** — `docker compose config` validates, but `docker build` / `docker compose up` cannot run here; treat the full Docker smoke as deferred manual verification (tracked in `02-HUMAN-UAT.md`).
+- Pinned dependency reality on 3.11.9: DRF **3.16.x** (not 3.17), drf-spectacular 0.28, gunicorn 23 — use what resolves, per the research version notes.
+
+**Code conventions established so far:**
+- Money: integer **minor units** + `Decimal` at boundaries — **never `float`** in the money path. `domain/` stays Django-free (import-linter contract enforced).
+- The pure `domain/` engine is the ONLY source of calculation logic; `backend/apps/expenses/services.py` (Phase 3) is the sole ORM↔domain bridge. Thin views → fat services → pure engine.
+- DRF: explicit serializer `fields` (never `__all__`); server-set fields (`trip`/`created_by`/`status`) read-only; every domain `get_queryset` scoped by trip membership (list-view IDOR fix — object perms are not enough).
+- Soft-delete only (no hard deletes); every create/edit/disable writes an append-only `AuditLogEntry` with actor + required reason.
+- Git: isolated **local** repo with **no remote** — commit locally, **never push**, never add a remote. Commit each task atomically.
 <!-- GSD:conventions-end -->
 
 <!-- GSD:architecture-start source:ARCHITECTURE.md -->
