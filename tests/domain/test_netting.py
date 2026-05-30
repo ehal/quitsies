@@ -17,7 +17,6 @@ These pin the product's single most consequential decision (§1.6, "Most dangero
 from __future__ import annotations
 
 import pytest
-
 from domain.netting import net_balances, simplify_debts
 from domain.orchestrators import compute_balances
 from domain.types import (
@@ -72,7 +71,7 @@ def _pairs(edges: list[Edge]) -> set[frozenset[int]]:
 
 
 def test_cc02_two_day_netting_cancels_one_pair_to_zero() -> None:
-    """CC-02: Женя↔Тимофей nets to 0 (single 0, not two edges); Толя owes Женя 100 AND Тимофей 100."""
+    """CC-02: Женя↔Тимофей nets to 0 (one 0, not two edges); Толя owes Женя 100 + Тимофей 100."""
     # E1: Женя(1) pays 30000, eaters 1,2,3 -> +20000/-10000/-10000.
     e1 = _expense(30000, (1, 2, 3), payer=1)
     # E2: Тимофей(3) pays 30000, eaters 1,2,3 -> -10000/-10000/+20000.
@@ -129,16 +128,28 @@ def test_cc66_partial_net_keeps_larger_debtor() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_cc32_three_way_partial_netting_single_creditor() -> None:
-    """CC-32: A sole creditor -> B owes A 1500, C owes A 3900; B↔C net 0."""
-    e1 = _expense(9000, (1, 2, 3), payer=1)  # A +6000, B -3000, C -3000
-    e2 = _expense(3000, (2, 3), payer=2)  # B +1500, C -1500
-    e3 = _expense(1200, (1, 3), payer=3)  # C +600, A -600
+def test_cc32_three_way_partial_netting_per_expense_summation() -> None:
+    """CC-32: three-way partial netting via CANONICAL per-expense-direct-obligation summation.
+
+    The catalog's CC-32 worked "expected" ({B->A 1500, C->A 3900}, B<->C net 0) decomposes the
+    AGGREGATE balances (A sole creditor). But CC-50 PINS the canonical rule: sum signed DIRECT
+    obligations per pair from the active ledger; NEVER collapse to per-payer net then re-decompose.
+    B and C DID transact directly in E2 (C owes B 1500), so the per-expense summation surfaces a
+    real B<->C edge. The two definitions diverge exactly here; per CC-50 we keep the per-expense
+    one (it also satisfies every aggregate balance and Σ==0). See SUMMARY deviation note.
+    """
+    e1 = _expense(9000, (1, 2, 3), payer=1)  # E1: B->A 3000, C->A 3000
+    e2 = _expense(3000, (2, 3), payer=2)  # E2: C->B 1500
+    e3 = _expense(1200, (1, 3), payer=3)  # E3: A->C 600 (nets against E1's C->A)
     balances, edges = compute_balances([e1, e2, e3])
-    assert balances == {1: 5400, 2: -1500, 3: -3900}  # sum 0
+    assert balances == {1: 5400, 2: -1500, 3: -3900}  # aggregate balances unchanged (sum 0)
     em = _edge_map(edges)
-    assert em == {(2, 1): 1500, (3, 1): 3900}  # both debtors -> sole creditor A
-    assert frozenset((2, 3)) not in _pairs(edges)  # B↔C net 0
+    # B->A 30.00; C->A 24.00 (3000 from E1 − 600 A->C from E3); C->B 15.00 (E2).
+    assert em == {(2, 1): 3000, (3, 1): 2400, (3, 2): 1500}
+    # Each payer's NET across its edges equals its aggregate balance (money conserved):
+    assert em[(2, 1)] - em[(3, 2)] == 1500  # B owes 3000 to A, is owed 1500 by C -> net -1500
+    assert em[(3, 1)] + em[(3, 2)] == 3900  # C owes A 2400 + B 1500 -> net -3900
+    assert em[(2, 1)] + em[(3, 1)] == 5400  # A is owed by B(3000) + C(2400) = 5400
 
 
 # --------------------------------------------------------------------------- #
@@ -147,7 +158,7 @@ def test_cc32_three_way_partial_netting_single_creditor() -> None:
 
 
 def test_cc65_pure_creditor_all_edges_point_to_p() -> None:
-    """CC-65: P funds every expense -> Q owes P 6000, R owes P 6000, S owes P 3000; P has no out-edge."""
+    """CC-65: P funds all -> Q owes P 6000, R owes P 6000, S owes P 3000; P has no out-edge."""
     # E1: P(1) pays 6000, eaters Q(2),R(3) -> 3000 each (P ate=false).
     e1 = (
         ExpenseInput(
@@ -430,6 +441,18 @@ def test_net_balances_single_creditor_decomposition_is_unique() -> None:
     # Single expense balance map: creditor A(1) +1000, debtors B(2) -600, C(3) -400.
     edges = net_balances([{1: 1000, 2: -600, 3: -400}])
     assert _edge_map(edges) == {(2, 1): 600, (3, 1): 400}
+
+
+def test_net_balances_creditor_allocated_zero_emits_no_edge() -> None:
+    """A creditor whose proportional share rounds to 0 receives NO edge (no phantom 0-amount edge).
+
+    Single debtor C(3) owes 3; creditors A(1) credit 1000, B(2) credit 1. The proportional split
+    `3*1000/1001 ≈ 2.997` and `3*1/1001 ≈ 0.003` floors to {A:2, B:0}, remainder 1 goes to the
+    larger fraction (A) -> A 3, B 0. B's 0 obligation must NOT become a `(3, 2): 0` edge.
+    """
+    edges = net_balances([{1: 1000, 2: 1, 3: -3}])
+    assert _edge_map(edges) == {(3, 1): 3}  # only the non-zero obligation; B gets no edge
+    assert all(e.amount_minor > 0 for e in edges)
 
 
 # --------------------------------------------------------------------------- #

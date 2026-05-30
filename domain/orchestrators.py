@@ -7,8 +7,11 @@
     aggregate payments per payer  -> paid[payer] (duplicate payer lines SUM first; CC-63)
     balance = paid − charge       -> per_payer_balance over the UNION of payer keys (INV-4)
 
-The whole-trip fold ``compute_balances`` (which runs this per expense over the ACTIVE ledger and
-nets the result into pairwise edges) is added alongside ``net_balances`` in Wave 3.
+``compute_balances`` is the whole-trip fold: it runs ``compute_expense_breakdown`` over the
+ACTIVE ledger subset (soft-delete is set-membership — the engine never reads a status flag;
+CC-25/67/71), accumulates per-payer balances across expenses (order-independent — INV-6), and
+calls ``net_balances`` to produce the pairwise "who owes whom" edges (INV-5). Recompute over
+the active set is the single source of truth (INV-7); ``Σ balances == 0`` on every fold (INV-4).
 
 Money stays integer minor units throughout — no binary IEEE-754 anywhere (the no-binary guard
 covers the money path), no hardcoded scale (CC-29 / CC-54).
@@ -16,9 +19,12 @@ covers the money path), no hardcoded scale (CC-29 / CC-54).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
+from domain.netting import net_balances
 from domain.rollup import roll_up_to_payers
 from domain.split import split_expense
-from domain.types import ExpenseBreakdown, ExpenseInput, PayerOverlay
+from domain.types import Edge, ExpenseBreakdown, ExpenseInput, PayerOverlay
 
 
 def _aggregate_payments(e: ExpenseInput) -> dict[int, int]:
@@ -81,6 +87,52 @@ def compute_expense_breakdown(e: ExpenseInput, overlay: PayerOverlay) -> Expense
         per_payer_charge=_as_pairs(per_payer_charge),
         per_payer_balance=_as_pairs(per_payer_balance),
     )
+
+
+def compute_balances(
+    ledger: Iterable[tuple[ExpenseInput, PayerOverlay]],
+) -> tuple[dict[int, int], list[Edge]]:
+    """Pure fold over the ACTIVE ledger -> ``(per_payer_balance, pairwise_edges)``.
+
+    Each ledger item is an ``(expense, overlay)`` pair — the overlay is the per-expense
+    snapshot taken at creation (CC-23), so a later trip-config change never rewrites history.
+    The ledger is the ACTIVE subset passed by the caller: soft-delete is set-membership and the
+    engine never reads a status flag (CC-25 / CC-69). A previously netted pair re-opens the
+    moment a leg is dropped from the set (CC-67); re-disabling an already-absent expense is a
+    no-op on balances because membership is a set (CC-71).
+
+    The fold accumulates per-payer balances across expenses (order-independent — INV-6; recompute
+    over the active set is the single source of truth — INV-7) and pins ``Σ balances == 0``
+    (INV-4). ``net_balances`` then produces the pairwise "who owes whom" edges (one antisymmetric
+    edge per transacting pair — INV-5; never an edge between non-transacting payers — CC-50).
+
+    Args:
+        ledger: An iterable of ``(ExpenseInput, PayerOverlay)`` pairs — the ACTIVE subset.
+
+    Returns:
+        ``(per_payer_balance, edges)``: the accumulated signed balance per payer (``Σ == 0``)
+        and the pairwise-from-ledger edge list.
+    """
+    accumulated: dict[int, int] = {}
+    per_expense_balances: list[dict[int, int]] = []
+
+    for e, overlay in ledger:
+        breakdown = compute_expense_breakdown(e, overlay)
+        expense_balance = dict(breakdown.per_payer_balance)
+        per_expense_balances.append(expense_balance)
+        for payer, amount in expense_balance.items():
+            accumulated[payer] = accumulated.get(payer, 0) + amount
+
+    # INV-4: each per-expense fold conserves money, so the running total does too.
+    assert sum(accumulated.values()) == 0, "INV-4 violated: per-payer balances must sum to 0"
+
+    edges = net_balances(per_expense_balances)
+
+    # INV-5: at most one antisymmetric edge per unordered payer pair.
+    seen_pairs = {frozenset((edge.debtor_payer_id, edge.creditor_payer_id)) for edge in edges}
+    assert len(seen_pairs) == len(edges), "INV-5 violated: more than one edge per payer pair"
+
+    return accumulated, edges
 
 
 def _as_pairs(mapping: dict[int, int]) -> tuple[tuple[int, int], ...]:
