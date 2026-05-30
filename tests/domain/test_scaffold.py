@@ -11,17 +11,15 @@ from dataclasses import FrozenInstanceError
 from decimal import Decimal
 
 import pytest
-
-from domain import errors as errmod
 from domain.errors import (
     ALCOHOL_EXCEEDS_TOTAL,
     ALCOHOL_REQUIRES_DRINKER,
-    DomainValidationError,
     FOOD_REQUIRES_EATER,
     NEGATIVE_TOTAL,
     NO_PARTICIPANTS,
     PAYMENT_AMOUNT_NOT_POSITIVE,
     PAYMENTS_SUM_MISMATCH,
+    DomainValidationError,
 )
 from domain.types import (
     AlcoholLineInput,
@@ -32,6 +30,8 @@ from domain.types import (
     PayerOverlay,
     PaymentInput,
 )
+
+from domain import errors as errmod
 
 
 def _make_expense() -> ExpenseInput:

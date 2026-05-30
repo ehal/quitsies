@@ -16,12 +16,12 @@ the public re-exports of the orchestrators land in later waves.
 from domain.errors import (
     ALCOHOL_EXCEEDS_TOTAL,
     ALCOHOL_REQUIRES_DRINKER,
-    DomainValidationError,
     FOOD_REQUIRES_EATER,
     NEGATIVE_TOTAL,
     NO_PARTICIPANTS,
     PAYMENT_AMOUNT_NOT_POSITIVE,
     PAYMENTS_SUM_MISMATCH,
+    DomainValidationError,
 )
 from domain.types import (
     AlcoholLineInput,
