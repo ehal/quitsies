@@ -1,0 +1,62 @@
+# Trip Budget Planner — local Docker Compose stack (DEL-01).
+#
+#   db  : Postgres 16 (pinned minor for reproducibility — RESEARCH A1), named volume,
+#         pg_isready healthcheck.
+#   web : Django backend built from docker/Dockerfile (py3.13-slim), migrate-on-start via
+#         docker/entrypoint.sh, gunicorn on :8000. Waits for db to be HEALTHY before booting
+#         (depends_on: service_healthy) so migrations never run against an un-ready DB
+#         (threat T-02-21).
+#
+# Secrets (SECRET_KEY, DB creds) enter the containers via env_file (.env) ONLY — never baked
+# into the image (threat T-02-20). Copy .env.example -> .env and fill real values before
+# `docker compose up`.
+#
+# Manual smoke (Docker may be absent on the dev Windows host — Manual-Only per VALIDATION.md):
+#   docker compose up -d
+#   docker compose exec web python manage.py migrate --check   # expect "no changes"
+#   open http://localhost:8000/api/schema/                     # OpenAPI schema responds
+
+services:
+  db:
+    image: postgres:16.4
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tbp}
+      POSTGRES_USER: ${POSTGRES_USER:-tbp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tbp}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Gate `web` until Postgres actually accepts connections.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tbp} -d ${POSTGRES_DB:-tbp}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    # .env supplies SECRET_KEY / DATABASE_URL / DEBUG / JWT_COOKIE_SECURE etc. at RUNTIME
+    # (never in the image — T-02-20). Marked required:false so `docker compose config`
+    # validates and the stack boots even before a developer copies .env.example -> .env
+    # (the `environment:` defaults below cover a local run); for any real deploy, provide
+    # a .env with a unique SECRET_KEY.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Local stack uses dev settings (DEBUG, relaxed cookie-secure over plain http) and
+      # points the DB at the `db` service; DJANGO_TEST_DB=postgres keeps dev.py off sqlite.
+      DJANGO_SETTINGS_MODULE: ${DJANGO_SETTINGS_MODULE:-config.settings.dev}
+      DJANGO_TEST_DB: ${DJANGO_TEST_DB:-postgres}
+      DATABASE_URL: ${DATABASE_URL:-postgres://tbp:tbp@db:5432/tbp}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

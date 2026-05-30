@@ -1,0 +1,50 @@
+# Keep the build context lean and secret-free (threat T-02-20).
+
+# Version control
+.git/
+.gitignore
+
+# Secrets / local env — NEVER copy real .env into the image (creds come via env_file at run).
+.env
+.env.*
+!.env.example
+
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Test / coverage / type-check artifacts
+.pytest_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Local SQLite + collected static (regenerated in the container)
+*.sqlite3
+backend/db.sqlite3
+backend/staticfiles/
+
+# Planning / docs / agent scaffolding (not needed at runtime)
+.planning/
+docs/
+.claude/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Packaging / build
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

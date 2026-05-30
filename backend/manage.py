@@ -2,6 +2,16 @@
 """Django's command-line utility for administrative tasks."""
 import os
 import sys
+from pathlib import Path
+
+# The Django backend imports the pure ``domain/`` engine, which lives at the repo root
+# (one level above backend/). Put the repo root on sys.path so ``import domain`` resolves
+# when manage.py is run from inside backend/ (matching the container's PYTHONPATH=/app,
+# where domain/ sits beside backend/). Without this, `cd backend && python manage.py ...`
+# raises ModuleNotFoundError: No module named 'domain'.
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 
 def main():
