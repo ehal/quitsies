@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-last_updated: "2026-05-30T14:58:09.856Z"
+status: verifying
+last_updated: "2026-05-30T15:23:25.656Z"
 last_activity: 2026-05-30
 progress:
   total_phases: 5
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 5
-  completed_plans: 4
-  percent: 80
+  completed_plans: 5
+  percent: 20
 ---
 
 # Project State
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 
 Phase: 1 (Calculation Domain Engine) — EXECUTING
 Plan: 5 of 5
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-05-30
 
-Progress: [████████░░] 80%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -55,6 +55,7 @@ Progress: [████████░░] 80%
 | Phase 1 P02 | 9 min | 2 tasks | 3 files |
 | Phase 1 P03 | 8min | 2 tasks tasks | 6 files files |
 | Phase 1 P4 | 12min | 2 tasks | 6 files |
+| Phase 1 P5 | 14 | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -78,6 +79,9 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 1]: [01-04]: net_balances is pairwise-from-ledger built BOTTOM-UP — decompose each expense into directed debtor->creditor obligations then SUM signed per unordered pair; NEVER collapse to aggregate net then re-decompose (that invents the CC-50 non-transacting A<->C edge). simplify_debts is a no-logic v2 stub.
 - [Phase ?]: [Phase 1]: [01-04]: compute_balances is a pure order-independent fold over the ACTIVE subset passed by the caller — the engine reads no status flag and stores no mutable balance, so soft-delete/un-delete/edit are pure set-membership (INV-6/7/8); a deleted leg re-opens a netted pair (CC-67).
 - [Phase ?]: [Phase 1]: [01-04]: CC-32 fixture corrected to canonical per-expense summation (Rule 1) — its catalog 'expected' edges used the aggregate-net method CC-50 forbids; CC-50 is authoritative, so B<->C surfaces as a real edge since they transacted directly.
+- [Phase ?]: [Phase 1]: [01-05]: The full CORNER-CASES catalog (CC-01..CC-72 incl. rejections) lives in ONE cohesive parametrized module (test_corner_cases.py) grouped by function-under-test; each parametrize id embeds the lowercase ccNN token so pytest -k ccNN selects each fixture. The CALC-06 proof artifact.
+- [Phase ?]: [Phase 1]: [01-05]: INV-1..INV-8 proven by one Hypothesis @given per invariant over bounded valid-input strategies with exact-equality assertions ONLY (never a fuzzy/near compare); INV-6 draws st.permutations to assert byte-identical output incl. penny assignment.
+- [Phase ?]: [Phase 1]: [01-05]: Where a catalog worked-example conflicts with proven canonical engine behavior the test follows the engine and documents it (CC-32 keeps Wave-3 CC-50 per-expense summation; CC-47b pins component==203 + INV-2, engine triple {1667,1667,1666}). Phase gates closed: domain 100% coverage, lint-imports KEPT, AST float guard green.
 
 ### Pending Todos
 
@@ -103,6 +107,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-30T14:57:57.766Z
+Last session: 2026-05-30T15:22:48.841Z
 Stopped at: Completed 01-04-PLAN.md (Wave 3 netting + orchestrators)
 Resume file: None

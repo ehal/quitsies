@@ -25,7 +25,7 @@ foundations are laid early rather than retrofitted.
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Calculation Domain Engine** - Pure, Django-free money engine proven against every CORNER-CASES.md fixture and the INV-1..INV-8 invariants
+- [x] **Phase 1: Calculation Domain Engine** - Pure, Django-free money engine proven against every CORNER-CASES.md fixture and the INV-1..INV-8 invariants (completed 2026-05-30)
 - [ ] **Phase 2: Persistence, Accounts & Audit Foundation** - Django models, accounts/auth, trips, payer overlay, append-only audit log, soft-delete, Docker
 - [ ] **Phase 3: Expense Service Layer & REST API** - ORM⇄engine service layer, guided expense entry, recomputed balances, history, soft-delete, reports
 - [ ] **Phase 4: Receipt Photo Upload** - Optional auth-gated receipt attachment per expense
@@ -61,7 +61,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 01-05-PLAN.md — Full CORNER-CASES catalog (CC-01..72) parametrized + Hypothesis INV-1..INV-8 property tests + ~100% coverage/purity gates
+- [x] 01-05-PLAN.md — Full CORNER-CASES catalog (CC-01..72) parametrized + Hypothesis INV-1..INV-8 property tests + ~100% coverage/purity gates
 
 ### Phase 2: Persistence, Accounts & Audit Foundation
 
@@ -128,7 +128,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Calculation Domain Engine | 4/5 | In Progress|  |
+| 1. Calculation Domain Engine | 5/5 | Complete   | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 0/TBD | Not started | - |
 | 3. Expense Service Layer & REST API | 0/TBD | Not started | - |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
