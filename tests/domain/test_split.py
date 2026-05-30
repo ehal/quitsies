@@ -140,8 +140,11 @@ def test_cc08_alcohol_tiebreak_is_global_not_local_index() -> None:
         payments=(PaymentInput(payer_person_id=4, amount_minor=9000),),
     )
     shares = split_expense(e)
-    # alcohol 4000/3 -> id10 1334, id20 1333, id30 1333; food 5000/5 -> 1000 each
-    assert shares == {10: 2334, 20: 1333, 30: 1333, 4: 1000, 5: 1000}
+    # alcohol 4000/3 -> id10 1334, id20 1333, id30 1333 (penny on id10, the LOWEST drinker id);
+    # food 5000/5 -> 1000 each. id10/20/30 eat+drink, id4/5 eat only.
+    assert shares == {10: 2334, 20: 2333, 30: 2333, 4: 1000, 5: 1000}
+    # The penny is on id10 (lowest global drinker id), NOT the first-listed drinker id30:
+    assert shares[10] - shares[20] == 1
     _assert_invariants(e, shares)
 
 

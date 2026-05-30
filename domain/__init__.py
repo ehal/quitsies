@@ -24,6 +24,7 @@ from domain.errors import (
     DomainValidationError,
 )
 from domain.money import apply_rounding, from_minor, to_minor
+from domain.split import split_expense
 from domain.types import (
     AlcoholLineInput,
     AlcoholMode,
@@ -56,4 +57,6 @@ __all__ = [
     "apply_rounding",
     "to_minor",
     "from_minor",
+    # Split (Wave 2): the food / alcohol sub-split with independent component rounding
+    "split_expense",
 ]
