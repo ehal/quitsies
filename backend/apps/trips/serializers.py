@@ -28,17 +28,39 @@ class TripSerializer(serializers.ModelSerializer):
     request user via the ``create_trip`` service.
     """
 
+    #: A minimal ISO-4217 allowlist (WR-05). v1 is single-currency-EUR; the allowlist closes
+    #: the junk-code path (``"XXX"``/``"123"`` previously passed the length-only check) so a
+    #: bogus code can never mislead the Phase-3 minor-unit conversion (which keys off the
+    #: currency exponent — Pitfall 13). Extend as real multi-currency support lands.
+    _ALLOWED_CURRENCIES = frozenset(
+        {"EUR", "USD", "GBP", "JPY", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "CAD", "AUD"}
+    )
+
     class Meta:
         model = Trip
         # EXPLICIT fields — never "__all__" (T-02-19 mass-assignment guard).
         fields = ["id", "name", "currency", "status", "created_at"]
         read_only_fields = ["id", "status", "created_at"]
 
+    def validate_name(self, value):
+        """Reject whitespace-only / blank names (IN-04 data-quality guard)."""
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Trip name must not be blank.")
+        return name
+
     def validate_currency(self, value):
-        """ISO-4217 codes are 3 uppercase letters; normalise/validate length."""
+        """Validate an ISO-4217 currency CODE against a known allowlist (WR-05).
+
+        Normalises to upper-case, then requires 3 alphabetic chars AND membership of the
+        known-currency allowlist — so ``"XXX"``, ``"123"``, ``"€€€"`` no longer slip through
+        the old length-only check and store a junk code on a Trip (Pitfall 13).
+        """
         code = (value or "EUR").upper()
-        if len(code) != 3:
+        if len(code) != 3 or not code.isalpha():
             raise serializers.ValidationError("Currency must be a 3-letter ISO-4217 code.")
+        if code not in self._ALLOWED_CURRENCIES:
+            raise serializers.ValidationError(f"Unsupported currency code: {code}.")
         return code
 
 
@@ -65,6 +87,13 @@ class PersonSerializer(serializers.ModelSerializer):
         # EXPLICIT fields — never "__all__".
         fields = ["id", "trip", "display_name", "user", "settled_by", "status"]
         read_only_fields = ["id", "trip", "status"]
+
+    def validate_display_name(self, value):
+        """Reject whitespace-only / blank display names (IN-04 data-quality guard)."""
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Display name must not be blank.")
+        return name
 
     def _resolved_trip(self):
         """The trip this Person belongs to / will belong to.
