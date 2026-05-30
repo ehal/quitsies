@@ -1,17 +1,18 @@
 """factory_boy factories for the backend test suite.
 
-``UserFactory`` builds a real ``accounts.User`` with a hashed password (via
-``PostGenerationMethodCall("set_password", ...)``) so the 02-02 login tests can
-authenticate with the known password ``"pw"``.
+``UserFactory`` builds a real ``accounts.User`` with a hashed password (via a
+post-generation ``set_password`` hook) so the 02-02 login tests can authenticate with the
+known password ``"pw"``.
 
-The Trip/Membership/Person/Category factories are stubs for later waves — the
-concrete models land in 02-03. They use string ``Meta.model`` references so this
-module imports in Wave 0 (before those models exist); do not build/assert on them
-until 02-03 wires the models.
+The Trip/Membership/Person/Category factories are concrete as of 02-03 (the trips models
+now exist). ``PersonFactory`` defaults ``settled_by=None`` (self-settling, CC-21); pass a
+same-trip Person to model a "1 payer + N dependents" overlay.
 """
 
 import factory
 from django.contrib.auth import get_user_model
+
+from apps.trips.models import Category, Membership, Person, Trip
 
 User = get_user_model()
 
@@ -38,36 +39,39 @@ class UserFactory(factory.django.DjangoModelFactory):
 
 
 # --------------------------------------------------------------------------- #
-# Stub factories — wired in 02-03 when the trips models exist.
-#
-# They are declared ``abstract`` so factory_boy does NOT resolve the (not-yet-existing)
-# trips models at import time; 02-03 will give each a concrete ``Meta.model`` and fields.
-# The intended target is recorded in ``_target_model`` for documentation. Do NOT build or
-# assert on these until 02-03.
+# Trip-scoped factories (concrete as of 02-03).
 # --------------------------------------------------------------------------- #
 class TripFactory(factory.django.DjangoModelFactory):
-    _target_model = "trips.Trip"  # wired in 02-03
-
     class Meta:
-        abstract = True
+        model = Trip
+
+    name = factory.Sequence(lambda n: f"Trip {n}")
+    currency = "EUR"
+    created_by = factory.SubFactory(UserFactory)
 
 
 class MembershipFactory(factory.django.DjangoModelFactory):
-    _target_model = "trips.Membership"  # wired in 02-03
-
     class Meta:
-        abstract = True
+        model = Membership
+
+    user = factory.SubFactory(UserFactory)
+    trip = factory.SubFactory(TripFactory)
+    role = "member"
 
 
 class PersonFactory(factory.django.DjangoModelFactory):
-    _target_model = "trips.Person"  # wired in 02-03
-
     class Meta:
-        abstract = True
+        model = Person
+
+    trip = factory.SubFactory(TripFactory)
+    display_name = factory.Sequence(lambda n: f"Person {n}")
+    user = None  # MEMBER-01: managed (login-less) person by default
+    settled_by = None  # self-settling by default (CC-21)
 
 
 class CategoryFactory(factory.django.DjangoModelFactory):
-    _target_model = "trips.Category"  # wired in 02-03
-
     class Meta:
-        abstract = True
+        model = Category
+
+    trip = factory.SubFactory(TripFactory)
+    name = factory.Sequence(lambda n: f"Category {n}")
