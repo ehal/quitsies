@@ -46,6 +46,10 @@ INSTALLED_APPS = [
     "dj_rest_auth.registration",
     "allauth",
     "allauth.account",
+    # dj_rest_auth.registration imports allauth.socialaccount unconditionally (its
+    # registration serializers import allauth.socialaccount.providers.oauth2 at module
+    # top), so the app must be installed even though v1 only uses email registration.
+    "allauth.socialaccount",
     "corsheaders",
     "drf_spectacular",
     # local apps
