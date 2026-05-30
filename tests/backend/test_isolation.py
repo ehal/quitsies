@@ -108,7 +108,10 @@ def test_nonmember_cannot_access_trip(api_client):
     assert list_resp.status_code == 200
     assert list_resp.json() == []
 
-    # DETAIL: A's trip is not in B's scoped queryset -> 404 (never a 200 leak).
+    # DETAIL: A's trip is not in B's scoped queryset -> EXACTLY 404 (never a 200 leak).
+    # Asserting exactly 404 (not "in (403, 404)") proves the queryset scoping is the gate:
+    # get_object() 404s the non-member before IsTripMember.has_object_permission runs
+    # (WR-03 — the permission's own behavior is unit-tested in test_permissions.py).
     detail_resp = api_client.get(f"/api/trips/{trip_a.id}/")
     assert detail_resp.status_code == 404
 
