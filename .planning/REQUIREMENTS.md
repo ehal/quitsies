@@ -1,0 +1,132 @@
+# Requirements: Trip Budget Planner
+
+**Defined:** 2026-05-30
+**Core Value:** Accurately answer "who owes whom, and how much" for a group's shared trip spending — with correct handling of partial participation, separate alcohol splits, and multi-payer expenses — provably correct and tamper-evident.
+
+## v1 Requirements
+
+Requirements for the initial release (the real Greek-island trip). Each maps to roadmap phases.
+
+### Trip Setup (TRIP)
+
+- [ ] **TRIP-01**: User can create a trip ("epoch") with a name and a single currency (default EUR)
+- [ ] **TRIP-02**: User can configure a trip via a guided setup survey — participants, the payer overlay (who settles for whom), and currency
+- [ ] **TRIP-03**: User can reconfigure a trip's participants/overlay without altering already-recorded expenses (the overlay is snapshotted per expense)
+- [ ] **TRIP-04**: User can list their trips and switch between them; trips are fully isolated from one another
+
+### Accounts & Access (AUTH)
+
+- [ ] **AUTH-01**: User can register an account with email and password
+- [ ] **AUTH-02**: User can log in and stay logged in across sessions (httpOnly JWT cookie)
+- [ ] **AUTH-03**: User can log out
+- [ ] **AUTH-04**: Only authenticated members of a trip can view or modify that trip's data
+
+### Participants & Payer Overlay (MEMBER)
+
+- [ ] **MEMBER-01**: A trip participant may optionally be linked to a user account, or be a "managed" person without login
+- [ ] **MEMBER-02**: User can add managed participants and invite registered users to a trip; any logged-in trip member can add/edit expenses
+- [ ] **MEMBER-03**: Each participant has a "settled_by" payer (default self), configurable per trip; distinct payers are the economic subjects balances roll up to
+- [ ] **MEMBER-04**: The payer overlay supports arbitrary "1 payer + N dependents" shapes, scaling beyond 6 people (4/7/8/9…) as configuration
+
+### Expense Entry (EXP)
+
+- [ ] **EXP-01**: User can add an expense with a category, date, and amount
+- [ ] **EXP-02**: On entry all participants are pre-selected (toggle chips); user can exclude any participant — participation is per-individual
+- [ ] **EXP-03**: User can categorize an expense as Food, Store/market, or Excursion/rental (categories extensible)
+- [ ] **EXP-04**: User can edit an existing expense; the change is recorded in the audit log and balances recompute
+
+### Food & Alcohol Split (FOOD)
+
+- [ ] **FOOD-01**: For a food expense, user specifies which participants ate; the food cost splits among eaters
+- [ ] **FOOD-02**: User can indicate alcohol was consumed and select which participants drank
+- [ ] **FOOD-03**: User can enter the alcohol amount either by-volume (price per L/0.5L × quantity) or by-item (price × count) via a toggle
+- [ ] **FOOD-04**: Alcohol splits among drinkers; food = (bill total − alcohol) splits among eaters; food + alcohol = bill total
+
+### Payments (PAY)
+
+- [ ] **PAY-01**: User can record who paid an expense
+- [ ] **PAY-02**: An expense can have multiple payers, each with their own amount (sum of payments = expense total)
+
+### Calculation & Balances (CALC)
+
+- [ ] **CALC-01**: System computes each participant's share and rolls it up to that participant's payer
+- [ ] **CALC-02**: System maintains per-payer balances and a pairwise "who owes whom" net view
+- [ ] **CALC-03**: All money is computed in exact minor units (no floats); split shares sum exactly to the total via largest-remainder rounding with a deterministic tie-break
+- [ ] **CALC-04**: Balances net across expenses (взаимозачёт) — mutual debts cancel (canonical netting example holds)
+- [ ] **CALC-05**: Balances are recomputed from the active ledger (never stored mutably); invariants INV-1..INV-8 always hold
+- [ ] **CALC-06**: The calculation engine has automated tests covering all CORNER-CASES.md scenarios, including property-based tests for the invariants
+
+### Settle-up (SETTLE)
+
+- [ ] **SETTLE-01**: User can record a settle-up payment ("X paid Y amount Z") as a ledger entry that reduces the corresponding balance
+- [ ] **SETTLE-02**: A settle-up entry appears in history and is reflected in the net balances
+
+### History & Detail (HIST)
+
+- [ ] **HIST-01**: User can view the full chronological history of all expenses for a trip
+- [ ] **HIST-02**: User can open any expense to see its full breakdown (who ate/drank/paid, food/alcohol split, per-payer shares)
+
+### Audit & Soft-delete (AUDIT)
+
+- [ ] **AUDIT-01**: User can soft-delete an expense; it is marked disabled (shown struck-through/greyed), contributes 0 to balances, but remains visible
+- [ ] **AUDIT-02**: Soft-deleting requires a reason and records who deleted it
+- [ ] **AUDIT-03**: System keeps an immutable, append-only audit log of every create/edit/delete (actor, timestamp, before/after, reason); no hard deletes
+
+### Reports (RPT)
+
+- [ ] **RPT-01**: User can view spend summaries by category for a trip
+- [ ] **RPT-02**: User can view spend summaries by person/payer for a trip
+
+### Receipts (RCPT)
+
+- [ ] **RCPT-01**: User can attach an optional receipt photo to an expense
+- [ ] **RCPT-02**: User can view the receipt photo attached to an expense
+
+### Delivery (DEL)
+
+- [ ] **DEL-01**: The backend runs locally via Docker Compose (web + Postgres)
+
+## v2 Requirements
+
+Deferred to a future release. Tracked but not in the current roadmap.
+
+### Surfaces
+
+- **BOT-01**: Telegram group bot (entry-focused; analytics/history stay on web)
+- **MOB-01**: Native cross-platform mobile app (iOS-first)
+
+### Capabilities
+
+- **SIMP-01**: Global debt-simplification (minimize number of transfers; opt-in, off by default)
+- **EXPORT-01**: Export trip data and summaries to CSV / PDF
+- **CUR-01**: Multi-currency / FX conversion within a single trip
+- **BG-01**: Background processing (Celery + Redis) for notifications and receipt processing
+
+## Out of Scope
+
+Explicitly excluded. Documented to prevent scope creep.
+
+| Feature | Reason |
+|---------|--------|
+| In-app money movement / executing real transfers | App computes balances; actual transfers happen outside it |
+| Receipt OCR / auto-parsing | Photos are attachments only; entry stays manual |
+| Hard delete / silent untracked edits | Violates the tamper-evident audit-log requirement |
+| Generic "shares / percentage" splits | Anti-feature (reviewers find them confusing); the payer overlay + per-individual participation covers the real need |
+| Recurring expenses | Not relevant at single-trip scope |
+
+## Traceability
+
+Which phases cover which requirements. Populated during roadmap creation.
+
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+| (to be filled by roadmap) | — | Pending |
+
+**Coverage:**
+- v1 requirements: 40 total
+- Mapped to phases: 0 (pending roadmap)
+- Unmapped: 40 ⚠️
+
+---
+*Requirements defined: 2026-05-30*
+*Last updated: 2026-05-30 after initial definition*
