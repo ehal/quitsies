@@ -18,7 +18,9 @@ remainder is the PRIMARY key and ``person_id`` is ONLY the secondary tie-break (
 from __future__ import annotations
 
 from collections.abc import Mapping
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
+
+from domain.errors import NEGATIVE_TOTAL, DomainValidationError
 
 
 def apply_rounding(ideal_shares: Mapping[int, Decimal], total_minor: int) -> dict[int, int]:
@@ -26,8 +28,9 @@ def apply_rounding(ideal_shares: Mapping[int, Decimal], total_minor: int) -> dic
 
     Largest-remainder (Hamilton) allocation:
 
-    1. Floor every ideal share to an integer minor unit (``int()`` truncates a non-negative
-       Decimal toward zero, i.e. the floor).
+    1. Floor every ideal share to an integer minor unit via ``ROUND_FLOOR`` (the true
+       mathematical floor — NOT ``int()`` truncation, which rounds toward zero and would
+       lose a unit on a negative share; CR-02).
     2. ``remainder = total_minor - sum(floors)`` — the count of minor units still
        unallocated (``0 <= remainder < n`` for an equal split).
     3. Distribute exactly ``remainder`` units, one each, to the shares with the largest
@@ -42,18 +45,41 @@ def apply_rounding(ideal_shares: Mapping[int, Decimal], total_minor: int) -> dic
     scale (CC-29 / CC-54); no binary IEEE-754 in the money path (CC-47b); ``{}`` for empty
     input (no div-by-zero, CC-40); all-zero for a zero total (no phantom cent, CC-45).
 
+    The primitive defends its own contract: a negative ``total_minor`` is rejected with
+    ``DomainValidationError(NEGATIVE_TOTAL)`` rather than silently mis-allocating (CR-02).
+    Floor-then-distribute is only well-defined for ``total_minor >= 0``; negative totals
+    (refunds) are a v2 concern (CC-46) and must never reach the allocator.
+
     Args:
         ideal_shares: Mapping of ``person_id`` -> exact ideal share (``Decimal`` minor units).
-        total_minor: The integer minor-unit total to conserve.
+        total_minor: The integer minor-unit total to conserve (must be ``>= 0``).
 
     Returns:
         ``dict`` mapping each ``person_id`` to its integer minor-unit share.
+
+    Raises:
+        DomainValidationError: ``NEGATIVE_TOTAL`` when ``total_minor < 0`` (CR-02 / CC-46).
     """
+    # The allocator defends its own precondition: floor-then-distribute is undefined for a
+    # negative total. Rejecting (rather than truncating) keeps INV-1 unbreakable on the
+    # supported domain and is consistent with split_expense's NEGATIVE_TOTAL guard (CR-02).
+    if total_minor < 0:
+        raise DomainValidationError(
+            NEGATIVE_TOTAL,
+            f"apply_rounding requires total_minor >= 0 "
+            f"(floor-then-distribute is undefined for negatives; got {total_minor})",
+        )
+
     if not ideal_shares:
         return {}  # CC-40: empty set -> {} (no divide-by-zero)
 
-    # int() truncates a non-negative Decimal toward zero == floor for ideal shares >= 0.
-    floors = {pid: int(share) for pid, share in ideal_shares.items()}
+    # ROUND_FLOOR is the true floor for both signs (CR-02): int() truncates toward zero and
+    # would short a negative share by a unit, breaking INV-1. On the supported (non-negative)
+    # domain this equals the previous int() behavior, so every catalog value is unchanged.
+    floors = {
+        pid: int(share.to_integral_value(rounding=ROUND_FLOOR))
+        for pid, share in ideal_shares.items()
+    }
     remainder = total_minor - sum(floors.values())  # 0 <= remainder < n; 0 => no bump (CC-45)
 
     # PRIMARY key: fractional part DESC (via negation); SECONDARY tie-break: person_id ASC (CC-44).

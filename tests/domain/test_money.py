@@ -18,6 +18,7 @@ from decimal import Decimal
 from itertools import permutations
 
 import pytest
+from domain.errors import NEGATIVE_TOTAL, DomainValidationError
 from domain.money import apply_rounding, from_minor, resolve_volume_line_minor, to_minor
 
 D = Decimal
@@ -179,6 +180,35 @@ def test_cc55_zero_amount_expense_primitive() -> None:
     out = apply_rounding(equal_ideal(0, [1, 2, 3]), 0)
     assert out == {1: 0, 2: 0, 3: 0}
     assert sum(out.values()) == 0
+
+
+# --------------------------------------------------------------------------- #
+# apply_rounding — negative-total guard (CR-02): the primitive defends INV-1.
+# --------------------------------------------------------------------------- #
+
+
+def test_apply_rounding_negative_total_rejected_cr02() -> None:
+    """CR-02: a negative total is rejected with NEGATIVE_TOTAL, never silently mis-allocated.
+
+    int() truncation (toward zero) on negative ideal shares would have produced a result
+    summing to -9997 for this input — a 3-cent INV-1 violation. The allocator now rejects
+    the negative total at the boundary, consistent with split_expense's NEGATIVE_TOTAL guard.
+    """
+    with pytest.raises(DomainValidationError) as exc:
+        apply_rounding({1: D("-3333.33"), 2: D("-3333.33"), 3: D("-3333.34")}, -10000)
+    assert exc.value.code == NEGATIVE_TOTAL
+
+
+def test_apply_rounding_floor_is_round_floor_not_truncation_cr02() -> None:
+    """CR-02: flooring uses ROUND_FLOOR, so INV-1 holds exactly for every non-negative total.
+
+    A genuinely fractional ideal set whose floors-then-remainder must still sum to the total.
+    floors 2,2,2 (sum 6); remainder 1; fractions 0.20/0.30/0.50 -> id3. Exactly the CC-44
+    behavior, asserted here through the new ROUND_FLOOR path.
+    """
+    out = apply_rounding({1: D("2.20"), 2: D("2.30"), 3: D("2.50")}, 7)
+    assert out == {1: 2, 2: 2, 3: 3}
+    assert sum(out.values()) == 7
 
 
 # --------------------------------------------------------------------------- #
