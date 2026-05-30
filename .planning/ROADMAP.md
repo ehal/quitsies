@@ -76,7 +76,20 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. Every create/edit/disable writes an append-only `AuditLogEntry` (actor, timestamp, before/after JSONB snapshot, required reason); there is no hard-delete path and no UPDATE/DELETE path for audit rows (CC-36).
   5. The backend and Postgres start with `docker compose up`, migrations apply cleanly, and the soft-delete default manager returns only `status=active` rows so the disabled flag can never be silently forgotten.
 
-**Plans**: TBD
+**Plans**: 4 plans
+
+**Wave 0**
+
+- [ ] 02-01-PLAN.md — Backend scaffold + env settings + pytest-django; custom email User migrated FIRST; SoftDeleteModel + TripScopedQuerysetMixin + IsTripMember; purity gate intact
+
+**Wave 1** *(blocked on Wave 0; parallel — disjoint apps)*
+
+- [ ] 02-02-PLAN.md — Cookie-JWT auth: email-only register serializer + dj-rest-auth login/logout/user URLs; httpOnly cookie + refresh-blacklist logout proven by tests
+- [ ] 02-03-PLAN.md — Data model + primitives: Trip/Membership/Person(settled_by overlay)/Category; append-only AuditLogEntry + write_audit()/disable(); soft-delete behavior
+
+**Wave 2** *(blocked on 02-02 + 02-03)*
+
+- [ ] 02-04-PLAN.md — Trip-scoped viewsets + router; cross-trip IDOR test matrix; Docker Compose (web + Postgres 16, migrate-on-start)
 
 ### Phase 3: Expense Service Layer & REST API
 
@@ -129,7 +142,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
-| 2. Persistence, Accounts & Audit Foundation | 0/TBD | Not started | - |
+| 2. Persistence, Accounts & Audit Foundation | 0/4 | Planned | - |
 | 3. Expense Service Layer & REST API | 0/TBD | Not started | - |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
