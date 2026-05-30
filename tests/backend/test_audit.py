@@ -96,3 +96,30 @@ def test_audit_actor_nullable_for_system_events(user):
     trip, person = _trip_and_person(user)
     entry = write_audit(trip=trip, actor=None, action="create", target=person, before=None, after={})
     assert entry.actor_id is None
+
+
+@pytest.mark.postgres
+def test_audit_before_after_jsonb(user):
+    """JSONB fidelity (Postgres only): before/after round-trip as nested JSON dicts.
+
+    Marked ``@pytest.mark.postgres`` — skipped on the default sqlite-fast run (the planning
+    DB strategy) and exercised against the Docker/CI Postgres where ``JSONField`` maps to
+    native ``jsonb`` (Pitfall 6). Proves nested structures and types survive a DB round-trip.
+    """
+    trip, person = _trip_and_person(user)
+    before = {"status": "active", "tags": ["a", "b"], "meta": {"n": 1, "ok": True}}
+    after = {"status": "disabled", "tags": [], "meta": {"n": 2, "ok": False}}
+    entry = write_audit(
+        trip=trip,
+        actor=user,
+        action="edit",
+        target=person,
+        before=before,
+        after=after,
+        reason="jsonb fidelity check",
+    )
+    reloaded = AuditLogEntry.objects.get(pk=entry.pk)
+    assert reloaded.before == before
+    assert reloaded.after == after
+    assert reloaded.before["meta"]["ok"] is True
+    assert reloaded.after["tags"] == []

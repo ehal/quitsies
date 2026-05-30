@@ -85,3 +85,73 @@ def test_no_couple_model_exists():
     import apps.trips.models as trips_models
 
     assert not hasattr(trips_models, "Couple")
+
+
+def test_settled_by_reconfig_is_free(user):
+    """TRIP-03 / CC-23: changing settled_by is free and binds/alters NO history.
+
+    The overlay here is the LIVE trip config only — Phase 2 has NO per-expense snapshot
+    field, so reconfiguring a person's payer touches nothing historical. We prove (a) the
+    reconfig succeeds repeatedly and validates, and (b) no model in the trips/audit apps
+    couples a recorded balance/snapshot to settled_by (the snapshot is a Phase-3 Expense
+    field, deliberately absent now).
+    """
+    trip = _trip(user)
+    payer_a = Person.objects.create(trip=trip, display_name="PayerA")
+    payer_b = Person.objects.create(trip=trip, display_name="PayerB")
+    dependent = Person.objects.create(trip=trip, display_name="Dependent")
+
+    # self-settling -> A -> B -> back to self, each step is free and valid.
+    validate_overlay(dependent)
+
+    dependent.settled_by = payer_a
+    dependent.full_clean()
+    dependent.save(update_fields=["settled_by"])
+    validate_overlay(dependent)
+
+    dependent.settled_by = payer_b
+    dependent.full_clean()
+    dependent.save(update_fields=["settled_by"])
+    validate_overlay(dependent)
+
+    dependent.settled_by = None
+    dependent.full_clean()
+    dependent.save(update_fields=["settled_by"])
+    validate_overlay(dependent)
+
+    # No snapshot/historical-balance coupling exists in Phase 2: assert the trips models
+    # carry NO per-expense overlay snapshot field (that is the Phase-3 CC-23 boundary).
+    person_fields = {f.name for f in Person._meta.get_fields()}
+    assert "overlay_snapshot" not in person_fields
+    assert "settled_by_snapshot" not in person_fields
+    # And there is no Expense model in Phase 2 at all (it arrives in Phase 3).
+    import apps.trips.models as trips_models
+
+    assert not hasattr(trips_models, "Expense")
+
+
+def test_six_person_three_payer_overlay(user):
+    """MEMBER-04: the PROJECT.md 6-person / 3-payer (3 couples) shape validates.
+
+    Three self-settling payers, each with one dependent spouse — an arbitrary
+    1-payer+N-dependents overlay, no Couple entity, single-level.
+    """
+    trip = _trip(user)
+    couples = []
+    for i in range(3):
+        payer = Person.objects.create(trip=trip, display_name=f"Spouse{i}A")
+        spouse = Person.objects.create(
+            trip=trip, display_name=f"Spouse{i}B", settled_by=payer
+        )
+        couples.append((payer, spouse))
+
+    for payer, spouse in couples:
+        payer.full_clean()
+        validate_overlay(payer)  # payer self-settles
+        spouse.full_clean()
+        validate_overlay(spouse)  # dependent points at a same-trip self-settling payer
+        assert payer.dependents.count() == 1
+
+    assert Person.objects.filter(trip=trip).count() == 6
+    # Exactly 3 self-settling payer nodes (settled_by is null).
+    assert Person.objects.filter(trip=trip, settled_by__isnull=True).count() == 3

@@ -28,6 +28,19 @@ REASON_REQUIRED = "REASON_REQUIRED"
 _ACCOUNTABLE_ACTIONS = ("disable", "edit")
 
 
+def _trip_of(obj):
+    """Resolve the Trip an auditable object belongs to.
+
+    A Trip IS its own trip (it has no ``.trip`` attribute); every trip-child (Person,
+    Category, Membership, ...) exposes ``obj.trip``. Keeping this generic lets ``disable()``
+    work uniformly on the tenant root and its children (the Trip-disable case is the bug a
+    naive ``obj.trip`` would hit).
+    """
+    from apps.trips.models import Trip
+
+    return obj if isinstance(obj, Trip) else obj.trip
+
+
 def serialize_snapshot(obj):
     """Return a plain jsonb-safe dict of a model's concrete (non-relational) fields.
 
@@ -90,7 +103,7 @@ def disable(obj, *, actor, reason):
     obj.save(update_fields=["status"])
     after = serialize_snapshot(obj)
     write_audit(
-        trip=obj.trip,
+        trip=_trip_of(obj),
         actor=actor,
         action="disable",
         target=obj,
