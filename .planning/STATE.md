@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-30T17:02:40.047Z"
+last_updated: "2026-05-30T17:21:48.885Z"
 last_activity: 2026-05-30
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 9
-  completed_plans: 7
+  completed_plans: 8
   percent: 20
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 2 (Persistence, Accounts & Audit Foundation) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-05-30
 
-Progress: [████████░░] 78%
+Progress: [█████████░] 89%
 
 ## Performance Metrics
 
@@ -58,6 +58,7 @@ Progress: [████████░░] 78%
 | Phase 1 P5 | 14 | 2 tasks | 3 files |
 | Phase 2 P01 | 9 min | 3 tasks | 33 files |
 | Phase 2 P02 | 6min | 2 tasks | 5 files |
+| Phase 2 P03 | 15min | 3 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -89,6 +90,9 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 2]: [02-01]: Backend pins follow installed/resolvable versions on Python 3.11.9 (DRF ~=3.16, drf-spectacular ~=0.28, gunicorn ~=23.0); tests default to DJANGO_TEST_DB=sqlite-fast with Postgres JSONB tests deferred behind @pytest.mark.postgres.
 - [Phase ?]: [Phase 2]: [02-02]: Email-only cookie-JWT auth wired via dj-rest-auth — RegisterSerializer strips username + adds an explicit duplicate-email 400 guard (base only rejects VERIFIED dupes under EMAIL_VERIFICATION=none); UserDetailsSerializer is explicit fields=[id,email] (no __all__). allauth.socialaccount must be INSTALLED (hard import dep of dj_rest_auth.registration) even though only email registration is used.
 - [Phase ?]: [Phase 2]: [02-02]: Logout is a real invalidation, not just a cookie wipe — token_blacklist + ROTATE/BLACKLIST_AFTER_ROTATION mean a captured refresh returns 401 'Token is blacklisted' after logout (proven). Session survives a simulated restart via the refresh cookie alone; CSRF gate (JWT_AUTH_COOKIE_USE_CSRF=True) fires on cookie-authed unsafe requests.
+- [Phase ?]: [Phase 2]: [02-03]: Two-tier overlay validation — Person.clean() (model/admin) + services.validate_overlay() raising DomainValidationError(OVERLAY_INVALID) (service/HTTP seam); both enforce same-trip + single-level (no chains). null settled_by = self-settling, mirroring domain.PayerOverlay.resolve; no Couple entity. ck_person_not_self_settled_by is the only single-column DB constraint.
+- [Phase ?]: [Phase 2]: [02-03]: Audit is app-layer append-only (AuditLogEntry.save() raises on existing pk, delete() always raises, AppendOnlyManager has no bulk mutation — CC-36/T-02-10) written by explicit service calls (no signals); write_audit()/disable() are atomic and require actor+reason for disable/edit. FUTURE prev_hash row shape reserved (non-breaking hash-chain migration, Pitfall 9).
+- [Phase ?]: [Phase 2]: [02-03]: TRIP-03/CC-23 boundary held — Phase 2 models ONLY the live Person.settled_by overlay; NO per-expense snapshot field and NO Expense model added. test_settled_by_reconfig_is_free proves reconfiguring settled_by is free and binds no history; the per-expense PayerOverlay snapshot is a Phase 3 Expense field.
 
 ### Pending Todos
 
@@ -114,6 +118,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-30T17:02:08.981Z
+Last session: 2026-05-30T17:21:15.069Z
 Stopped at: Completed 01-04-PLAN.md (Wave 3 netting + orchestrators)
 Resume file: None

@@ -9,9 +9,9 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 ### Trip Setup (TRIP)
 
-- [ ] **TRIP-01**: User can create a trip ("epoch") with a name and a single currency (default EUR)
+- [x] **TRIP-01**: User can create a trip ("epoch") with a name and a single currency (default EUR)
 - [ ] **TRIP-02**: User can configure a trip via a guided setup survey — participants, the payer overlay (who settles for whom), and currency
-- [ ] **TRIP-03**: User can reconfigure a trip's participants/overlay without altering already-recorded expenses (the overlay is snapshotted per expense)
+- [x] **TRIP-03**: User can reconfigure a trip's participants/overlay without altering already-recorded expenses (the overlay is snapshotted per expense)
 - [ ] **TRIP-04**: User can list their trips and switch between them; trips are fully isolated from one another
 
 ### Accounts & Access (AUTH)
@@ -23,10 +23,10 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 ### Participants & Payer Overlay (MEMBER)
 
-- [ ] **MEMBER-01**: A trip participant may optionally be linked to a user account, or be a "managed" person without login
+- [x] **MEMBER-01**: A trip participant may optionally be linked to a user account, or be a "managed" person without login
 - [ ] **MEMBER-02**: User can add managed participants and invite registered users to a trip; any logged-in trip member can add/edit expenses
-- [ ] **MEMBER-03**: Each participant has a "settled_by" payer (default self), configurable per trip; distinct payers are the economic subjects balances roll up to
-- [ ] **MEMBER-04**: The payer overlay supports arbitrary "1 payer + N dependents" shapes, scaling beyond 6 people (4/7/8/9…) as configuration
+- [x] **MEMBER-03**: Each participant has a "settled_by" payer (default self), configurable per trip; distinct payers are the economic subjects balances roll up to
+- [x] **MEMBER-04**: The payer overlay supports arbitrary "1 payer + N dependents" shapes, scaling beyond 6 people (4/7/8/9…) as configuration
 
 ### Expense Entry (EXP)
 
@@ -70,7 +70,7 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 - [ ] **AUDIT-01**: User can soft-delete an expense; it is marked disabled (shown struck-through/greyed), contributes 0 to balances, but remains visible
 - [ ] **AUDIT-02**: Soft-deleting requires a reason and records who deleted it
-- [ ] **AUDIT-03**: System keeps an immutable, append-only audit log of every create/edit/delete (actor, timestamp, before/after, reason); no hard deletes
+- [x] **AUDIT-03**: System keeps an immutable, append-only audit log of every create/edit/delete (actor, timestamp, before/after, reason); no hard deletes
 
 ### Reports (RPT)
 
@@ -120,18 +120,18 @@ Which phases cover which requirements. Populated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| TRIP-01 | Phase 2 | Pending |
+| TRIP-01 | Phase 2 | Complete |
 | TRIP-02 | Phase 3 | Pending |
-| TRIP-03 | Phase 2 | Pending |
+| TRIP-03 | Phase 2 | Complete |
 | TRIP-04 | Phase 2 | Pending |
 | AUTH-01 | Phase 2 | Complete |
 | AUTH-02 | Phase 2 | Complete |
 | AUTH-03 | Phase 2 | Complete |
 | AUTH-04 | Phase 2 | Pending |
-| MEMBER-01 | Phase 2 | Pending |
+| MEMBER-01 | Phase 2 | Complete |
 | MEMBER-02 | Phase 3 | Pending |
-| MEMBER-03 | Phase 2 | Pending |
-| MEMBER-04 | Phase 2 | Pending |
+| MEMBER-03 | Phase 2 | Complete |
+| MEMBER-04 | Phase 2 | Complete |
 | EXP-01 | Phase 3 | Pending |
 | EXP-02 | Phase 5 | Pending |
 | EXP-03 | Phase 3 | Pending |
@@ -154,7 +154,7 @@ Which phases cover which requirements. Populated during roadmap creation.
 | HIST-02 | Phase 5 | Pending |
 | AUDIT-01 | Phase 3 | Pending |
 | AUDIT-02 | Phase 3 | Pending |
-| AUDIT-03 | Phase 2 | Pending |
+| AUDIT-03 | Phase 2 | Complete |
 | RPT-01 | Phase 5 | Pending |
 | RPT-02 | Phase 5 | Pending |
 | RCPT-01 | Phase 4 | Pending |

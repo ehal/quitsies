@@ -85,7 +85,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Wave 1** *(blocked on Wave 0; parallel — disjoint apps)*
 
 - [x] 02-02-PLAN.md — Cookie-JWT auth: email-only register serializer + dj-rest-auth login/logout/user URLs; httpOnly cookie + refresh-blacklist logout proven by tests
-- [ ] 02-03-PLAN.md — Data model + primitives: Trip/Membership/Person(settled_by overlay)/Category; append-only AuditLogEntry + write_audit()/disable(); soft-delete behavior
+- [x] 02-03-PLAN.md — Data model + primitives: Trip/Membership/Person(settled_by overlay)/Category; append-only AuditLogEntry + write_audit()/disable(); soft-delete behavior
 
 **Wave 2** *(blocked on 02-02 + 02-03)*
 
@@ -142,7 +142,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
-| 2. Persistence, Accounts & Audit Foundation | 2/4 | In Progress|  |
+| 2. Persistence, Accounts & Audit Foundation | 3/4 | In Progress|  |
 | 3. Expense Service Layer & REST API | 0/TBD | Not started | - |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
