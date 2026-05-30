@@ -120,13 +120,56 @@ Which phases cover which requirements. Populated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| (to be filled by roadmap) | — | Pending |
+| TRIP-01 | Phase 2 | Pending |
+| TRIP-02 | Phase 3 | Pending |
+| TRIP-03 | Phase 2 | Pending |
+| TRIP-04 | Phase 2 | Pending |
+| AUTH-01 | Phase 2 | Pending |
+| AUTH-02 | Phase 2 | Pending |
+| AUTH-03 | Phase 2 | Pending |
+| AUTH-04 | Phase 2 | Pending |
+| MEMBER-01 | Phase 2 | Pending |
+| MEMBER-02 | Phase 3 | Pending |
+| MEMBER-03 | Phase 2 | Pending |
+| MEMBER-04 | Phase 2 | Pending |
+| EXP-01 | Phase 3 | Pending |
+| EXP-02 | Phase 5 | Pending |
+| EXP-03 | Phase 3 | Pending |
+| EXP-04 | Phase 3 | Pending |
+| FOOD-01 | Phase 3 | Pending |
+| FOOD-02 | Phase 3 | Pending |
+| FOOD-03 | Phase 3 | Pending |
+| FOOD-04 | Phase 3 | Pending |
+| PAY-01 | Phase 3 | Pending |
+| PAY-02 | Phase 3 | Pending |
+| CALC-01 | Phase 1 | Pending |
+| CALC-02 | Phase 1 | Pending |
+| CALC-03 | Phase 1 | Pending |
+| CALC-04 | Phase 1 | Pending |
+| CALC-05 | Phase 1 | Pending |
+| CALC-06 | Phase 1 | Pending |
+| SETTLE-01 | Phase 3 | Pending |
+| SETTLE-02 | Phase 3 | Pending |
+| HIST-01 | Phase 5 | Pending |
+| HIST-02 | Phase 5 | Pending |
+| AUDIT-01 | Phase 3 | Pending |
+| AUDIT-02 | Phase 3 | Pending |
+| AUDIT-03 | Phase 2 | Pending |
+| RPT-01 | Phase 5 | Pending |
+| RPT-02 | Phase 5 | Pending |
+| RCPT-01 | Phase 4 | Pending |
+| RCPT-02 | Phase 4 | Pending |
+| DEL-01 | Phase 2 | Pending |
+
+**Note on cross-cutting requirements:** RPT-01/RPT-02 (reports) and AUDIT-01/AUDIT-02 (soft-delete) require backend endpoints built in Phase 3 and Phase 2/3 respectively, but are mapped to the phase where they become a verifiable user-observable capability. RPT-01/02 backend summaries are exposed in Phase 3 and surfaced to the user in Phase 5; AUDIT-01/02 soft-delete behavior (contributes 0, struck-through, actor+reason) is delivered and verifiable at the Phase 3 API. Each requirement is mapped to exactly one phase to keep coverage unambiguous.
 
 **Coverage:**
 - v1 requirements: 40 total
-- Mapped to phases: 0 (pending roadmap)
-- Unmapped: 40 ⚠️
+- Mapped to phases: 40 ✓
+- Unmapped: 0 ✓
+
+Per-phase counts: Phase 1 = 6 | Phase 2 = 12 | Phase 3 = 15 | Phase 4 = 2 | Phase 5 = 5 (total 40).
 
 ---
 *Requirements defined: 2026-05-30*
-*Last updated: 2026-05-30 after initial definition*
+*Last updated: 2026-05-30 after roadmap creation (traceability populated)*
