@@ -13,6 +13,7 @@ on detail/write, and overriding ``get_object`` without calling
 override is ever added, it MUST call ``self.check_object_permissions(request, obj)``.
 """
 
+from django.shortcuts import get_object_or_404
 from rest_framework import viewsets
 from rest_framework.permissions import IsAuthenticated
 
@@ -55,9 +56,47 @@ class PersonViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     ``trip_lookup = "trip__memberships__user"`` (the mixin default) scopes by the Person's
     trip membership. A non-member sees ``[]`` on the list and 404 on a detail of another
     trip's Person.
+
+    CREATE (CR-02): ``trip`` is read-only in the serializer (a client must not mass-assign a
+    Person into an arbitrary trip — RESEARCH Pattern 3 IDOR write hole). The target trip is
+    taken from the request payload's ``trip`` but resolved through the membership-scoped
+    queryset, so a non-member who names a foreign ``trip`` gets a 404 (never a successful
+    cross-trip create, never the old NOT-NULL 500). ``perform_create`` then binds ``trip``
+    server-side. The resolved trip is also handed to the serializer via ``get_serializer_context``
+    so the overlay guard (CR-01) validates ``settled_by`` against the correct trip on create.
     """
 
     queryset = Person.objects.all()
     serializer_class = PersonSerializer
     trip_lookup = "trip__memberships__user"
     permission_classes = [IsAuthenticated, IsTripMember]
+
+    def _scoped_trip(self):
+        """Resolve the create-target trip from the request, membership-checked (cached).
+
+        The client specifies ``trip`` in the payload; we look it up through the trips the
+        requesting user is a member of, so a foreign/unknown ``trip`` 404s before any insert.
+        A missing ``trip`` also 404s (you must name the trip you are adding a Person to). The
+        result is cached on the instance so the lookup runs once per request despite
+        ``get_serializer_context`` and ``perform_create`` both needing it.
+        """
+        if not hasattr(self, "_scoped_trip_cache"):
+            trip_id = self.request.data.get("trip")
+            self._scoped_trip_cache = get_object_or_404(
+                Trip.objects.filter(memberships__user=self.request.user).distinct(),
+                pk=trip_id,
+            )
+        return self._scoped_trip_cache
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        # On create the serializer needs the resolved trip both to bind it and to validate
+        # settled_by against the right trip (CR-01). On update, trip comes from the instance.
+        # Guarded by getattr(request) so drf-spectacular schema generation (no request) is safe.
+        if getattr(self, "action", None) == "create" and getattr(self, "request", None) is not None:
+            ctx["trip"] = self._scoped_trip()
+        return ctx
+
+    def perform_create(self, serializer):
+        # trip is read-only in the serializer; bind the membership-checked trip server-side.
+        serializer.save(trip=self._scoped_trip())
