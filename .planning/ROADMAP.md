@@ -108,7 +108,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 1** *(foundation — blocks all later waves)*
 
-- [ ] 03-01-PLAN.md — App scaffold + 5 ledger models + Category.supports_alcohol + global DomainValidationError→400 handler + single-engine-importer import-linter contract + cursor pagination + factories
+- [x] 03-01-PLAN.md — App scaffold + 5 ledger models + Category.supports_alcohol + global DomainValidationError→400 handler + single-engine-importer import-linter contract + cursor pagination + factories
 
 **Wave 2** *(blocked on 03-01)*
 
@@ -160,7 +160,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
-| 3. Expense Service Layer & REST API | 0/4 | Planned | - |
+| 3. Expense Service Layer & REST API | 1/4 | In Progress|  |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
 
