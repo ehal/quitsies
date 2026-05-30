@@ -104,11 +104,28 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. A settle-up payment ("X paid Y amount Z") can be recorded as a ledger entry that reduces the corresponding balance and appears in history.
   5. Cursor-paginated history exposes the full chronological ledger (active + disabled flagged) and each expense's full breakdown; category and per-person/payer spend summaries are available; any logged-in trip member can add or edit expenses and invite/attach members; a guided trip-setup endpoint configures participants, overlay, and currency.
 
-**Plans**: TBD
+**Plans**: 4 plans
+
+**Wave 1** *(foundation — blocks all later waves)*
+
+- [ ] 03-01-PLAN.md — App scaffold + 5 ledger models + Category.supports_alcohol + global DomainValidationError→400 handler + single-engine-importer import-linter contract + cursor pagination + factories
+
+**Wave 2** *(blocked on 03-01)*
+
+- [ ] 03-02-PLAN.md — services.py (the SOLE engine importer): ORM↔DTO bridge, atomic create/edit/disable/restore, CC-23 frozen overlay snapshot, settlement fold (A2 sign pinned), idempotency
+
+**Wave 3** *(blocked on 03-02)*
+
+- [ ] 03-03-PLAN.md — Expense DRF surface: flat composite POST, cursor history, breakdown detail, edit/soft-delete/restore + the CC-rejection→400 matrix, money-as-string, idempotency replay, cross-trip IDOR matrix
+
+**Wave 4** *(blocked on 03-03)*
+
+- [ ] 03-04-PLAN.md — Settlements API + recompute-on-read balances + spend reports (by-category/by-payer) + guided trip-setup (TRIP-02) + deferred postgres jsonb-fidelity test
 
 ### Phase 4: Receipt Photo Upload
 
 **Goal**: An optional receipt photo can be attached to and viewed for any expense, stored via a pluggable backend (local filesystem in v1) behind auth-gated media, with validation and EXIF stripping — additive and isolatable from the rest of the API.
+
 **Depends on**: Phase 3
 **Requirements**: RCPT-01, RCPT-02
 **Success Criteria** (what must be TRUE):
@@ -143,7 +160,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
-| 3. Expense Service Layer & REST API | 0/TBD | Not started | - |
+| 3. Expense Service Layer & REST API | 0/4 | Planned | - |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
 
