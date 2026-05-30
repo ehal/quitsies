@@ -80,7 +80,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 0**
 
-- [ ] 02-01-PLAN.md — Backend scaffold + env settings + pytest-django; custom email User migrated FIRST; SoftDeleteModel + TripScopedQuerysetMixin + IsTripMember; purity gate intact
+- [x] 02-01-PLAN.md — Backend scaffold + env settings + pytest-django; custom email User migrated FIRST; SoftDeleteModel + TripScopedQuerysetMixin + IsTripMember; purity gate intact
 
 **Wave 1** *(blocked on Wave 0; parallel — disjoint apps)*
 
@@ -142,7 +142,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
-| 2. Persistence, Accounts & Audit Foundation | 0/4 | Planned | - |
+| 2. Persistence, Accounts & Audit Foundation | 1/4 | In Progress|  |
 | 3. Expense Service Layer & REST API | 0/TBD | Not started | - |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
 | 5. Responsive React Web App | 0/TBD | Not started | - |

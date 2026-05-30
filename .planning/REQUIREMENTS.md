@@ -16,7 +16,7 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 ### Accounts & Access (AUTH)
 
-- [ ] **AUTH-01**: User can register an account with email and password
+- [x] **AUTH-01**: User can register an account with email and password
 - [ ] **AUTH-02**: User can log in and stay logged in across sessions (httpOnly JWT cookie)
 - [ ] **AUTH-03**: User can log out
 - [ ] **AUTH-04**: Only authenticated members of a trip can view or modify that trip's data
@@ -84,7 +84,7 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 ### Delivery (DEL)
 
-- [ ] **DEL-01**: The backend runs locally via Docker Compose (web + Postgres)
+- [x] **DEL-01**: The backend runs locally via Docker Compose (web + Postgres)
 
 ## v2 Requirements
 
@@ -124,7 +124,7 @@ Which phases cover which requirements. Populated during roadmap creation.
 | TRIP-02 | Phase 3 | Pending |
 | TRIP-03 | Phase 2 | Pending |
 | TRIP-04 | Phase 2 | Pending |
-| AUTH-01 | Phase 2 | Pending |
+| AUTH-01 | Phase 2 | Complete |
 | AUTH-02 | Phase 2 | Pending |
 | AUTH-03 | Phase 2 | Pending |
 | AUTH-04 | Phase 2 | Pending |
@@ -159,7 +159,7 @@ Which phases cover which requirements. Populated during roadmap creation.
 | RPT-02 | Phase 5 | Pending |
 | RCPT-01 | Phase 4 | Pending |
 | RCPT-02 | Phase 4 | Pending |
-| DEL-01 | Phase 2 | Pending |
+| DEL-01 | Phase 2 | Complete |
 
 **Note on cross-cutting requirements:** RPT-01/RPT-02 (reports) and AUDIT-01/AUDIT-02 (soft-delete) require backend endpoints built in Phase 3 and Phase 2/3 respectively, but are mapped to the phase where they become a verifiable user-observable capability. RPT-01/02 backend summaries are exposed in Phase 3 and surfaced to the user in Phase 5; AUDIT-01/02 soft-delete behavior (contributes 0, struck-through, actor+reason) is delivered and verifiable at the Phase 3 API. Each requirement is mapped to exactly one phase to keep coverage unambiguous.
 

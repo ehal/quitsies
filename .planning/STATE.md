@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-30T16:40:10.670Z"
-last_activity: 2026-05-30 -- Phase 2 planning complete
+last_updated: "2026-05-30T16:52:13.296Z"
+last_activity: 2026-05-30
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 9
-  completed_plans: 5
+  completed_plans: 6
   percent: 20
 ---
 
@@ -20,16 +20,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-05-30)
 
 **Core value:** Accurately answer "who owes whom, and how much" for a group's shared trip spending — with correct partial participation, alcohol sub-splits, and multi-payer expenses — provably correct and tamper-evident.
-**Current focus:** Phase 2 — persistence, accounts & audit foundation
+**Current focus:** Phase 2 — Persistence, Accounts & Audit Foundation
 
 ## Current Position
 
-Phase: 2
-Plan: Not started
+Phase: 2 (Persistence, Accounts & Audit Foundation) — EXECUTING
+Plan: 2 of 4
 Status: Ready to execute
-Last activity: 2026-05-30 -- Phase 2 planning complete
+Last activity: 2026-05-30
 
-Progress: [██████████] 100%
+Progress: [███████░░░] 67%
 
 ## Performance Metrics
 
@@ -56,6 +56,7 @@ Progress: [██████████] 100%
 | Phase 1 P03 | 8min | 2 tasks tasks | 6 files files |
 | Phase 1 P4 | 12min | 2 tasks | 6 files |
 | Phase 1 P5 | 14 | 2 tasks | 3 files |
+| Phase 2 P01 | 9 min | 3 tasks | 33 files |
 
 ## Accumulated Context
 
@@ -82,6 +83,9 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 1]: [01-05]: The full CORNER-CASES catalog (CC-01..CC-72 incl. rejections) lives in ONE cohesive parametrized module (test_corner_cases.py) grouped by function-under-test; each parametrize id embeds the lowercase ccNN token so pytest -k ccNN selects each fixture. The CALC-06 proof artifact.
 - [Phase ?]: [Phase 1]: [01-05]: INV-1..INV-8 proven by one Hypothesis @given per invariant over bounded valid-input strategies with exact-equality assertions ONLY (never a fuzzy/near compare); INV-6 draws st.permutations to assert byte-identical output incl. penny assignment.
 - [Phase ?]: [Phase 1]: [01-05]: Where a catalog worked-example conflicts with proven canonical engine behavior the test follows the engine and documents it (CC-32 keeps Wave-3 CC-50 per-expense summation; CC-47b pins component==203 + INV-2, engine triple {1667,1667,1666}). Phase gates closed: domain 100% coverage, lint-imports KEPT, AST float guard green.
+- [Phase ?]: [Phase 2]: [02-01]: Backend wraps domain/ under backend/ with split settings (base/dev/prod via django-environ); custom email User (accounts.User, no username) owns accounts 0001_initial so AUTH_USER_MODEL is never set late; import-linter domain purity KEPT after backend/ added.
+- [Phase ?]: [Phase 2]: [02-01]: SoftDeleteModel dual managers (objects=active-only filtering literal 'active' to avoid manager<->model cycle, all_objects=everything); TripScopedQuerysetMixin scopes get_queryset by membership (list-endpoint IDOR fix) + IsTripMember via lazy apps.get_model so it imports before trips models exist.
+- [Phase ?]: [Phase 2]: [02-01]: Backend pins follow installed/resolvable versions on Python 3.11.9 (DRF ~=3.16, drf-spectacular ~=0.28, gunicorn ~=23.0); tests default to DJANGO_TEST_DB=sqlite-fast with Postgres JSONB tests deferred behind @pytest.mark.postgres.
 
 ### Pending Todos
 
@@ -107,6 +111,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-30T15:22:48.841Z
+Last session: 2026-05-30T16:51:42.455Z
 Stopped at: Completed 01-04-PLAN.md (Wave 3 netting + orchestrators)
 Resume file: None
