@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-30T14:00:40.646Z"
-last_activity: 2026-05-30 -- Phase 1 planning complete
+last_updated: "2026-05-30T14:15:40.471Z"
+last_activity: 2026-05-30
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 5
-  completed_plans: 0
-  percent: 0
+  completed_plans: 1
+  percent: 20
 ---
 
 # Project State
@@ -24,12 +24,12 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 
 ## Current Position
 
-Phase: 1 of 5 (Calculation Domain Engine)
-Plan: 0 of TBD in current phase
+Phase: 1 (Calculation Domain Engine) — EXECUTING
+Plan: 2 of 5
 Status: Ready to execute
-Last activity: 2026-05-30 -- Phase 1 planning complete
+Last activity: 2026-05-30
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██░░░░░░░░] 20%
 
 ## Performance Metrics
 
@@ -51,6 +51,7 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: —
 
 *Updated after each plan completion*
+| Phase 1 P01 | 8 | 3 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -63,6 +64,9 @@ Recent decisions affecting current work:
 - [Roadmap]: Balances recomputed from the active ledger on demand (never stored mutably); per-expense overlay snapshot.
 - [Roadmap]: Audit log + soft-delete + payer overlay are foundational (Phase 2), not retrofitted.
 - [Roadmap]: Phase 5 (React web) is the only UI phase and depends on the external Open Design token handoff.
+- [Phase ?]: [Phase 1]: Engine at repo-root domain/ with single pyproject.toml; Phase 2 wraps under backend/ (no upward Django imports).
+- [Phase ?]: [Phase 1]: Develop/test on Python 3.11.9 locally; target 3.13 in CI/Docker (pure engine has no 3.13-only requirement).
+- [Phase ?]: [Phase 1]: Two-part purity contract live from Wave 0 — import-linter forbidden-Django (needs include_external_packages) + AST no-float guard over the money path.
 
 ### Pending Todos
 
@@ -88,6 +92,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-30
-Stopped at: Roadmap + STATE created; REQUIREMENTS.md traceability populated
+Last session: 2026-05-30T14:15:40.451Z
+Stopped at: Completed 01-01-PLAN.md (Wave 0 scaffold + purity contract)
 Resume file: None

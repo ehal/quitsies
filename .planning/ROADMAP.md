@@ -48,7 +48,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 1**
 
-- [ ] 01-01-PLAN.md — Wave 0 scaffold: pyproject + purity contracts (import-linter + AST guard) + frozen DTO/error contract + test builders
+- [x] 01-01-PLAN.md — Wave 0 scaffold: pyproject + purity contracts (import-linter + AST guard) + frozen DTO/error contract + test builders
 - [ ] 01-02-PLAN.md — money.py: canonical Hamilton allocator (remainder-DESC→id-ASC tie-break) + minor-unit helpers + ROUND_HALF_UP by-volume quantizer
 
 **Wave 2** *(blocked on Wave 1 completion)*
@@ -128,7 +128,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Calculation Domain Engine | 0/5 | Planned | - |
+| 1. Calculation Domain Engine | 1/5 | In Progress|  |
 | 2. Persistence, Accounts & Audit Foundation | 0/TBD | Not started | - |
 | 3. Expense Service Layer & REST API | 0/TBD | Not started | - |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |

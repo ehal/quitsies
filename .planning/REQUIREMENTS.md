@@ -51,10 +51,10 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 - [ ] **CALC-01**: System computes each participant's share and rolls it up to that participant's payer
 - [ ] **CALC-02**: System maintains per-payer balances and a pairwise "who owes whom" net view
-- [ ] **CALC-03**: All money is computed in exact minor units (no floats); split shares sum exactly to the total via largest-remainder rounding with a deterministic tie-break
+- [x] **CALC-03**: All money is computed in exact minor units (no floats); split shares sum exactly to the total via largest-remainder rounding with a deterministic tie-break
 - [ ] **CALC-04**: Balances net across expenses (взаимозачёт) — mutual debts cancel (canonical netting example holds)
 - [ ] **CALC-05**: Balances are recomputed from the active ledger (never stored mutably); invariants INV-1..INV-8 always hold
-- [ ] **CALC-06**: The calculation engine has automated tests covering all CORNER-CASES.md scenarios, including property-based tests for the invariants
+- [x] **CALC-06**: The calculation engine has automated tests covering all CORNER-CASES.md scenarios, including property-based tests for the invariants
 
 ### Settle-up (SETTLE)
 
@@ -144,10 +144,10 @@ Which phases cover which requirements. Populated during roadmap creation.
 | PAY-02 | Phase 3 | Pending |
 | CALC-01 | Phase 1 | Pending |
 | CALC-02 | Phase 1 | Pending |
-| CALC-03 | Phase 1 | Pending |
+| CALC-03 | Phase 1 | Complete |
 | CALC-04 | Phase 1 | Pending |
 | CALC-05 | Phase 1 | Pending |
-| CALC-06 | Phase 1 | Pending |
+| CALC-06 | Phase 1 | Complete |
 | SETTLE-01 | Phase 3 | Pending |
 | SETTLE-02 | Phase 3 | Pending |
 | HIST-01 | Phase 5 | Pending |
