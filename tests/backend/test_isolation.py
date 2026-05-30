@@ -111,3 +111,98 @@ def test_nonmember_cannot_access_trip(api_client):
     # DETAIL: A's trip is not in B's scoped queryset -> 404 (never a 200 leak).
     detail_resp = api_client.get(f"/api/trips/{trip_a.id}/")
     assert detail_resp.status_code == 404
+
+
+def test_nonmember_cannot_access_persons(api_client):
+    """User B gets [] on the persons list and 404 on A's person detail (PersonViewSet scope).
+
+    The PersonViewSet scopes by ``trip__memberships__user``; B is in no trip, so the list is
+    empty and A's person 404s — the same IDOR guarantee applied to a trip-CHILD model.
+    """
+    user_a = UserFactory()
+    user_b = UserFactory()
+    _trip_a, person_a = _make_trip_with_data(user_a)
+
+    api_client.force_authenticate(user=user_b)
+
+    list_resp = api_client.get("/api/persons/")
+    assert list_resp.status_code == 200
+    assert list_resp.json() == []
+
+    detail_resp = api_client.get(f"/api/persons/{person_a.id}/")
+    assert detail_resp.status_code == 404
+
+
+def test_member_sees_own_persons(api_client):
+    """Positive control for persons: A sees A's person on the list and 200 on the detail."""
+    owner = UserFactory()
+    _trip, person = _make_trip_with_data(owner)
+    api_client.force_authenticate(user=owner)
+
+    list_resp = api_client.get("/api/persons/")
+    assert list_resp.status_code == 200
+    assert person.id in [row["id"] for row in list_resp.json()]
+
+    detail_resp = api_client.get(f"/api/persons/{person.id}/")
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["id"] == person.id
+
+
+# --------------------------------------------------------------------------- #
+# AUTH-04 — non-member writes are blocked and never mutate A's data
+# --------------------------------------------------------------------------- #
+def test_nonmember_write_blocked(api_client):
+    """User B's PATCH/DELETE on A's trip and person return 404/403 and mutate nothing.
+
+    The scoped queryset means A's objects are not in B's queryset, so an unsafe request
+    resolves to 404 (or 403 if object perms run first) — never a successful mutation.
+    """
+    user_a = UserFactory()
+    user_b = UserFactory()
+    trip_a, person_a = _make_trip_with_data(user_a)
+    original_trip_name = trip_a.name
+    original_person_name = person_a.display_name
+
+    api_client.force_authenticate(user=user_b)
+
+    # PATCH A's trip — blocked.
+    trip_patch = api_client.patch(
+        f"/api/trips/{trip_a.id}/", {"name": "Hijacked"}, format="json"
+    )
+    assert trip_patch.status_code in (403, 404)
+
+    # DELETE A's trip — blocked.
+    trip_delete = api_client.delete(f"/api/trips/{trip_a.id}/")
+    assert trip_delete.status_code in (403, 404)
+
+    # PATCH A's person — blocked.
+    person_patch = api_client.patch(
+        f"/api/persons/{person_a.id}/", {"display_name": "Hijacked"}, format="json"
+    )
+    assert person_patch.status_code in (403, 404)
+
+    # DELETE A's person — blocked.
+    person_delete = api_client.delete(f"/api/persons/{person_a.id}/")
+    assert person_delete.status_code in (403, 404)
+
+    # Nothing was mutated: A's rows are unchanged (read via the unscoped manager).
+    trip_a.refresh_from_db()
+    person_a.refresh_from_db()
+    assert trip_a.name == original_trip_name
+    assert person_a.display_name == original_person_name
+
+
+# --------------------------------------------------------------------------- #
+# AUTH-04 — unauthenticated access is 401
+# --------------------------------------------------------------------------- #
+def test_unauthenticated_401(api_client):
+    """An unauthenticated request to a trip endpoint is rejected with 401.
+
+    The default ``IsAuthenticated`` permission (02-01) rejects credential-less requests
+    before any queryset scoping runs.
+    """
+    list_resp = api_client.get("/api/trips/")
+    assert list_resp.status_code == 401
+
+    persons_resp = api_client.get("/api/persons/")
+    assert persons_resp.status_code == 401
