@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-last_updated: "2026-05-30T17:21:48.885Z"
+status: verifying
+last_updated: "2026-05-30T17:43:25.333Z"
 last_activity: 2026-05-30
 progress:
   total_phases: 5
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 9
-  completed_plans: 8
-  percent: 20
+  completed_plans: 9
+  percent: 40
 ---
 
 # Project State
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 
 Phase: 2 (Persistence, Accounts & Audit Foundation) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-05-30
 
-Progress: [█████████░] 89%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -59,6 +59,7 @@ Progress: [█████████░] 89%
 | Phase 2 P01 | 9 min | 3 tasks | 33 files |
 | Phase 2 P02 | 6min | 2 tasks | 5 files |
 | Phase 2 P03 | 15min | 3 tasks | 16 files |
+| Phase 2 P4 | 14min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -93,6 +94,8 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 2]: [02-03]: Two-tier overlay validation — Person.clean() (model/admin) + services.validate_overlay() raising DomainValidationError(OVERLAY_INVALID) (service/HTTP seam); both enforce same-trip + single-level (no chains). null settled_by = self-settling, mirroring domain.PayerOverlay.resolve; no Couple entity. ck_person_not_self_settled_by is the only single-column DB constraint.
 - [Phase ?]: [Phase 2]: [02-03]: Audit is app-layer append-only (AuditLogEntry.save() raises on existing pk, delete() always raises, AppendOnlyManager has no bulk mutation — CC-36/T-02-10) written by explicit service calls (no signals); write_audit()/disable() are atomic and require actor+reason for disable/edit. FUTURE prev_hash row shape reserved (non-breaking hash-chain migration, Pitfall 9).
 - [Phase ?]: [Phase 2]: [02-03]: TRIP-03/CC-23 boundary held — Phase 2 models ONLY the live Person.settled_by overlay; NO per-expense snapshot field and NO Expense model added. test_settled_by_reconfig_is_free proves reconfiguring settled_by is free and binds no history; the per-expense PayerOverlay snapshot is a Phase 3 Expense field.
+- [Phase ?]: [Phase 2]: [02-04]: Trip-scoped DRF viewsets (TripScopedQuerysetMixin + IsTripMember) close the IDOR loop on BOTH list and detail — non-member gets [] on list (object perms don't cover lists, Pitfall 10) and 404 on detail; perform_create delegates to create_trip so a Trip is never persisted without its owner Membership; explicit serializer fields (no __all__) make created_by/status/trip read-only (T-02-19)
+- [Phase ?]: [Phase 2]: [02-04]: Docker Compose ships web (python:3.13-slim, migrate-on-start entrypoint, gunicorn) + db (postgres:16.4, pg_isready healthcheck, named volume); secrets via env_file only (T-02-20), web waits for db healthy before migrating (T-02-21); manage.py puts repo root on sys.path so backend imports domain (matches container PYTHONPATH=/app)
 
 ### Pending Todos
 
@@ -118,6 +121,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-30T17:21:15.069Z
-Stopped at: Completed 01-04-PLAN.md (Wave 3 netting + orchestrators)
+Last session: 2026-05-30T17:43:25.317Z
+Stopped at: Completed 02-04-PLAN.md (trip-scoped viewsets + IDOR matrix + Docker Compose)
 Resume file: None

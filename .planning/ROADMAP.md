@@ -26,7 +26,7 @@ foundations are laid early rather than retrofitted.
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Calculation Domain Engine** - Pure, Django-free money engine proven against every CORNER-CASES.md fixture and the INV-1..INV-8 invariants (completed 2026-05-30)
-- [ ] **Phase 2: Persistence, Accounts & Audit Foundation** - Django models, accounts/auth, trips, payer overlay, append-only audit log, soft-delete, Docker
+- [x] **Phase 2: Persistence, Accounts & Audit Foundation** - Django models, accounts/auth, trips, payer overlay, append-only audit log, soft-delete, Docker (completed 2026-05-30)
 - [ ] **Phase 3: Expense Service Layer & REST API** - ORM⇄engine service layer, guided expense entry, recomputed balances, history, soft-delete, reports
 - [ ] **Phase 4: Receipt Photo Upload** - Optional auth-gated receipt attachment per expense
 - [ ] **Phase 5: Responsive React Web App** - First user-facing surface built on Open Design tokens; guided entry, history, balances, reports
@@ -89,7 +89,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 2** *(blocked on 02-02 + 02-03)*
 
-- [ ] 02-04-PLAN.md — Trip-scoped viewsets + router; cross-trip IDOR test matrix; Docker Compose (web + Postgres 16, migrate-on-start)
+- [x] 02-04-PLAN.md — Trip-scoped viewsets + router; cross-trip IDOR test matrix; Docker Compose (web + Postgres 16, migrate-on-start)
 
 ### Phase 3: Expense Service Layer & REST API
 
@@ -142,7 +142,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
-| 2. Persistence, Accounts & Audit Foundation | 3/4 | In Progress|  |
+| 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete   | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 0/TBD | Not started | - |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
 | 5. Responsive React Web App | 0/TBD | Not started | - |

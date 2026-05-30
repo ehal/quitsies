@@ -12,14 +12,14 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 - [x] **TRIP-01**: User can create a trip ("epoch") with a name and a single currency (default EUR)
 - [ ] **TRIP-02**: User can configure a trip via a guided setup survey — participants, the payer overlay (who settles for whom), and currency
 - [x] **TRIP-03**: User can reconfigure a trip's participants/overlay without altering already-recorded expenses (the overlay is snapshotted per expense)
-- [ ] **TRIP-04**: User can list their trips and switch between them; trips are fully isolated from one another
+- [x] **TRIP-04**: User can list their trips and switch between them; trips are fully isolated from one another
 
 ### Accounts & Access (AUTH)
 
 - [x] **AUTH-01**: User can register an account with email and password
 - [x] **AUTH-02**: User can log in and stay logged in across sessions (httpOnly JWT cookie)
 - [x] **AUTH-03**: User can log out
-- [ ] **AUTH-04**: Only authenticated members of a trip can view or modify that trip's data
+- [x] **AUTH-04**: Only authenticated members of a trip can view or modify that trip's data
 
 ### Participants & Payer Overlay (MEMBER)
 
@@ -123,11 +123,11 @@ Which phases cover which requirements. Populated during roadmap creation.
 | TRIP-01 | Phase 2 | Complete |
 | TRIP-02 | Phase 3 | Pending |
 | TRIP-03 | Phase 2 | Complete |
-| TRIP-04 | Phase 2 | Pending |
+| TRIP-04 | Phase 2 | Complete |
 | AUTH-01 | Phase 2 | Complete |
 | AUTH-02 | Phase 2 | Complete |
 | AUTH-03 | Phase 2 | Complete |
-| AUTH-04 | Phase 2 | Pending |
+| AUTH-04 | Phase 2 | Complete |
 | MEMBER-01 | Phase 2 | Complete |
 | MEMBER-02 | Phase 3 | Pending |
 | MEMBER-03 | Phase 2 | Complete |
