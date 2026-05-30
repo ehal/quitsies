@@ -4,13 +4,17 @@ This package is the correctness core: it computes expense splits, the food/alcoh
 sub-split, payer roll-up, largest-remainder (Hamilton) rounding, and pairwise-from-ledger
 net balances — entirely in integer minor units, with NO Django and NO binary IEEE-754 money.
 
-The public API surface (built across Waves 1-4) is re-exported from here so the future
+The public API surface (built across Waves 0-4) is re-exported from here so the future
 Django service layer (Phase 2/3) imports a stable seam:
-    apply_rounding, split_expense, roll_up_to_payers, net_balances,
-    compute_expense_breakdown, compute_balances.
 
-Wave 0 (this plan) establishes only the DTO contract and the typed-error contract;
-the public re-exports of the orchestrators land in later waves.
+* DTO contract: ``ParticipationInput``, ``AlcoholMode``, ``AlcoholLineInput``,
+  ``PaymentInput``, ``ExpenseInput``, ``PayerOverlay``, ``Edge``, ``ExpenseBreakdown``.
+* Typed-error contract: ``DomainValidationError`` plus the stable guard codes.
+* Money primitives: ``apply_rounding``, ``to_minor``, ``from_minor``.
+* Engine: ``split_expense``, ``roll_up_to_payers``, ``compute_expense_breakdown``,
+  ``compute_balances``, ``net_balances`` (and the v2 ``simplify_debts`` stub).
+
+This module re-exports the COMPLETE Wave-0..4 surface (see ``__all__`` below).
 """
 
 from domain.errors import (
