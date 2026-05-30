@@ -49,7 +49,7 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 ### Calculation & Balances (CALC)
 
-- [ ] **CALC-01**: System computes each participant's share and rolls it up to that participant's payer
+- [x] **CALC-01**: System computes each participant's share and rolls it up to that participant's payer
 - [ ] **CALC-02**: System maintains per-payer balances and a pairwise "who owes whom" net view
 - [x] **CALC-03**: All money is computed in exact minor units (no floats); split shares sum exactly to the total via largest-remainder rounding with a deterministic tie-break
 - [ ] **CALC-04**: Balances net across expenses (взаимозачёт) — mutual debts cancel (canonical netting example holds)
@@ -142,7 +142,7 @@ Which phases cover which requirements. Populated during roadmap creation.
 | FOOD-04 | Phase 3 | Pending |
 | PAY-01 | Phase 3 | Pending |
 | PAY-02 | Phase 3 | Pending |
-| CALC-01 | Phase 1 | Pending |
+| CALC-01 | Phase 1 | Complete |
 | CALC-02 | Phase 1 | Pending |
 | CALC-03 | Phase 1 | Complete |
 | CALC-04 | Phase 1 | Pending |

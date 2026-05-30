@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-30T14:28:33.305Z"
+last_updated: "2026-05-30T14:43:41.122Z"
 last_activity: 2026-05-30
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 5
-  completed_plans: 2
-  percent: 40
+  completed_plans: 3
+  percent: 0
 ---
 
 # Project State
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 1 (Calculation Domain Engine) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Ready to execute
 Last activity: 2026-05-30
 
-Progress: [████░░░░░░] 40%
+Progress: [██████░░░░] 60%
 
 ## Performance Metrics
 
@@ -53,6 +53,7 @@ Progress: [████░░░░░░] 40%
 *Updated after each plan completion*
 | Phase 1 P01 | 8 | 3 tasks | 13 files |
 | Phase 1 P02 | 9 min | 2 tasks | 3 files |
+| Phase 1 P03 | 8min | 2 tasks tasks | 6 files files |
 
 ## Accumulated Context
 
@@ -70,6 +71,9 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 1]: Two-part purity contract live from Wave 0 — import-linter forbidden-Django (needs include_external_packages) + AST no-float guard over the money path.
 - [Phase 1]: [01-02]: Single canonical Hamilton allocator (integer-floor variant); tie-break remainder DESC -> person_id ASC (CC-44). No rounding mode needed in the allocator.
 - [Phase 1]: [01-02]: Engine stays scale-agnostic — per-currency scale enters only via to_minor/from_minor exponent arg; by-volume fractional cents quantize ROUND_HALF_UP once (CC-45b). No float, no hardcoded ÷100.
+- [Phase 1]: [01-03]: Independent component rounding — food + alcohol each go through their own apply_rounding call; the per-person sum is never re-rounded (CC-43/CC-48 diverge from a single split, correctly). Alcohol tie-break keys on the GLOBAL person_id (CC-08).
+- [Phase 1]: [01-03]: Penny-before-rollup — roll_up_to_payers is a pure integer SUM onto overlay.resolve(pid) (node never re-rounded), so multiple dependents' cents stack on one payer node (CC-24/CC-56); reads only the passed PayerOverlay snapshot (CC-23).
+- [Phase 1]: [01-03]: NO_PARTICIPANTS (CC-34) fires only on empty participation rows; CC-72 (rows-but-all-off, food>0) falls through to FOOD_REQUIRES_EATER on the resolved eater set. Guards key off RESOLVED component/set, not list length; zero-total accepted (CC-55).
 
 ### Pending Todos
 
@@ -95,6 +99,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-30T14:25:15.566Z
+Last session: 2026-05-30T14:40:32.407Z
 Stopped at: Completed 01-01-PLAN.md (Wave 0 scaffold + purity contract)
 Resume file: None
