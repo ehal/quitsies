@@ -1,0 +1,43 @@
+"""Typed domain error contract.
+
+Invalid arithmetic input raises ``DomainValidationError`` carrying a stable string
+``code`` (the Phase-3 service layer maps each code to HTTP 400). The module-level
+constants name every validation guard in CORNER-CASES.md §1.7. Auth/permission /
+cross-cutting validation belongs to the service layer (Phase 3), NOT here.
+"""
+
+
+class DomainValidationError(Exception):
+    """Raised when arithmetic input violates a domain invariant.
+
+    Carries a stable ``code`` (one of the constants below) so the service layer can
+    map it deterministically to an HTTP response without string-matching the message.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
+
+# --- Validation guard codes (CORNER-CASES.md §1.7) ---
+
+#: total < 0 (negative / refund total rejected in v1; signed refunds are v2). CC-46.
+NEGATIVE_TOTAL = "NEGATIVE_TOTAL"
+
+#: resolved alcohol component > 0 but no drinker selected. CC-09.
+ALCOHOL_REQUIRES_DRINKER = "ALCOHOL_REQUIRES_DRINKER"
+
+#: resolved alcohol component > bill total (would make food negative). CC-11.
+ALCOHOL_EXCEEDS_TOTAL = "ALCOHOL_EXCEEDS_TOTAL"
+
+#: sum(payments) != total (under- or over-payment). CC-17 / CC-51 / CC-52.
+PAYMENTS_SUM_MISMATCH = "PAYMENTS_SUM_MISMATCH"
+
+#: a payment amount is not strictly positive. CC-53.
+PAYMENT_AMOUNT_NOT_POSITIVE = "PAYMENT_AMOUNT_NOT_POSITIVE"
+
+#: positive total with no participants at all. CC-34.
+NO_PARTICIPANTS = "NO_PARTICIPANTS"
+
+#: positive food component but no eater selected. CC-72.
+FOOD_REQUIRES_EATER = "FOOD_REQUIRES_EATER"

@@ -1,0 +1,109 @@
+"""Frozen-dataclass DTOs — the immutable seam between the engine and the future Django repo.
+
+All DTOs are ``@dataclass(frozen=True, slots=True)``: immutable (mutating a field raises
+``FrozenInstanceError``) and hashable (every collection field is a ``tuple[...]``, never a
+``list``). Money is integer **minor units** of opaque scale — the IEEE-754 binary type is
+banned in this module (CC-47b) and there is NO hardcoded ``÷100`` (CC-29 / CC-54).
+Alcohol-line quantity is ``Decimal`` (litres for by-volume, count for by-item), and the
+``int`` / ``Decimal`` types alone carry money — see CC-47b.
+
+Phase 2 models / Phase 3 serializers translate ORM rows <-> these DTOs; the engine itself
+never imports Django (enforced by the import-linter purity contract).
+"""
+
+from dataclasses import dataclass
+from decimal import Decimal
+from enum import Enum
+
+
+@dataclass(frozen=True, slots=True)
+class ParticipationInput:
+    """One person's participation in a single expense.
+
+    ``ate`` and ``drank`` are independent booleans (CORNER-CASES §1.4): a person may be
+    neither (present, consumed nothing -> share 0), either, or both.
+    """
+
+    person_id: int
+    ate: bool
+    drank: bool
+
+
+class AlcoholMode(Enum):
+    """How an alcohol line is priced (CORNER-CASES §1.4)."""
+
+    BY_VOLUME = "volume"  # unit_price per L / 0.5L * qty (litres)
+    BY_ITEM = "item"  # unit_price * count (shots, bottles, ...)
+
+
+@dataclass(frozen=True, slots=True)
+class AlcoholLineInput:
+    """A single alcohol line on a food/restaurant bill.
+
+    ``qty`` is ``Decimal`` — litres (by-volume) or count (by-item) — the IEEE-754 binary
+    type is banned here (CC-47b). Lines aggregate to one integer alcohol component BEFORE
+    splitting (CC-47c);
+    a fractional-cent by-volume product is quantized ROUND_HALF_UP once (CC-45b) in the
+    money path, not here.
+    """
+
+    mode: AlcoholMode
+    unit_price_minor: int
+    qty: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentInput:
+    """One payer's contribution to an expense (1..N payments per expense, CC-16)."""
+
+    payer_person_id: int
+    amount_minor: int
+
+
+@dataclass(frozen=True, slots=True)
+class ExpenseInput:
+    """A single expense ready for the engine to split.
+
+    ``is_food=False`` (Store / Excursion / rental) skips the alcohol path entirely:
+    ``food = total`` split over selected participants (CC-39). Money is integer minor
+    units of opaque scale (no hardcoded ÷100 — CC-29 / CC-54).
+    """
+
+    total_minor: int
+    is_food: bool
+    participations: tuple[ParticipationInput, ...]
+    alcohol_lines: tuple[AlcoholLineInput, ...]
+    payments: tuple[PaymentInput, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PayerOverlay:
+    """Per-expense snapshot of who settles for whom (CORNER-CASES §1.5).
+
+    ``settled_by`` is a tuple of ``(person_id, payer_person_id)`` pairs (tuple, not
+    Mapping, so the DTO stays frozen + hashable — research A3). The overlay is snapshotted
+    per expense at creation; later trip-config changes never rewrite history (CC-23).
+    """
+
+    settled_by: tuple[tuple[int, int], ...]
+
+    def resolve(self, person_id: int) -> int:
+        """Return ``person_id``'s settling payer, defaulting to ``person_id`` itself.
+
+        An absent mapping entry resolves to the person themselves — the identity overlay
+        (CC-21 everyone-for-themselves) and the default for any self-settling person
+        (CC-19 / CC-57 absent-payer materialization).
+        """
+        for pid, payer in self.settled_by:
+            if pid == person_id:
+                return payer
+        return person_id
+
+
+@dataclass(frozen=True, slots=True)
+class Edge:
+    """A directed "who owes whom" obligation in pairwise-net output (INV-5)."""
+
+    debtor_payer_id: int
+    creditor_payer_id: int
+    amount_minor: int

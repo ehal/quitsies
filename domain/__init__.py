@@ -12,3 +12,43 @@ Django service layer (Phase 2/3) imports a stable seam:
 Wave 0 (this plan) establishes only the DTO contract and the typed-error contract;
 the public re-exports of the orchestrators land in later waves.
 """
+
+from domain.errors import (
+    ALCOHOL_EXCEEDS_TOTAL,
+    ALCOHOL_REQUIRES_DRINKER,
+    DomainValidationError,
+    FOOD_REQUIRES_EATER,
+    NEGATIVE_TOTAL,
+    NO_PARTICIPANTS,
+    PAYMENT_AMOUNT_NOT_POSITIVE,
+    PAYMENTS_SUM_MISMATCH,
+)
+from domain.types import (
+    AlcoholLineInput,
+    AlcoholMode,
+    Edge,
+    ExpenseInput,
+    ParticipationInput,
+    PayerOverlay,
+    PaymentInput,
+)
+
+__all__ = [
+    # DTO contract (the seam to the future Django repo)
+    "ParticipationInput",
+    "AlcoholMode",
+    "AlcoholLineInput",
+    "PaymentInput",
+    "ExpenseInput",
+    "PayerOverlay",
+    "Edge",
+    # Typed error contract
+    "DomainValidationError",
+    "NEGATIVE_TOTAL",
+    "ALCOHOL_REQUIRES_DRINKER",
+    "ALCOHOL_EXCEEDS_TOTAL",
+    "PAYMENTS_SUM_MISMATCH",
+    "PAYMENT_AMOUNT_NOT_POSITIVE",
+    "NO_PARTICIPANTS",
+    "FOOD_REQUIRES_EATER",
+]
