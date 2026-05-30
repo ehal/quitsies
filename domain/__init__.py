@@ -24,6 +24,7 @@ from domain.errors import (
     DomainValidationError,
 )
 from domain.money import apply_rounding, from_minor, to_minor
+from domain.rollup import roll_up_to_payers
 from domain.split import split_expense
 from domain.types import (
     AlcoholLineInput,
@@ -59,4 +60,6 @@ __all__ = [
     "from_minor",
     # Split (Wave 2): the food / alcohol sub-split with independent component rounding
     "split_expense",
+    # Roll-up (Wave 2): collapse already-rounded individual shares onto settled_by nodes
+    "roll_up_to_payers",
 ]

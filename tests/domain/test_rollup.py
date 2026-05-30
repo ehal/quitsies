@@ -111,11 +111,14 @@ def test_cc58_payer_participates_and_has_co_eating_dependent() -> None:
 
 
 def test_cc20_payer_participates_dependent_does_not() -> None:
-    """CC-20: Женя(id1) eats, Галя(id2,->Женя) opted out (0 share); node = own 2500 only."""
-    # A 0-share dependent contributes 0 (does not inflate the node; CC-20).
+    """CC-20: Женя(id1) eats, Галя(id2,->Женя) opted out (0 share); node = own 2500 only.
+
+    Галя's 0 share resolves onto Женя's node (resolve(2)==1) and contributes 0 — it neither
+    inflates the node nor creates a separate id2 node.
+    """
     shares = {1: 2500, 2: 0, 3: 2500}
     nodes = roll_up_to_payers(shares, _overlay((2, 1)))
-    assert nodes == {1: 2500, 2: 0, 3: 2500}
+    assert nodes == {1: 2500, 3: 2500}
     assert nodes[1] == 2500  # Галя's 0 did not inflate Женя's node
 
 
