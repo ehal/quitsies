@@ -184,6 +184,98 @@ def valid_expense(draw: st.DrawFn) -> ExpenseInput:
 
 
 @st.composite
+def valid_expense_with_components(
+    draw: st.DrawFn,
+) -> tuple[ExpenseInput, int, int]:
+    """``(expense, food_component, alcohol_component)`` — the resolved integer split for INV-2.
+
+    Identical generation to ``valid_expense`` but also returns the two integer components the
+    expense resolves to, so the INV-2 property can assert ``food + alcohol == total`` and that
+    each component's per-person shares sum to that component exactly — without re-deriving the
+    alcohol resolution inside the test.
+    """
+    total = draw(st.integers(min_value=0, max_value=MAX_TOTAL_MINOR))
+    n = draw(st.integers(min_value=1, max_value=MAX_GROUP_SIZE))
+    ids = draw(
+        st.lists(
+            st.integers(min_value=0, max_value=MAX_PERSON_ID),
+            min_size=n,
+            max_size=n,
+            unique=True,
+        )
+    )
+
+    is_food = draw(st.booleans())
+    alcohol_component = draw(st.integers(min_value=0, max_value=total)) if is_food else 0
+    food_component = total - alcohol_component
+
+    ate_flags = draw(st.lists(st.booleans(), min_size=n, max_size=n))
+    drank_flags = draw(st.lists(st.booleans(), min_size=n, max_size=n))
+    if food_component > 0 and not any(ate_flags):
+        ate_flags[0] = True
+    if alcohol_component > 0 and not any(drank_flags):
+        drank_flags[0] = True
+
+    participations = tuple(
+        ParticipationInput(person_id=pid, ate=ate, drank=drank)
+        for pid, ate, drank in zip(ids, ate_flags, drank_flags, strict=True)
+    )
+
+    alcohol_lines: tuple[AlcoholLineInput, ...] = ()
+    if alcohol_component > 0:
+        alcohol_lines = (
+            AlcoholLineInput(
+                mode=AlcoholMode.BY_ITEM,
+                unit_price_minor=alcohol_component,
+                qty=Decimal(1),
+            ),
+        )
+
+    if total > 0:
+        payer_id = draw(st.sampled_from(ids))
+        payments: tuple[PaymentInput, ...] = (
+            PaymentInput(payer_person_id=payer_id, amount_minor=total),
+        )
+    else:
+        payments = ()
+
+    expense = ExpenseInput(
+        total_minor=total,
+        is_food=is_food,
+        participations=participations,
+        alcohol_lines=alcohol_lines,
+        payments=payments,
+    )
+    return expense, food_component, alcohol_component
+
+
+@st.composite
+def expense_with_nonpositive_payment(draw: st.DrawFn) -> ExpenseInput:
+    """A well-shaped expense whose payments SUM to total but contain a non-positive line.
+
+    The INV-3 guard (``each payment amount must be > 0``) is necessary on top of the sum check:
+    a phantom-debtor channel where ``A pays total+k`` and ``B pays -k`` sums correctly yet is
+    nonsensical. The strategy pairs a positive over-payment with the matching negative line so
+    ``sum == total`` exactly — the guard must still reject (CC-53).
+    """
+    total = draw(st.integers(min_value=1, max_value=MAX_TOTAL_MINOR))
+    a = draw(st.integers(min_value=1, max_value=MAX_PERSON_ID))
+    b = draw(st.integers(min_value=1, max_value=MAX_PERSON_ID).filter(lambda x: x != a))
+    surplus = draw(st.integers(min_value=1, max_value=MAX_TOTAL_MINOR))
+    # A pays total + surplus; B pays -surplus -> sum == total, but B's line is negative (CC-53).
+    return ExpenseInput(
+        total_minor=total,
+        is_food=False,
+        participations=(ParticipationInput(person_id=a, ate=True, drank=False),),
+        alcohol_lines=(),
+        payments=(
+            PaymentInput(payer_person_id=a, amount_minor=total + surplus),
+            PaymentInput(payer_person_id=b, amount_minor=-surplus),
+        ),
+    )
+
+
+@st.composite
 def valid_ledger(
     draw: st.DrawFn,
 ) -> tuple[tuple[ExpenseInput, ...], PayerOverlay]:
