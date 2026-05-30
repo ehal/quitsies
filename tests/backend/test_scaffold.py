@@ -94,12 +94,19 @@ def test_importlinter_domain_purity_kept():
 
     Run import-linter via its CLI callable in a subprocess (console scripts are not on
     PATH in this environment). Exit 0 == all contracts kept.
+
+    NOTE (Phase 3): ``.importlinter`` now also roots the ``apps`` package (the
+    single-engine-importer contract spans ``apps.expenses.*``), which lives under
+    ``backend/``. The child must therefore have ``backend/`` on its import path
+    (``sys.path.insert(0, "backend")``) — mirroring pytest's ``pythonpath = ["backend"]`` and
+    ``manage.py``. Without it the linter cannot find the ``apps`` root package.
     """
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            "from importlinter.cli import lint_imports; import sys; sys.exit(lint_imports())",
+            "import sys; sys.path.insert(0, 'backend'); "
+            "from importlinter.cli import lint_imports; sys.exit(lint_imports())",
         ],
         capture_output=True,
         text=True,

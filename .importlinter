@@ -1,13 +1,29 @@
-# Purity contract (the no-Django half of the two-part purity guard).
-# Pairs with tests/domain/test_purity.py (the AST no-float guard).
-# Enforces the import-isolation boundary: domain/ is a standalone importable
-# package that the future Django repo (Phase 2/3) wraps WITHOUT being imported by.
+# Two-part import-isolation guard for the layered architecture.
+#
+# Contract 1 (domain-purity): the pure engine never imports Django/DRF — domain/ is a
+#   standalone importable package the Django repo wraps WITHOUT being imported by.
+#   Pairs with tests/domain/test_purity.py (the AST no-float guard).
+#
+# Contract 2 (single-engine-importer): only apps.expenses.services may import the engine
+#   modules (split/rollup/orchestrators/netting/money). The typed contract domain.errors /
+#   domain.types stays unrestricted — they are the shared seam (audit/services.py,
+#   trips/services.py, trips/serializers.py legitimately import domain.errors). This stops a
+#   stray `from domain.orchestrators import ...` in views/serializers/models from duplicating
+#   money math and silently drifting the correctness guarantee (CLAUDE.md "Duplicating
+#   split/netting logic"; Pitfall 1 / T-03-03).
+#
+# RUN: backend/ must be on PYTHONPATH so the apps.* root package graphs (the apps live under
+#   backend/, not the repo root). The canonical gate command is:
+#     python -c "import sys; sys.path.insert(0, 'backend'); \
+#       from importlinter.cli import lint_imports; sys.exit(lint_imports())"
+#   (run from the repo root; no __main__ on Windows Store Python — CLAUDE.md).
 [importlinter]
 root_packages =
     domain
-# Required because the forbidden modules (django, rest_framework) are EXTERNAL
-# (not installed in this pure-engine project): import-linter must be told to
-# graph external packages so the forbidden contract can detect them.
+    apps
+# Required because the forbidden modules in domain-purity (django, rest_framework) are
+# EXTERNAL (not installed in the pure-engine project): import-linter must be told to graph
+# external packages so the forbidden contract can detect them.
 include_external_packages = True
 
 [importlinter:contract:domain-purity]
@@ -18,3 +34,21 @@ source_modules =
 forbidden_modules =
     django
     rest_framework
+
+[importlinter:contract:single-engine-importer]
+name = only expenses.services imports the engine
+type = forbidden
+# Wildcard over every apps.expenses submodule (models/views/serializers/... — including the
+# not-yet-created Wave 3-4 views/serializers) treated as individual modules (as_packages =
+# False). The engine importer is apps.expenses.services; when Wave 2 adds it with a
+# legitimate engine import, carve it out here via ignore_imports. Today no expenses module
+# imports the engine, so the contract is KEPT.
+as_packages = False
+source_modules =
+    apps.expenses.*
+forbidden_modules =
+    domain.split
+    domain.rollup
+    domain.orchestrators
+    domain.netting
+    domain.money

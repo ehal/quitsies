@@ -9,9 +9,19 @@ now exist). ``PersonFactory`` defaults ``settled_by=None`` (self-settling, CC-21
 same-trip Person to model a "1 payer + N dependents" overlay.
 """
 
+import datetime
+from decimal import Decimal
+
 import factory
 from django.contrib.auth import get_user_model
 
+from apps.expenses.models import (
+    AlcoholLine,
+    Expense,
+    Participation,
+    Payment,
+    Settlement,
+)
 from apps.trips.models import Category, Membership, Person, Trip
 
 User = get_user_model()
@@ -75,3 +85,70 @@ class CategoryFactory(factory.django.DjangoModelFactory):
 
     trip = factory.SubFactory(TripFactory)
     name = factory.Sequence(lambda n: f"Category {n}")
+    # Default False (matches the model + leaves existing tests unaffected); food tests
+    # override to True so the alcohol path is exercisable (Pitfall 4).
+    supports_alcohol = False
+
+
+# --------------------------------------------------------------------------- #
+# Ledger factories (Phase 3 — apps.expenses).
+#
+# ExpenseFactory builds an engine-valid row: an empty overlay_snapshot (a valid snapshot —
+# every person self-settles) and a supports_alcohol category so the alcohol path is
+# reachable (03-RESEARCH line 717). Child factories carry trip = expense.trip so the
+# trip-scoped queryset / IsTripMember work uniformly; money is Decimal, qty is Decimal.
+# --------------------------------------------------------------------------- #
+class ExpenseFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Expense
+
+    trip = factory.SubFactory(TripFactory)
+    category = factory.SubFactory(CategoryFactory, supports_alcohol=True)
+    created_by = factory.SubFactory(UserFactory)
+    date = factory.LazyFunction(datetime.date.today)
+    total = Decimal("30.00")
+    overlay_snapshot = factory.LazyFunction(list)  # valid empty snapshot (all self-settling)
+
+
+class PaymentFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Payment
+
+    expense = factory.SubFactory(ExpenseFactory)
+    trip = factory.SelfAttribute("expense.trip")
+    payer = factory.SubFactory(PersonFactory, trip=factory.SelfAttribute("..expense.trip"))
+    amount = Decimal("30.00")
+
+
+class ParticipationFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Participation
+
+    expense = factory.SubFactory(ExpenseFactory)
+    trip = factory.SelfAttribute("expense.trip")
+    person = factory.SubFactory(PersonFactory, trip=factory.SelfAttribute("..expense.trip"))
+    ate = True
+    drank = False
+
+
+class AlcoholLineFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = AlcoholLine
+
+    expense = factory.SubFactory(ExpenseFactory)
+    trip = factory.SelfAttribute("expense.trip")
+    kind = "volume"
+    unit_price = Decimal("10.00")
+    qty = Decimal("1")
+
+
+class SettlementFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Settlement
+
+    trip = factory.SubFactory(TripFactory)
+    from_payer = factory.SubFactory(PersonFactory, trip=factory.SelfAttribute("..trip"))
+    to_payer = factory.SubFactory(PersonFactory, trip=factory.SelfAttribute("..trip"))
+    created_by = factory.SubFactory(UserFactory)
+    amount = Decimal("10.00")
+    date = factory.LazyFunction(datetime.date.today)
