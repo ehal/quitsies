@@ -42,7 +42,12 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. "Who owes whom" is computed as pairwise-from-ledger net (CC-02, CC-50, CC-66) — antisymmetric, never inventing an edge between payers who never transacted, and never greedy debt-simplification (which is explicitly v2).
   4. Money is integer minor units of opaque scale throughout (CC-29, CC-54 pass with no hardcoded ÷100); a CI/import guard fails the build if anything under `domain/` imports Django or uses `float` in the money path.
   5. The open calculation decisions are resolved and pinned by tests: zero-total expense accepted (CC-55), negative total rejected (CC-46), by-volume component quantization is ROUND_HALF_UP (CC-45b), and the rounding tie-break is remainder-DESC then person_id-ASC (CC-44).
-**Plans**: TBD
+**Plans**: 5 plans
+- [ ] 01-01-PLAN.md — Wave 0 scaffold: pyproject + purity contracts (import-linter + AST guard) + frozen DTO/error contract + test builders
+- [ ] 01-02-PLAN.md — money.py: canonical Hamilton allocator (remainder-DESC→id-ASC tie-break) + minor-unit helpers + ROUND_HALF_UP by-volume quantizer
+- [ ] 01-03-PLAN.md — split.py + rollup.py: food/alcohol independent-rounding sub-split, validation guards, penny-before-rollup, overlay snapshot
+- [ ] 01-04-PLAN.md — netting.py + orchestrators: pairwise-from-ledger net (not greedy), compute_expense_breakdown, compute_balances fold over active ledger
+- [ ] 01-05-PLAN.md — Full CORNER-CASES catalog (CC-01..72) parametrized + Hypothesis INV-1..INV-8 property tests + ~100% coverage/purity gates
 
 ### Phase 2: Persistence, Accounts & Audit Foundation
 **Goal**: Durable, accountable storage and identity: Django models for users/trips/persons/categories with the configurable payer overlay, an append-only audit log, a soft-delete manager that hides disabled rows by default, JWT cookie auth, trip-scoped access control, and a working Docker Compose stack.
@@ -97,7 +102,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Calculation Domain Engine | 0/TBD | Not started | - |
+| 1. Calculation Domain Engine | 0/5 | Planned | - |
 | 2. Persistence, Accounts & Audit Foundation | 0/TBD | Not started | - |
 | 3. Expense Service Layer & REST API | 0/TBD | Not started | - |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
