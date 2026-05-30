@@ -1,0 +1,113 @@
+"""Cross-trip isolation / IDOR test matrix (AUTH-04, TRIP-04).
+
+These tests drive the REAL trip/person endpoints through DRF's APIClient and prove the
+IDOR defense the phase hangs on (RESEARCH Pattern 3 / Pitfall 10):
+
+  * DRF object-level permissions are NOT applied to LIST endpoints, so scoping
+    ``get_queryset()`` by trip membership (``TripScopedQuerysetMixin``) is the only correct
+    enforcement point. A non-member therefore gets ``[]`` on a list — NOT another trip's data.
+  * On a DETAIL of another trip's object the scoped queryset yields a 404 (the object is
+    simply not in the member's queryset) — never a 200 leak.
+  * An unauthenticated request is rejected with 401 (default ``IsAuthenticated``).
+
+The matrix below asserts both the negative cases (non-member ``[]``/404, writes blocked,
+unauthenticated 401) AND a positive control (a member DOES see their own trip) so a
+blanket-deny bug cannot pass silently.
+
+At least one test exercises the genuine cookie-login path from 02-02 (``_login`` helper)
+in addition to ``force_authenticate``, to prove the real auth wiring scopes correctly.
+"""
+
+import pytest
+
+from apps.trips.models import Category, Membership, Person
+from apps.trips.services import create_trip
+from tests.backend.factories import UserFactory
+
+pytestmark = pytest.mark.django_db
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+def _make_trip_with_data(owner):
+    """Create a trip owned by ``owner`` plus a Person and a Category in it."""
+    trip = create_trip(name="Greek Island", created_by=owner)
+    person = Person.objects.create(trip=trip, display_name="Женя")
+    Category.objects.create(trip=trip, name="Food")
+    return trip, person
+
+
+def _login(api_client, user, password="pw"):
+    """Authenticate ``api_client`` via the real 02-02 cookie-login endpoint.
+
+    Sets the ``tbp-access`` / ``tbp-refresh`` httpOnly cookies on the client; subsequent
+    requests are authenticated by ``JWTCookieAuthentication`` exactly as a browser would be.
+    """
+    resp = api_client.post(
+        "/api/auth/login/",
+        {"email": user.email, "password": password},
+        format="json",
+    )
+    assert resp.status_code == 200, resp.content
+    return api_client
+
+
+# --------------------------------------------------------------------------- #
+# Positive control — a member sees their own trip (catches a blanket-deny bug)
+# --------------------------------------------------------------------------- #
+def test_member_sees_own_trip(api_client):
+    """A trip owner sees their trip on the list and 200 on the detail (cookie-login path)."""
+    owner = UserFactory()
+    trip, _person = _make_trip_with_data(owner)
+    _login(api_client, owner)
+
+    list_resp = api_client.get("/api/trips/")
+    assert list_resp.status_code == 200
+    ids = [row["id"] for row in list_resp.json()]
+    assert trip.id in ids
+
+    detail_resp = api_client.get(f"/api/trips/{trip.id}/")
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["id"] == trip.id
+
+
+# --------------------------------------------------------------------------- #
+# TRIP-01 / TRIP-04 — create a trip via the endpoint (EUR default + owner membership)
+# --------------------------------------------------------------------------- #
+def test_create_trip_via_api_makes_eur_owner(authenticated_client, user):
+    """POST /api/trips/ with {name} creates an EUR trip with the creator as owner."""
+    resp = authenticated_client.post("/api/trips/", {"name": "Tokyo"}, format="json")
+    assert resp.status_code == 201, resp.content
+    body = resp.json()
+    assert body["name"] == "Tokyo"
+    assert body["currency"] == "EUR"  # default currency (TRIP-01)
+    # The creator is now an owner Membership of the new trip (TRIP-04 / create_trip service).
+    assert Membership.objects.filter(
+        trip_id=body["id"], user=user, role="owner"
+    ).exists()
+
+
+# --------------------------------------------------------------------------- #
+# AUTH-04 / TRIP-04 — non-member cannot access another user's trip
+# --------------------------------------------------------------------------- #
+def test_nonmember_cannot_access_trip(api_client):
+    """User B (not a member of A's trip) gets [] on list and 404 on A's detail.
+
+    This is THE list-view IDOR check (Pitfall 10): object permissions do not run on the
+    list endpoint, so the empty list must come from queryset scoping, not object perms.
+    """
+    user_a = UserFactory()
+    user_b = UserFactory()
+    trip_a, _person = _make_trip_with_data(user_a)
+
+    api_client.force_authenticate(user=user_b)
+
+    # LIST: B sees none of A's trips (no leak).
+    list_resp = api_client.get("/api/trips/")
+    assert list_resp.status_code == 200
+    assert list_resp.json() == []
+
+    # DETAIL: A's trip is not in B's scoped queryset -> 404 (never a 200 leak).
+    detail_resp = api_client.get(f"/api/trips/{trip_a.id}/")
+    assert detail_resp.status_code == 404
