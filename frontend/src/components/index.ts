@@ -62,6 +62,9 @@ export type { BannerProps, BannerKind } from "./Banner";
 export { ErrorState } from "./ErrorState";
 export type { ErrorStateProps, ErrorStateVariant } from "./ErrorState";
 
+export { SessionExpiredCard } from "./SessionExpiredCard";
+export type { SessionExpiredCardProps } from "./SessionExpiredCard";
+
 // ── App shell (responsive chrome) ────────────────────────────────────────────
 export { AppShell } from "./AppShell";
 export type { AppShellProps, AppShellVariant, NavItem } from "./AppShell";
