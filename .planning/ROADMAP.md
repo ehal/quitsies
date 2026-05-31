@@ -209,7 +209,7 @@ Plans:
 
 **Wave 2** *(blocked on 06-01 — needs the engine component fields)*
 
-- [ ] 06-02-PLAN.md — Detail enrichment: `_serialize_expense_result` carries `breakdown.food/alcohol_component` (strings) + participations/payments/alcohol_lines rows + the full ReceiptRead receipt (null→present→null) (HIST-02/RCPT-02)
+- [x] 06-02-PLAN.md — Detail enrichment: `_serialize_expense_result` carries `breakdown.food/alcohol_component` (strings) + participations/payments/alcohol_lines rows + the full ReceiptRead receipt (null→present→null) (HIST-02/RCPT-02)
 
 **Wave 3** *(blocked on 06-02 + 06-03 — needs the locked backend shape)*
 
@@ -231,7 +231,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
 | 5. Responsive React Web App | 12/12 | Complete    | 2026-05-31 |
-| 6. Close v1 gaps (HIST-02/RCPT-02, EXP-01/03) | 2/5 | In Progress|  |
+| 6. Close v1 gaps (HIST-02/RCPT-02, EXP-01/03) | 3/5 | In Progress|  |
 
 ---
 *Roadmap created: 2026-05-30*
