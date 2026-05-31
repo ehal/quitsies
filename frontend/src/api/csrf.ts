@@ -19,13 +19,24 @@ export const CSRF_HEADER_NAME = "X-CSRFToken";
 export const SAFE_METHODS = ["GET", "HEAD", "OPTIONS", "TRACE"] as const;
 
 /**
+ * Escape RegExp metacharacters in a string so it can be safely interpolated into a `new RegExp`
+ * source as a literal. Without this, a cookie name containing regex metacharacters would either
+ * mis-match or (with a crafted name) build a catastrophic-backtracking pattern (WR-04).
+ */
+function escapeRegExp(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
  * Read a cookie value from `document.cookie` by name, or null if absent.
  *
  * Uses a name-anchored regex (`(?:^|; )<name>=([^;]*)`) so a cookie whose name is a suffix of
- * another (e.g. `token` vs `csrftoken`) is not mis-matched, and URL-decodes the value.
+ * another (e.g. `token` vs `csrftoken`) is not mis-matched, and URL-decodes the value. The name is
+ * escaped before interpolation so a configurable/overridden cookie name carrying regex
+ * metacharacters cannot mis-match or inject a pathological pattern (WR-04 — latent ReDoS sink).
  */
 export function readCookie(name: string): string | null {
-  const match = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
+  const match = document.cookie.match(new RegExp("(?:^|; )" + escapeRegExp(name) + "=([^;]*)"));
   return match ? decodeURIComponent(match[1]) : null;
 }
 
