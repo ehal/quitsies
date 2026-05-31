@@ -98,6 +98,9 @@ export function CreateTripPage() {
   const mutation = useMutation({
     mutationFn: setupTrip,
     onSuccess: async (result) => {
+      // Cache the setup-returned categories so the add-expense form can resolve the REAL slug→id
+      // map for this just-created trip (WR-01) — there is no GET categories endpoint in v1.
+      queryClient.setQueryData(queryKeys.tripCategories(result.trip.id), result.categories);
       await queryClient.invalidateQueries({ queryKey: queryKeys.trips() });
       // Show «Поездка создана», THEN navigate on the next tick so the success toast is briefly
       // visible on this screen before the route changes (navigating synchronously would unmount

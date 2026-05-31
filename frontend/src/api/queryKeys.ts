@@ -27,4 +27,9 @@ export const queryKeys = {
   me: () => ["me"] as const,
   persons: (tripId: number) => ["persons", tripId] as const,
   settlements: (tripId: number) => ["settlements", tripId] as const,
+  // The trip's categories ({id,name,supports_alcohol}) as returned ONLY by POST /trips/setup/.
+  // There is no GET categories endpoint in v1 (WR-01 / HUMAN-UAT FOLLOW-UP-5), so this cache is
+  // seeded opportunistically from the setup response so the add-expense form can resolve the REAL
+  // slug→id map for a just-created trip instead of guessing the seeded 1/2/3 order.
+  tripCategories: (tripId: number) => ["trip-categories", tripId] as const,
 } as const;

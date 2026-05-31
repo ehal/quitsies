@@ -30,6 +30,7 @@ import { useNavigate } from "react-router-dom";
 
 import { createExpense } from "../../api/expenses";
 import { queryKeys } from "../../api/queryKeys";
+import type { CategoryT, ReportsT } from "../../api/dto";
 import { domainCodeToStep, toUiError } from "../../lib/errors";
 import type { SurveyStep as ErrorStep } from "../../lib/errors";
 import { newIdempotencyKey } from "../../lib/idempotency";
@@ -123,10 +124,20 @@ export function AddExpensePage() {
     [persons],
   );
 
-  // The branch slug → real category id map. The real ids are not known until the trip's categories
-  // load; v1 setup_trip seeds Food/Store/Excursion in order, but we resolve defensively by name when
-  // available and fall back to a stable slug→id guess. (The screen test seeds explicit ids via MSW.)
-  const categoryIds: CategoryIdMap = useMemo(() => resolveCategoryIds(), []);
+  // The branch slug → real category id map (WR-01). We RESOLVE from already-cached server data when
+  // available — the setup-seeded categories (['trip-categories', tripId], cached by CreateTripPage)
+  // or, failing that, the reports by_category name→id map (['reports', tripId]) — so a real trip
+  // whose category ids are NOT the seeded 1/2/3 files expenses under the correct category. Only when
+  // no cached source resolves a slug do we fall back to the documented v1 seeded order (setup_trip
+  // creates Food/Store/Excursion in order). This is a per-render read of the cache, so it picks up
+  // categories that arrive after mount. See HUMAN-UAT FOLLOW-UP-5 for the proper backend endpoint.
+  // (The screen test seeds explicit ids via MSW; with no category cache it uses the seeded default.)
+  const cachedCategories = queryClient.getQueryData<CategoryT[]>(queryKeys.tripCategories(tripId));
+  const cachedReports = queryClient.getQueryData<ReportsT>(queryKeys.reports(tripId));
+  const categoryIds: CategoryIdMap = useMemo(
+    () => resolveCategoryIds(cachedCategories, cachedReports),
+    [cachedCategories, cachedReports],
+  );
 
   const [state, dispatch] = useReducer(surveyReducer, members, (m) => {
     const init = initialSurveyState(m);
@@ -566,13 +577,68 @@ const CATEGORY_LABEL: Record<CategorySlug, string> = {
 };
 
 /**
- * The real category ids by branch slug. v1 setup_trip seeds Food/Store/Excursion in a fixed order,
- * so the slug→id mapping is stable for the Greek-trip fixtures (food=1, store=2, excursion=3). When
- * the categories API exposes them per trip this can be wired through context; for now this is the
- * stable v1 mapping the backend guarantees (and the screen test asserts the body carries the id).
+ * The documented v1 seeded fallback: setup_trip creates Food/Store/Excursion in this fixed order,
+ * so on a freshly-seeded trip these are the ids. Used ONLY when no cached server source resolves a
+ * slug (WR-01) — a real trip whose ids differ overrides these from cache.
  */
-function resolveCategoryIds(): CategoryIdMap {
-  return { food: 1, store: 2, exc: 3 };
+const SEEDED_CATEGORY_IDS: CategoryIdMap = { food: 1, store: 2, exc: 3 };
+
+/**
+ * Map a server category NAME to our branch slug. Covers both vocabularies that can be cached: the
+ * English names from POST /trips/setup/ ("Food"/"Store"/"Excursion") and the localized names from
+ * GET /reports/ by_category ("Еда"/"Магазин"/"Экскурсии"). Returns null for an unknown name.
+ */
+function categoryNameToSlug(name: string): CategorySlug | null {
+  const n = name.trim().toLowerCase();
+  if (n === "food" || n === "еда") return "food";
+  if (n === "store" || n === "магазин") return "store";
+  // Excursion is sometimes pluralized in the reports vocabulary ("Экскурсии").
+  if (n === "excursion" || n === "excursions" || n === "экскурсия" || n === "экскурсии") return "exc";
+  return null;
+}
+
+/**
+ * Resolve the branch slug → REAL category id map (WR-01), preferring already-cached server data over
+ * the seeded guess so an expense is filed under the correct category for ANY trip — not just the
+ * seeded Greek fixture whose ids happen to be 1/2/3.
+ *
+ * Resolution order, most-authoritative first:
+ *   1. The setup-seeded categories (CategoryT[]): match each by name; `supports_alcohol === true`
+ *      is an extra strong signal for the food slug (the only v1 category that supports alcohol).
+ *   2. The reports by_category rows: map each {name → category id}.
+ *   3. The documented v1 seeded order (SEEDED_CATEGORY_IDS) for any slug still unresolved.
+ *
+ * A real source ALWAYS overrides the seeded fallback per-slug, so we never silently mis-file when
+ * the truth is available; absent any cache (e.g. a deep-link straight into the form) we degrade to
+ * the seeded order rather than blocking entry. The proper fix is a backend categories endpoint —
+ * see HUMAN-UAT FOLLOW-UP-5.
+ */
+function resolveCategoryIds(
+  cachedCategories: CategoryT[] | undefined,
+  cachedReports: ReportsT | undefined,
+): CategoryIdMap {
+  const resolved: Partial<Record<CategorySlug, number>> = {};
+
+  // (1) Setup-seeded categories — the most authoritative per-trip source.
+  for (const cat of cachedCategories ?? []) {
+    const slug = categoryNameToSlug(cat.name);
+    if (slug && resolved[slug] === undefined) resolved[slug] = cat.id;
+    // supports_alcohol uniquely identifies the food category in v1 — use it if the name didn't map.
+    if (cat.supports_alcohol && resolved.food === undefined) resolved.food = cat.id;
+  }
+
+  // (2) Reports by_category — fills any slug the setup cache didn't.
+  for (const row of cachedReports?.by_category ?? []) {
+    const slug = categoryNameToSlug(row.name);
+    if (slug && resolved[slug] === undefined) resolved[slug] = row.category;
+  }
+
+  // (3) Seeded fallback for anything still unknown (no cached source available).
+  return {
+    food: resolved.food ?? SEEDED_CATEGORY_IDS.food,
+    store: resolved.store ?? SEEDED_CATEGORY_IDS.store,
+    exc: resolved.exc ?? SEEDED_CATEGORY_IDS.exc,
+  };
 }
 
 /** A human message for a domain code with no server `detail`. */

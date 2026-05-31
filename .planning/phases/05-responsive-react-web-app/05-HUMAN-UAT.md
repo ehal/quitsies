@@ -98,3 +98,40 @@ no server day-grouping/tally, no expense audit endpoint.
 **Phase-5 resolution:** the SPA fetches both feeds, **merges + sorts + day-groups client-side**
 (non-monetary presentation). NO per-day money tally (omit — summing would be client money math).
 The AuditPanel is dropped (no endpoint).
+
+### FOLLOW-UP-5 — Expose a trip's categories so the expense form resolves REAL category ids (WR-01)
+**Today:** category ids are returned ONLY by the `POST /api/trips/setup/` response
+(`TripSetupResult.categories`). The `Trip` detail serializer (`GET /api/trips/:id/`) does NOT include
+them, and there is no `GET /api/categories/` (or `?trip=`) endpoint. So the add-expense form
+(`AddExpensePage.resolveCategoryIds`) cannot fetch an arbitrary existing trip's category ids.
+**WR-01 risk:** the form submits `category: state.categoryId` straight into `POST /api/expenses/`. If
+the ids are guessed (the seeded `food=1/store=2/exc=3` order), a real trip whose ids differ (created
+in another order, or with extra categories) would file every expense under the WRONG category —
+silent corruption of `reports.by_category` with no error surfaced.
+**Phase-5 mitigation (frontend-only, shipped):** `resolveCategoryIds` now resolves the slug→id map
+from already-cached server data when available — the setup categories (cached under
+`['trip-categories', tripId]` by `CreateTripPage` on trip creation) and, failing that, the
+`['reports', tripId]` `by_category` name→id rows — preferring the REAL ids and only falling back to
+the seeded `1/2/3` order when no cached source resolves a slug (e.g. a deep-link straight into the
+form before reports load). This removes the silent-mis-file risk for the just-created-trip and
+reports-visited paths without blocking entry.
+**Backend follow-up (do this to fully close WR-01):** expose a trip's categories via
+`GET /api/trips/:id/` (add a `categories` field) OR a dedicated `GET /api/categories/?trip=:id`
+endpoint, and have `ActiveTripProvider` fetch them so the expense form ALWAYS resolves real category
+ids from the live trip rather than any cache/seeded fallback. Until then the mitigation above is the
+v1 behaviour; confirm at UAT-1 that a non-seeded trip files expenses under the right category.
+
+---
+
+## Code-review fix notes (Phase 5 `--fix` pass)
+
+- **WR-02 `index.html` meta CSP intentionally omitted.** The security headers were added to
+  `frontend/nginx.conf` (the prod enforcement surface). A `<meta http-equiv="Content-Security-Policy">`
+  fallback in `index.html` was deliberately NOT added: `index.html` is the Vite dev/build template, and
+  a strict `default-src 'self'` meta CSP would break the Vite dev server (inline HMR scripts / module
+  eval) during `npm run dev`. nginx is the single prod CSP surface; revisit only if the SPA is ever
+  served without the nginx layer.
+- **INFO findings (IN-01..IN-04) accepted as-is** (not fixed): each is documented in `05-REVIEW.md` as a
+  non-defect (intentional `:global` CSS import; a safe generic-banner fallback; a harmless dead
+  `error.response.config?.url` branch; a benign unreachable idempotency-key fallback). No behavioural
+  risk; left to avoid churn. They can be tidied opportunistically in a later pass.
