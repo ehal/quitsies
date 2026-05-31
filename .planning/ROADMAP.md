@@ -134,7 +134,12 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. The attached receipt is retrievable by an authorized trip member via a returned URL; non-members cannot access another trip's media.
   3. Storage is a `django-storages` FileField (local FS in v1) so the switch to an S3-compatible bucket is config-only, with no domain-layer changes.
 
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [ ] 04-01-PLAN.md — Storage seam (settings) + Pillow pin + ReceiptPhoto model/migration + the full receipt test matrix (RED, Nyquist spec)
+- [ ] 04-02-PLAN.md — Service core (sanitize_image verify→sniff→bomb→EXIF-strip) + attach/detach + ReceiptUpload/ReceiptRead serializers
+- [ ] 04-03-PLAN.md — Thin upload/serve views + routes + docker-compose media volume; turns the matrix green
 
 ### Phase 5: Responsive React Web App
 
@@ -161,7 +166,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
-| 4. Receipt Photo Upload | 0/TBD | Not started | - |
+| 4. Receipt Photo Upload | 0/3 | Planned | - |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
 
 ---
