@@ -1,0 +1,420 @@
+/* ExpenseDetailPage.module.css — screen-local LAYOUT for the "show-the-math" expense detail, ported
+   from design/expense-detail.html's <style> block (the 2-col detail grid, the кто ел/пил layer rows,
+   the food/alcohol split key, the per-person shares table, the per-payer roll-up, the receipt states,
+   and the lightbox). NO token redefinition and NO design-system class override — only the screen-local
+   vocabulary that design-system.css does not already carry (.card/.section-label/.stack-*/.t-*/.field/
+   .avatar/.money/.banner all live there). These selectors are :global() because the markup classes are
+   emitted by this screen's own components (SharesTable/ReceiptPanel) + the page JSX, not by
+   CSS-module-scoped names. .edPage is a module-scoped layout hook the page references by name. */
+
+.edPage {
+  display: block;
+}
+
+/* ── total / header card ─────────────────────────────────────────────────── */
+:global(.detail-head) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+:global(.detail-head) :global(.total) {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+:global(.detail-head) :global(.total) :global(.ttl) {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 22px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  max-width: 22ch;
+}
+:global(.detail-head.disabled) :global(.total) :global(.ttl) {
+  text-decoration: line-through;
+  color: var(--fg-muted);
+}
+:global(.meta-line) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--fg-muted);
+  font-size: 14px;
+}
+
+/* ── layer heads (кто ел / пил / платил) ─────────────────────────────────── */
+:global(.layer-head) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+:global(.avatars) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+:global(.av-tag) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px 5px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
+}
+:global(.av-tag) :global(.avatar) {
+  width: 26px;
+  height: 26px;
+  font-size: 11px;
+}
+:global(.av-tag.pay) {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 44px;
+}
+:global(.av-tag.pay) :global(.money) {
+  margin-left: auto;
+  font-weight: 700;
+}
+
+/* ── food/alcohol split key ──────────────────────────────────────────────── */
+:global(.split-key) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  font-size: 13px;
+}
+:global(.split-key) :global(.k) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+:global(.split-key) :global(.sw) {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+:global(.split-key) :global(.sw.food) {
+  background: var(--accent);
+}
+:global(.split-key) :global(.sw.alc) {
+  background: color-mix(in oklab, var(--accent) 26%, var(--surface));
+  border: 1px solid var(--border);
+}
+
+/* ── per-person shares table ─────────────────────────────────────────────── */
+:global(.shares) {
+  width: 100%;
+  border-collapse: collapse;
+}
+:global(.shares) th,
+:global(.shares) td {
+  padding: var(--sp-3) var(--sp-4);
+  text-align: left;
+  vertical-align: middle;
+}
+:global(.shares) thead th {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+  padding-bottom: var(--sp-2);
+}
+:global(.shares) thead th.num,
+:global(.shares) td.num {
+  text-align: right;
+}
+:global(.shares) tbody tr + tr td {
+  border-top: 1px solid var(--border);
+}
+:global(.shares) :global(.who-cell) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+:global(.shares) :global(.who-cell) :global(.avatar) {
+  width: 30px;
+  height: 30px;
+  font-size: 12px;
+}
+:global(.shares) :global(.who-cell) :global(.nm) {
+  font-weight: 600;
+}
+
+/* ── roll-up to payer nodes ──────────────────────────────────────────────── */
+:global(.rollup) :global(.edge) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  min-height: 56px;
+}
+:global(.rollup) :global(.edge) + :global(.edge) {
+  border-top: 1px solid var(--border);
+}
+:global(.rollup) :global(.who) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+:global(.rollup) :global(.who) :global(.avatar) {
+  width: 30px;
+  height: 30px;
+  font-size: 12px;
+}
+:global(.rollup) :global(.who) :global(.nm) {
+  font-weight: 600;
+  font-size: 14px;
+}
+:global(.rollup) :global(.edge-amt) {
+  margin-left: auto;
+  text-align: right;
+}
+:global(.rollup) :global(.edge-amt) :global(.t-micro) {
+  color: var(--fg-subtle);
+  display: block;
+  text-align: right;
+  font-weight: 600;
+}
+
+/* ── meta facts (side rail) ──────────────────────────────────────────────── */
+:global(.facts) :global(.row) {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+}
+:global(.facts) :global(.row) :global(.k) {
+  color: var(--fg-muted);
+  font-size: 14px;
+}
+:global(.facts) :global(.row) :global(.v) {
+  margin-left: auto;
+  font-weight: 600;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* ── soft-deleted banner ─────────────────────────────────────────────────── */
+:global(.deleted-note) {
+  text-decoration: none;
+}
+
+/* ── receipt states ──────────────────────────────────────────────────────── */
+:global(.attach-cta) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--sp-3);
+  padding: var(--sp-6) var(--sp-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface-sunken);
+  margin-top: var(--sp-3);
+}
+:global(.attach-cta) :global(.ic) {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-md);
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+:global(.attach-cta) strong {
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+:global(.attach-cta) p {
+  color: var(--fg-muted);
+  font-size: 14px;
+  max-width: 30ch;
+}
+
+:global(.uploading) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  margin-top: var(--sp-3);
+}
+:global(.uploading) :global(.thumb-sk) {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-sm);
+  flex-shrink: 0;
+}
+:global(.uploading) :global(.up-main) {
+  flex: 1;
+  min-width: 0;
+}
+:global(.progress) {
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface-sunken);
+  overflow: hidden;
+  margin-top: 8px;
+}
+:global(.progress) > i {
+  display: block;
+  height: 100%;
+  width: 62%;
+  background: var(--accent);
+  border-radius: var(--r-pill);
+}
+
+:global(.receipt-attached) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  margin-top: var(--sp-3);
+}
+:global(.receipt-attached) :global(.ra-main) {
+  flex: 1;
+  min-width: 0;
+}
+:global(.receipt-attached) :global(.ra-main) :global(.fn) {
+  font-weight: 600;
+}
+:global(.receipt-thumb) {
+  width: 60px;
+  height: 76px;
+  border-radius: var(--r-sm);
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  overflow: hidden;
+  position: relative;
+  background: var(--surface-sunken);
+  padding: 0;
+  appearance: none;
+}
+:global(.receipt-thumb):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+:global(.receipt-thumb) :global(.zoom) {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+  box-shadow: var(--e1);
+}
+
+/* ── lightbox ────────────────────────────────────────────────────────────── */
+:global(.lightbox) {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: oklch(22% 0.011 48 / 0.72);
+  display: grid;
+  place-items: center;
+  padding: var(--sp-6);
+}
+:global(.lightbox) :global(.frame) {
+  width: 100%;
+  max-width: 340px;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--e3);
+  position: relative;
+  overflow: hidden;
+}
+:global(.lightbox) :global(.frame):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring), var(--e3);
+}
+:global(.lightbox) :global(.close) {
+  position: absolute;
+  top: var(--sp-4);
+  right: var(--sp-4);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--surface);
+  color: var(--fg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: var(--e2);
+}
+
+/* skeleton helper rows (loading) */
+:global(.sk-row) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+}
+:global(.sk-row) + :global(.sk-row) {
+  border-top: 1px solid var(--border);
+}
+
+/* ── DESKTOP: two columns (main = the math, side = meta/actions/receipt) ───── */
+@media (min-width: 1024px) {
+  :global(.detail-grid) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    align-items: start;
+    gap: var(--sp-8);
+  }
+  :global(.detail-grid) > :global(.col-main) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-6);
+    min-width: 0;
+  }
+  :global(.detail-grid) > :global(.col-side) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-6);
+    position: sticky;
+    top: var(--sp-8);
+  }
+  :global(.layers-grid) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--sp-6);
+  }
+}
+
+/* mobile stacks single-column with the side column following the math */
+@media (max-width: 1023px) {
+  :global(.detail-grid) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-6);
+  }
+  :global(.detail-grid) > :global(.col-main),
+  :global(.detail-grid) > :global(.col-side) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-6);
+  }
+}
