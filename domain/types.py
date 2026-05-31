@@ -143,8 +143,13 @@ class ExpenseBreakdown:
     * ``per_payer_charge`` — each payer node's rolled-up charge (from ``roll_up_to_payers``).
     * ``per_payer_balance`` — each payer's signed balance ``Σ(paid) − charge`` for this
       expense; positive = is owed, negative = owes; ``Σ == 0`` (INV-4).
+    * ``food_component`` — the integer food side of the bill (``total − alcohol``, INV-2).
+    * ``alcohol_component`` — the integer alcohol side, aggregated BEFORE the split (CC-47c);
+      ``food_component + alcohol_component == total_minor`` exactly, by construction.
     """
 
     per_individual: tuple[tuple[int, int], ...]
     per_payer_charge: tuple[tuple[int, int], ...]
     per_payer_balance: tuple[tuple[int, int], ...]
+    food_component: int = 0  # integer minor units; food = total − alcohol (INV-2)
+    alcohol_component: int = 0  # integer minor units; aggregated BEFORE the split (CC-47c)

@@ -23,7 +23,7 @@ from collections.abc import Iterable
 
 from domain.netting import net_balances
 from domain.rollup import roll_up_to_payers
-from domain.split import split_expense
+from domain.split import _resolve_alcohol_component, split_expense
 from domain.types import Edge, ExpenseBreakdown, ExpenseInput, PayerOverlay
 
 
@@ -66,7 +66,9 @@ def compute_expense_breakdown(e: ExpenseInput, overlay: PayerOverlay) -> Expense
 
     Returns:
         A frozen ``ExpenseBreakdown`` exposing ``per_individual``, ``per_payer_charge``, and
-        ``per_payer_balance`` (each a tuple of ``(id, amount_minor)`` pairs sorted by id).
+        ``per_payer_balance`` (each a tuple of ``(id, amount_minor)`` pairs sorted by id), plus
+        the integer ``food_component`` and ``alcohol_component`` (``food + alcohol == total``,
+        INV-2 — the alcohol side is re-resolved via the engine-internal ``_resolve_alcohol_component``).
 
     Raises:
         DomainValidationError: propagated from ``split_expense`` for invalid input.
@@ -82,10 +84,19 @@ def compute_expense_breakdown(e: ExpenseInput, overlay: PayerOverlay) -> Expense
         payer: paid.get(payer, 0) - per_payer_charge.get(payer, 0) for payer in payer_ids
     }
 
+    # Surface the food/alcohol split the engine already resolved (and split_expense discards).
+    # Re-resolving is pure: split_expense(e) above validated the input and raises identically on
+    # bad input FIRST, so this is only reached for valid expenses. INV-2 holds by construction —
+    # ALCOHOL_EXCEEDS_TOTAL bounds the alcohol side, so food_component >= 0 and the two sum to total.
+    alcohol_component = _resolve_alcohol_component(e)
+    food_component = e.total_minor - alcohol_component
+
     return ExpenseBreakdown(
         per_individual=_as_pairs(per_individual),
         per_payer_charge=_as_pairs(per_payer_charge),
         per_payer_balance=_as_pairs(per_payer_balance),
+        food_component=food_component,
+        alcohol_component=alcohol_component,
     )
 
 
