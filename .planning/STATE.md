@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T16:38:10.575Z"
+last_updated: "2026-05-31T16:52:51.206Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 28
-  completed_plans: 27
+  completed_plans: 28
   percent: 80
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 5 (Responsive React Web App) — EXECUTING
-Plan: 11 of 12
+Plan: 12 of 12
 Status: Ready to execute
 Last activity: 2026-05-31
 
-Progress: [██████████] 96%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -78,6 +78,7 @@ Progress: [██████████] 96%
 | Phase 05 P05-08 | 16min | 2 tasks | 11 files |
 | Phase Phase 05 PP05-09 | 11min | 2 tasks tasks | 6 files files |
 | Phase 05 P10 | 14min | 2 tasks | 7 files |
+| Phase 05 P11 | 9min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -151,6 +152,8 @@ Recent decisions affecting current work:
 - [Phase 05-08]: AddExpensePage holds a STABLE per-attempt Idempotency-Key in a ref; a domain 400 routes focus to its survey step via domainCodeToStep (AMBIGUOUS_MULTI_PAYER_NETTING → step G, recoverable, NEVER auto-decompose). Hidden branch steps are conditionally rendered (renumber stays pure); the reducer reseeds when the persons roster loads.
 - [Phase 05]: [05-10]: HistoryPage (HIST-01) merges the expense cursor feed + the settlements feed CLIENT-SIDE into one date-desc, day-grouped ledger via the pure historyMerge (mergeLedger+groupByDay) — presentation ONLY: NO per-day money tally (day header shows a non-money item count; summing would be client money math, FOLLOW-UP-4/T-05-32), totals stay server strings via Money. Cursor drives useInfiniteQuery (getNextPageParam parses the next-URL cursor) advanced by a «Загрузить ещё» button (no scroll-into-view API).
 - [Phase 05]: [05-10]: Soft-deleted history rows render struck-through + a «Восстановить» control (restoreExpense → invalidate history+balances+reports); who/reason render from deleted_by_name/delete_reason when present (FOLLOW-UP-1 full-contract shape, proven in HistoryRow.test) with a calm reason-record fallback — the real ExpenseRead list DTO has no audit fields and zod strips unknown keys, and dto.ts is NOT widened (frontend-only + history/-only boundary), so the fallback renders today; live who/reason joins FOLLOW-UP-1 + UAT-1. Settlement rows are a distinct .transfer reading; category label = stable «Категория #id» (never fabricated).
+- [Phase 05]: [05-11]: ReportsPage (RPT-01+RPT-02) joins TWO server queries at render — useQuery(['reports']) for by_category/by_payer totals + useQuery(['balances']) for «Чистый баланс» (per_payer[].balance); the SPA JOINS, never recomputes the net (Оплатил from by_payer and Чистый баланс from balances are two unrelated server numbers). NO client-summed grand total (design's €450.20 has no server field; summing = client money math — OMITTED, reduce-forbidden grep gate enforces it). FOLLOW-UP-2 / T-05-36.
+- [Phase 05]: [05-11]: reportScale.barFraction (total/max, clamped 0..1) is the chart --v width — an explicit PRESENTATION/display ratio, NOT an owed-amount/ledger value and NOT a money value; it is the only numeric touch in the reports path and is isolated+labeled in reportScale.ts (maxTotalOf SELECTS the largest total STRING, never sums). Tabs are URL-driven via useSearchParams (?tab=cat|ppl, default cat) — deep-linkable, no refetch on switch. By-person lists ONLY payer nodes (settled_by===null); non-payers fold via the .wc-sub hint; settled (zero) net = calm grey (Status settled), never an error; net is colorblind-safe (sign+label+color). routes.tsx untouched (05-12 wires it).
 
 ### Pending Todos
 
@@ -177,6 +180,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T16:37:30.857Z
+Last session: 2026-05-31T16:52:14.375Z
 Stopped at: Completed 05-10-PLAN.md (HistoryPage chronological ledger, HIST-01)
 Resume file: None

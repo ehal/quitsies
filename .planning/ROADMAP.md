@@ -186,7 +186,7 @@ Plans:
 - [x] 05-08-PLAN.md — AddExpensePage ⭐ (EXP-02): A→H survey reducer + tally echo (only arithmetic) + toPayload transform to the real composite body + Idempotency-Key + domain-400→step (ambiguous→G, never auto-decompose)
 - [x] 05-09-PLAN.md — ExpenseDetailPage (HIST-02): full-shape breakdown + who-ate/drank/paid + receipt states (auth-gated url) + delete(reason)/restore; built+tested vs full-shape fixtures (live wiring deferred)
 - [x] 05-10-PLAN.md — HistoryPage (HIST-01): cursor infinite scroll + client-side day-grouping (no money tally) + soft-deleted+restore + settlements merged client-side
-- [ ] 05-11-PLAN.md — ReportsPage (RPT-01/02): by-category + by-person (Оплатил from by_payer + Чистый баланс joined from balances) + presentation bar scale; URL-driven tabs; no client grand-total
+- [x] 05-11-PLAN.md — ReportsPage (RPT-01/02): by-category + by-person (Оплатил from by_payer + Чистый баланс joined from balances) + presentation bar scale; URL-driven tabs; no client grand-total
 
 **Wave 6** *(blocked on all Wave-5 screens)*
 
@@ -205,7 +205,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
-| 5. Responsive React Web App | 10/12 | In Progress|  |
+| 5. Responsive React Web App | 11/12 | In Progress|  |
 
 ---
 *Roadmap created: 2026-05-30*
