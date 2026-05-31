@@ -1,0 +1,111 @@
+/* TripsPage.module.css — screen-local LAYOUT only for the trip list (trips.md "Design-system
+   classes"). Ported from design/trips.html's <style> block, MINUS the demo-band state switcher
+   (review-only scaffolding) and MINUS the .tc-foot / .ava-stack money chip — the real Trip DTO
+   has no per-card net position (no backend field for it, FOLLOW-UP-3) and no members[],
+   so the card shows name + currency only. NO token redefinition, NO design-system class override —
+   these are module-scoped layout class names; card/btn/tag visuals come from design-system.css. */
+
+/* mobile head: kicker + display title (desktop uses the AppShell .page-head) */
+.tripsHead {
+  margin-bottom: var(--sp-5);
+}
+.tripsHead .t-display {
+  line-height: 1.05;
+}
+@media (min-width: 1024px) {
+  /* desktop uses the AppShell page-head; the mobile head is redundant there */
+  .tripsHead {
+    display: none;
+  }
+}
+
+/* responsive trip grid: single column on mobile → 2–3 across on desktop */
+.tripGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-4);
+}
+@media (min-width: 1024px) {
+  .tripGrid {
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: var(--sp-5);
+  }
+}
+
+/* trip cards are the primary interactive element — give them a real keyboard focus ring
+   (design-system.css only defines :focus-visible for .btn). */
+.tripCard {
+  height: 100%;
+}
+.tripCard:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+  border-color: var(--accent);
+}
+.tripCard .tc-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+.tripCard .tc-name {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+.tripCard .tc-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: 6px;
+  color: var(--fg-subtle);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+@media (min-width: 1024px) {
+  .tripCard .tc-name {
+    font-size: 20px;
+  }
+}
+
+/* skeleton card shaping (loading) — visually distinct from the empty/normal states */
+.skCard .sk-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.skCard .sk-line {
+  height: 12px;
+  border-radius: 6px;
+}
+
+/* empty-state warmth (the accent pin illustration) */
+.empty :global(.empty-art) {
+  color: var(--accent);
+}
+.empty :global(.empty-art) .warm {
+  fill: var(--accent-weak);
+  stroke: none;
+}
+
+/* centered empty / error wrap (not full-bleed on desktop) */
+.stateWrap {
+  max-width: 560px;
+  margin-inline: auto;
+}
+
+/* a "+ Создать поездку" affordance in the normal state too (above the grid) */
+.normalActions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--sp-4);
+}
+@media (min-width: 1024px) {
+  /* the desktop page-head already carries the primary Create action */
+  .normalActions {
+    display: none;
+  }
+}
