@@ -10,7 +10,7 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 ### Trip Setup (TRIP)
 
 - [x] **TRIP-01**: User can create a trip ("epoch") with a name and a single currency (default EUR)
-- [ ] **TRIP-02**: User can configure a trip via a guided setup survey — participants, the payer overlay (who settles for whom), and currency
+- [x] **TRIP-02**: User can configure a trip via a guided setup survey — participants, the payer overlay (who settles for whom), and currency
 - [x] **TRIP-03**: User can reconfigure a trip's participants/overlay without altering already-recorded expenses (the overlay is snapshotted per expense)
 - [x] **TRIP-04**: User can list their trips and switch between them; trips are fully isolated from one another
 
@@ -58,8 +58,8 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 ### Settle-up (SETTLE)
 
-- [ ] **SETTLE-01**: User can record a settle-up payment ("X paid Y amount Z") as a ledger entry that reduces the corresponding balance
-- [ ] **SETTLE-02**: A settle-up entry appears in history and is reflected in the net balances
+- [x] **SETTLE-01**: User can record a settle-up payment ("X paid Y amount Z") as a ledger entry that reduces the corresponding balance
+- [x] **SETTLE-02**: A settle-up entry appears in history and is reflected in the net balances
 
 ### History & Detail (HIST)
 
@@ -74,8 +74,8 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 ### Reports (RPT)
 
-- [ ] **RPT-01**: User can view spend summaries by category for a trip
-- [ ] **RPT-02**: User can view spend summaries by person/payer for a trip
+- [x] **RPT-01**: User can view spend summaries by category for a trip
+- [x] **RPT-02**: User can view spend summaries by person/payer for a trip
 
 ### Receipts (RCPT)
 
@@ -121,7 +121,7 @@ Which phases cover which requirements. Populated during roadmap creation.
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | TRIP-01 | Phase 2 | Complete |
-| TRIP-02 | Phase 3 | Pending |
+| TRIP-02 | Phase 3 | Complete |
 | TRIP-03 | Phase 2 | Complete |
 | TRIP-04 | Phase 2 | Complete |
 | AUTH-01 | Phase 2 | Complete |
@@ -148,15 +148,15 @@ Which phases cover which requirements. Populated during roadmap creation.
 | CALC-04 | Phase 1 | Complete |
 | CALC-05 | Phase 1 | Complete |
 | CALC-06 | Phase 1 | Complete |
-| SETTLE-01 | Phase 3 | Pending |
-| SETTLE-02 | Phase 3 | Pending |
+| SETTLE-01 | Phase 3 | Complete |
+| SETTLE-02 | Phase 3 | Complete |
 | HIST-01 | Phase 5 | Pending |
 | HIST-02 | Phase 5 | Pending |
 | AUDIT-01 | Phase 3 | Complete |
 | AUDIT-02 | Phase 3 | Complete |
 | AUDIT-03 | Phase 2 | Complete |
-| RPT-01 | Phase 5 | Pending |
-| RPT-02 | Phase 5 | Pending |
+| RPT-01 | Phase 5 | Complete |
+| RPT-02 | Phase 5 | Complete |
 | RCPT-01 | Phase 4 | Pending |
 | RCPT-02 | Phase 4 | Pending |
 | DEL-01 | Phase 2 | Complete |

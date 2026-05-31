@@ -27,7 +27,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Calculation Domain Engine** - Pure, Django-free money engine proven against every CORNER-CASES.md fixture and the INV-1..INV-8 invariants (completed 2026-05-30)
 - [x] **Phase 2: Persistence, Accounts & Audit Foundation** - Django models, accounts/auth, trips, payer overlay, append-only audit log, soft-delete, Docker (completed 2026-05-30)
-- [ ] **Phase 3: Expense Service Layer & REST API** - ORM⇄engine service layer, guided expense entry, recomputed balances, history, soft-delete, reports
+- [x] **Phase 3: Expense Service Layer & REST API** - ORM⇄engine service layer, guided expense entry, recomputed balances, history, soft-delete, reports (completed 2026-05-31)
 - [ ] **Phase 4: Receipt Photo Upload** - Optional auth-gated receipt attachment per expense
 - [ ] **Phase 5: Responsive React Web App** - First user-facing surface built on Open Design tokens; guided entry, history, balances, reports
 
@@ -120,7 +120,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 4** *(blocked on 03-03)*
 
-- [ ] 03-04-PLAN.md — Settlements API + recompute-on-read balances + spend reports (by-category/by-payer) + guided trip-setup (TRIP-02) + deferred postgres jsonb-fidelity test
+- [x] 03-04-PLAN.md — Settlements API + recompute-on-read balances + spend reports (by-category/by-payer) + guided trip-setup (TRIP-02) + deferred postgres jsonb-fidelity test
 
 ### Phase 4: Receipt Photo Upload
 
@@ -160,7 +160,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
-| 3. Expense Service Layer & REST API | 3/4 | In Progress|  |
+| 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
 
