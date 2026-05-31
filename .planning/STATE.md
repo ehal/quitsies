@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T16:18:20.269Z"
+last_updated: "2026-05-31T16:38:10.575Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 28
-  completed_plans: 26
+  completed_plans: 27
   percent: 80
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 5 (Responsive React Web App) — EXECUTING
-Plan: 10 of 12
+Plan: 11 of 12
 Status: Ready to execute
 Last activity: 2026-05-31
 
-Progress: [█████████░] 93%
+Progress: [██████████] 96%
 
 ## Performance Metrics
 
@@ -77,6 +77,7 @@ Progress: [█████████░] 93%
 | Phase Phase 05 PP05-07 | 12min | 2 tasks tasks | 9 files files |
 | Phase 05 P05-08 | 16min | 2 tasks | 11 files |
 | Phase Phase 05 PP05-09 | 11min | 2 tasks tasks | 6 files files |
+| Phase 05 P10 | 14min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -148,6 +149,8 @@ Recent decisions affecting current work:
 - [Phase 05-06]: CreateTripPage = two state owners: RHF+zod owns validated name/currency (currency allowlist mirrors the server verbatim — RUB/TRY dropped), useReducer owns participants/overlay; no invite/link/user field is built or sent (managed persons only, CR-03; MEMBER-02 invite deferred)
 - [Phase 05-08]: tally echo is the ONLY client money arithmetic — integer minor units (string→cents, no float drift); split/breakdown/balances are all server-returned. toPayload is the design-survey→real-composite-body seam (merged participations, by-volume→volume, payments, trip in body, strings, branch-gated food/alcohol).
 - [Phase 05-08]: AddExpensePage holds a STABLE per-attempt Idempotency-Key in a ref; a domain 400 routes focus to its survey step via domainCodeToStep (AMBIGUOUS_MULTI_PAYER_NETTING → step G, recoverable, NEVER auto-decompose). Hidden branch steps are conditionally rendered (renumber stays pure); the reducer reseeds when the persons roster loads.
+- [Phase 05]: [05-10]: HistoryPage (HIST-01) merges the expense cursor feed + the settlements feed CLIENT-SIDE into one date-desc, day-grouped ledger via the pure historyMerge (mergeLedger+groupByDay) — presentation ONLY: NO per-day money tally (day header shows a non-money item count; summing would be client money math, FOLLOW-UP-4/T-05-32), totals stay server strings via Money. Cursor drives useInfiniteQuery (getNextPageParam parses the next-URL cursor) advanced by a «Загрузить ещё» button (no scroll-into-view API).
+- [Phase 05]: [05-10]: Soft-deleted history rows render struck-through + a «Восстановить» control (restoreExpense → invalidate history+balances+reports); who/reason render from deleted_by_name/delete_reason when present (FOLLOW-UP-1 full-contract shape, proven in HistoryRow.test) with a calm reason-record fallback — the real ExpenseRead list DTO has no audit fields and zod strips unknown keys, and dto.ts is NOT widened (frontend-only + history/-only boundary), so the fallback renders today; live who/reason joins FOLLOW-UP-1 + UAT-1. Settlement rows are a distinct .transfer reading; category label = stable «Категория #id» (never fabricated).
 
 ### Pending Todos
 
@@ -174,6 +177,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T16:18:20.252Z
-Stopped at: Completed 05-09-PLAN.md (ExpenseDetailPage show-the-math, HIST-02)
+Last session: 2026-05-31T16:37:30.857Z
+Stopped at: Completed 05-10-PLAN.md (HistoryPage chronological ledger, HIST-01)
 Resume file: None
