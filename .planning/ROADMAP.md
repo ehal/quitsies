@@ -135,7 +135,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. Storage is a `django-storages` FileField (local FS in v1) so the switch to an S3-compatible bucket is config-only, with no domain-layer changes.
 
 **Plans**: 3 plans
-Plans:
+Plans:
 **Wave 1**
 
 - [x] 04-01-PLAN.md — Storage seam (settings) + Pillow pin + ReceiptPhoto model/migration + the full receipt test matrix (RED, Nyquist spec)
@@ -160,7 +160,38 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A user can view spend summaries by category and by person/payer for a trip.
   4. The UI is mobile-responsive and styled entirely from Open Design tokens compiled via Style Dictionary into CSS variables; no money is computed or re-rounded client-side.
 
-**Plans**: TBD
+**Plans**: 12 plans (frontend-only; backend untouched — a concurrent session owns backend/. HIST-02 + live-API + Docker frontend smoke are deferred to 05-HUMAN-UAT.md)
+
+**Wave 1** *(foundation: scaffold + Style Dictionary token pipeline)*
+
+- [ ] 05-01-PLAN.md — Vite+React 19+TS scaffold + pinned installs + dev proxy + Vitest harness; Style Dictionary pipeline (reconciled tokens.build.json → name/tbp-flat transform → committed tokens.css) + ported design-system.css (:root stripped) + token-parity test
+
+**Wave 2** *(blocked on 05-01; parallel — disjoint files)*
+
+- [ ] 05-02-PLAN.md — Data contract layer (RED-first): zod DTOs mirroring the REAL serializers + lib/money.ts (Intl display-only, no-math guard) + lib/errors.ts (400/401/403/409 map; login-400=creds; domain-code→step) + lib/idempotency.ts
+- [ ] 05-04-PLAN.md — ~20 primitives as thin wrappers over design-system.css + inline-SVG Icon set + responsive AppShell (side-rail/header/bottom-nav/page-head; rootless/form-back variants); Money + DebtEdge gold-standard
+
+**Wave 3** *(blocked on 05-01 + 05-02)*
+
+- [ ] 05-03-PLAN.md — axios client (CSRF + single 401→refresh→login) + typed endpoint wrappers (zod-parsed) + queryKeys + the MSW harness (setup + handlers + reconciled Greek-trip fixtures); closes the Wave-0 gaps
+
+**Wave 4** *(blocked on 05-03 + 05-04)*
+
+- [ ] 05-05-PLAN.md — app providers (QueryClient + Router) + routes.tsx + ProtectedRoute + SessionProvider + ActiveTripProvider (currency/minorUnits/payerNodes) + shell-free AuthPage (login⇄register; invalid-creds inline)
+
+**Wave 5** *(blocked on 05-05; parallel — disjoint files, all test standalone via MemoryRouter)*
+
+- [ ] 05-06-PLAN.md — TripsPage (rootless shell, list/empty/error) + CreateTripPage (guided setup → POST /api/trips/setup/ with settled_by_index overlay; structural payer preview; no invite/user)
+- [ ] 05-07-PLAN.md — BalancesPage ⭐ (per-payer net + directed edges + AllSettled, server strings, no recompute) + SettlePage (record-payment sheet pre-filled from an edge)
+- [ ] 05-08-PLAN.md — AddExpensePage ⭐ (EXP-02): A→H survey reducer + tally echo (only arithmetic) + toPayload transform to the real composite body + Idempotency-Key + domain-400→step (ambiguous→G, never auto-decompose)
+- [ ] 05-09-PLAN.md — ExpenseDetailPage (HIST-02): full-shape breakdown + who-ate/drank/paid + receipt states (auth-gated url) + delete(reason)/restore; built+tested vs full-shape fixtures (live wiring deferred)
+- [ ] 05-10-PLAN.md — HistoryPage (HIST-01): cursor infinite scroll + client-side day-grouping (no money tally) + soft-deleted+restore + settlements merged client-side
+- [ ] 05-11-PLAN.md — ReportsPage (RPT-01/02): by-category + by-person (Оплатил from by_payer + Чистый баланс joined from balances) + presentation bar scale; URL-driven tabs; no client grand-total
+
+**Wave 6** *(blocked on all Wave-5 screens)*
+
+- [ ] 05-12-PLAN.md — Wire all screens into routes.tsx + cross-cutting states pass (distinct loading/empty/all-settled/error/403/session + SessionExpiredCard) + a11y/responsive sweep + optional frontend docker-compose service (append-only, LAST, deferrable)
+
 **UI hint**: yes
 
 ## Progress
@@ -174,7 +205,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
-| 5. Responsive React Web App | 0/TBD | Not started | - |
+| 5. Responsive React Web App | 0/12 | Planned | - |
 
 ---
 *Roadmap created: 2026-05-30*
