@@ -1,0 +1,104 @@
+// errors.ts — map an HTTP error (status + body) to a safe UiError, and a domain code to the
+// add-expense survey step. The raw server text never reaches the UI verbatim (T-05-05 / ASVS V7);
+// the SPA renders only these typed kinds.
+//
+// The 400 branch is load-bearing and replaces the design's (non-existent) 422:
+//   - domain rejection  → 400 {code, detail}                  (apps/expenses/exceptions.py L22-28)
+//   - serializer errors → 400 {field: [msgs]}                 (DRF default)
+//   - conflict carve-out→ 409 {code}                          (views.py _CONFLICT_CODES L79-98:
+//                                                              ALREADY_DISABLED / NOT_DISABLED /
+//                                                              IDEMPOTENCY_KEY_PAYLOAD_MISMATCH)
+//   - 403 → no access to this trip;  401 → interceptor refresh/redirect;  5xx/network → retry.
+//
+// A LOGIN-endpoint 400 is invalid-credentials (DRF non-field error), NEVER a refresh trigger — the
+// auth form distinguishes it via isLoginCredentialsError (Pitfall 2: two 401s/400s conflated).
+
+/** The safe UI-facing error union. Never carries a raw server stack/trace. */
+export type UiError =
+  | { kind: "domain"; code: string; detail: string } // 400 {code, detail} (engine rejection)
+  | { kind: "fields"; fields: Record<string, string[]> } // 400 DRF serializer field errors
+  | { kind: "conflict"; code: string } // 409 ALREADY_DISABLED / NOT_DISABLED / IDEMPOTENCY_KEY_PAYLOAD_MISMATCH
+  | { kind: "forbidden" } // 403 → "no access to this trip"
+  | { kind: "unauthorized" } // 401 → interceptor handles refresh-once / redirect
+  | { kind: "retry" }; // 5xx / network → retryable
+
+/** Minimal shape we read off an axios-style error (avoids an axios type dependency here). */
+interface HttpErrorLike {
+  response?: { status?: number; data?: unknown; config?: { url?: string } };
+  config?: { url?: string };
+}
+
+function asRecord(data: unknown): Record<string, unknown> {
+  return data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+}
+
+/**
+ * Map an HTTP/network error to a safe {@link UiError}.
+ *
+ * The order matters: 409+code is the conflict carve-out; a 400 WITH a `code` is a domain
+ * rejection; a 400 WITHOUT a `code` is a DRF field-error map; then 403 / 401; everything else
+ * (5xx, or no response at all = network) is retryable.
+ */
+export function toUiError(e: unknown): UiError {
+  const err = (e ?? {}) as HttpErrorLike;
+  const status = err.response?.status;
+  const data = asRecord(err.response?.data);
+  const code = typeof data.code === "string" ? data.code : undefined;
+
+  if (status === 409 && code) return { kind: "conflict", code };
+  if (status === 400 && code) {
+    const detail = typeof data.detail === "string" ? data.detail : "";
+    return { kind: "domain", code, detail };
+  }
+  if (status === 400) return { kind: "fields", fields: data as Record<string, string[]> };
+  if (status === 403) return { kind: "forbidden" };
+  if (status === 401) return { kind: "unauthorized" };
+  return { kind: "retry" }; // 5xx or no response (network)
+}
+
+/** The auth endpoints whose 400/401 must be surfaced to the form, never refreshed (Pitfall 2). */
+const LOGIN_URL_FRAGMENT = "/auth/login/";
+
+/**
+ * True iff this error is a wrong-credentials failure from the LOGIN endpoint — a 400 (DRF
+ * non-field validation) on a request whose url is `/auth/login/`. dj-rest-auth returns 400 (not
+ * 401) for bad credentials, while an authed route returns 401 on access-token expiry; only the
+ * latter triggers the refresh-once interceptor. The login form calls this to render an inline
+ * "invalid credentials" banner instead of bouncing through refresh/redirect.
+ */
+export function isLoginCredentialsError(e: unknown, url?: string): boolean {
+  const err = (e ?? {}) as HttpErrorLike;
+  const requestUrl = url ?? err.response?.config?.url ?? err.config?.url ?? "";
+  return err.response?.status === 400 && requestUrl.includes(LOGIN_URL_FRAGMENT);
+}
+
+/** The visible add-expense survey steps a domain rejection can route focus back to. */
+export type SurveyStep = "A" | "B" | "E" | "F" | "G";
+
+/**
+ * Map a domain rejection `code` (domain/errors.py) to the add-expense survey step that should
+ * re-take focus, so the user fixes the offending input in place:
+ *   A — total            (NEGATIVE_TOTAL)
+ *   B — participants     (NO_PARTICIPANTS, FOOD_REQUIRES_EATER — who participated / ate)
+ *   E — alcohol present  (ALCOHOL_EXCEEDS_TOTAL — alcohol vs total)
+ *   F — drinkers/lines   (ALCOHOL_REQUIRES_DRINKER, ALCOHOL_LINE_INVALID)
+ *   G — payers           (PAYMENTS_SUM_MISMATCH, PAYMENT_AMOUNT_NOT_POSITIVE,
+ *                         AMBIGUOUS_MULTI_PAYER_NETTING — return to the payer step, NEVER
+ *                         auto-decompose an ambiguous multi-payer split)
+ * An unknown/unmapped code → undefined (no step jump; show a generic banner).
+ */
+const DOMAIN_CODE_TO_STEP: Record<string, SurveyStep> = {
+  NEGATIVE_TOTAL: "A",
+  NO_PARTICIPANTS: "B",
+  FOOD_REQUIRES_EATER: "B",
+  ALCOHOL_EXCEEDS_TOTAL: "E",
+  ALCOHOL_REQUIRES_DRINKER: "F",
+  ALCOHOL_LINE_INVALID: "F",
+  PAYMENTS_SUM_MISMATCH: "G",
+  PAYMENT_AMOUNT_NOT_POSITIVE: "G",
+  AMBIGUOUS_MULTI_PAYER_NETTING: "G",
+};
+
+export function domainCodeToStep(code: string): SurveyStep | undefined {
+  return DOMAIN_CODE_TO_STEP[code];
+}
