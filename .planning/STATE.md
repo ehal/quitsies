@@ -123,7 +123,8 @@ None yet.
 [Issues that affect future work]
 
 - [Phase 1]: Confirm pinned calc decisions — zero-total accepted (CC-55), negative total rejected (CC-46), by-volume quantization ROUND_HALF_UP (CC-45b), tie-break remainder-DESC then id-ASC (CC-44).
-- [Phase 3]: Idempotency key for the composite expense-entry POST; expense user-chosen date vs server timestamp (CORNER-CASES open questions 5-6).
+- [Phase 3 ✓ RESOLVED]: Idempotency key for the composite expense-entry POST — DONE: IdempotencyKey + unique(trip,key) + payload-hash 409-on-mismatch + idempotent-200 replay + race-safe reserve + OpenAPI Idempotency-Key header + tests (one-key→one-expense→one-audit-row, mismatch→409, soft-delete keeps key). Expense `date` is user-chosen on the payload (server timestamps live in the audit log). See AUTONOMOUS-DECISIONS.md D3.6.
+- [Phase 3 → backlog]: MEMBER-02 "invite REGISTERED users" clause — needs a consented invite/link-token endpoint (e.g. `POST /api/trips/{id}/invitations/`). Deferred after CR-03 removed unauthenticated account-linking from guided trip-setup (security). The managed-participant + any-member-add/edit clauses of MEMBER-02 ARE delivered; only registered-user invite remains.
 - [Phase 5]: BLOCKED until the Open Design token output format (W3C DTCG JSON vs proprietary) is confirmed, before building the Style Dictionary pipeline.
 
 ## Deferred Items

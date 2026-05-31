@@ -24,7 +24,7 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 ### Participants & Payer Overlay (MEMBER)
 
 - [x] **MEMBER-01**: A trip participant may optionally be linked to a user account, or be a "managed" person without login
-- [x] **MEMBER-02**: User can add managed participants and invite registered users to a trip; any logged-in trip member can add/edit expenses
+- [~] **MEMBER-02**: User can add managed participants and invite registered users to a trip; any logged-in trip member can add/edit expenses — *Partial: managed-participant + any-member add/edit clauses delivered (Phase 3); "invite registered users" deferred to a consented invite/link-token endpoint after CR-03 removed unauthenticated account-linking from guided setup (see STATE follow-up)*
 - [x] **MEMBER-03**: Each participant has a "settled_by" payer (default self), configurable per trip; distinct payers are the economic subjects balances roll up to
 - [x] **MEMBER-04**: The payer overlay supports arbitrary "1 payer + N dependents" shapes, scaling beyond 6 people (4/7/8/9…) as configuration
 
@@ -129,7 +129,7 @@ Which phases cover which requirements. Populated during roadmap creation.
 | AUTH-03 | Phase 2 | Complete |
 | AUTH-04 | Phase 2 | Complete |
 | MEMBER-01 | Phase 2 | Complete |
-| MEMBER-02 | Phase 3 | Complete |
+| MEMBER-02 | Phase 3 | Partial — invite-registered-users deferred |
 | MEMBER-03 | Phase 2 | Complete |
 | MEMBER-04 | Phase 2 | Complete |
 | EXP-01 | Phase 3 | Complete |

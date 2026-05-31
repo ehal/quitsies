@@ -186,6 +186,29 @@ This file is the audit trail. Each entry: **Context → Question → Options →
   the endpoint locks" directive. The 500-leaks are real security/correctness regressions (info disclosure +
   the T-03-01 threat the phase claimed closed); fixing the whole persist-then-validate class at once
   (not just the 3 found instances) is the durable fix.
+- **Combined-executor result (independently re-verified):** commits c253386 (Part A) + 7fb9076 (Part B) +
+  9495345 (docs). All 10 review findings closed + all 5 idempotency gaps done. **Full suite 419 passed**
+  (no domain regression), import-linter 2 KEPT, makemigrations clean (migration 0003), `spectacular` exit 0
+  with the `Idempotency-Key` header in the schema. CR-03 resolved by making guided setup create
+  **managed login-less Persons only** (raw user-id account-linking dropped — the safe v1 choice);
+  WR-01 made `IsTripMember.has_permission` a real second layer that raises 404 (no-leak preserved).
+
+### D3.7 — Re-review (iteration 2) + MEMBER-02 honest re-scope
+- **Re-review (deep, scoped to the two hardening commits):** **0 Critical, 1 Warning, 2 inert Info.**
+  Verified each new-logic risk OK: canonical payload-hash is order-stable + field-complete + float-free;
+  the 409 path is leak-free and fires pre-atomic; every `create_expense` caller updated for the
+  `(result, created)` tuple; the new `IsTripMember.has_permission` returns True (no false 404) on flat
+  viewsets and enforces only on Balances/Reports. No new float/atomicity/IDOR.
+- **The one Warning — MEMBER-02 traceability:** CR-03 correctly removed the unsafe account-linking, so
+  MEMBER-02's "invite REGISTERED users" clause now has no code path — but REQUIREMENTS.md marked MEMBER-02
+  Complete and the setup docstring still claimed it (code claiming a capability it doesn't implement).
+- **Decision:** Re-scope honestly (no code-behavior change): REQUIREMENTS.md MEMBER-02 → **Partial**
+  (managed-participant + any-member-add/edit clauses delivered; invite-registered-users deferred);
+  TripSetupView docstring corrected to claim only the managed-participant clause; STATE.md gains a
+  backlog follow-up for a consented invite/link-token endpoint (`POST /api/trips/{id}/invitations/`).
+- **Rationale:** The CR-03 security fix is correct and stays; honesty in tracking matters more than a
+  green checkmark. The deferred clause is small, clearly scoped, and recorded for a future phase. The
+  `--auto` review loop has converged (0 Critical across 2 iterations).
 
 ---
 

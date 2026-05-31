@@ -485,7 +485,9 @@ class ReportsView(APIView):
 
 
 class TripSetupView(APIView):
-    """``POST /api/trips/setup/`` — the guided trip-setup endpoint (TRIP-02 + MEMBER-02).
+    """``POST /api/trips/setup/`` — the guided trip-setup endpoint (TRIP-02; the
+    managed-participant clause of MEMBER-02 — inviting a REGISTERED user is a separate
+    consented invite/link-token endpoint, deferred per CR-03).
 
     Unlike the other Plan-04 views this is a CREATE that builds a BRAND-NEW trip owned by the
     requester, so ``permission_classes = [IsAuthenticated]`` ONLY (there is no pre-existing trip
