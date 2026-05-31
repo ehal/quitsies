@@ -1,0 +1,183 @@
+// BalancesPage.test.tsx — proves the gold-standard home's load-bearing contracts (RTL + MSW +
+// user-event), all against the verbatim Greek-trip fixtures:
+//
+//   1. Normal: the hero <Money> shows the SERVER `balance` string for the viewer (Женя, +€142.50) —
+//      NOT a recomputed value; the per-payer cells render (Толя −€118.00, Тимофей −€24.50); each edge
+//      shows the claim «{debtor} должен {creditor}» + a «Записать оплату» control that navigates to
+//      /trips/:id/settle carrying the REAL debtor/creditor payer ids + amount via router state. A
+//      screen-level no-recompute guard asserts every on-screen money value is one of the fixture
+//      strings (the SPA derived nothing).
+//   2. All-settled (`edges: []`): the celebrated AllSettled renders («Никто никому не должен») and the
+//      directed edge list does NOT (the three readings stay distinct).
+//   3. A 500 on balances → a retryable error (the «Попробовать снова» action is offered).
+//
+// The page reads useActiveTrip() (trip + persons + currency + payerNodes) and useSession() (viewer
+// id) — so each render wraps it in SessionProvider + an ActiveTripProvider mounted at the real
+// /trips/:tripId/* layout route (both fetch through the shared MSW server). A fresh QueryClient per
+// render isolates the cache; the MemoryRouter carries a /trips/:tripId/settle sentinel that echoes
+// the navigation router state so the prefill hand-off is observable without a real navigation.
+
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+
+import { server } from "../../test/handlers";
+import * as greek from "../../test/fixtures/greek-trip";
+import { SessionProvider } from "../../app/SessionProvider";
+import { ActiveTripProvider } from "../../app/ActiveTripProvider";
+import { BalancesPage } from "./BalancesPage";
+
+/** A settle-route sentinel that echoes the router state the «Записать оплату» edge hands off. */
+function SettleSentinel() {
+  const { state } = useLocation();
+  return <div data-testid="settle-state">{JSON.stringify(state)}</div>;
+}
+
+function renderBalances() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <SessionProvider>
+        <MemoryRouter initialEntries={[`/trips/${greek.TRIP_ID}/balances`]}>
+          <Routes>
+            <Route
+              path="/trips/:tripId/*"
+              element={
+                <ActiveTripProvider>
+                  <Routes>
+                    <Route path="balances" element={<BalancesPage />} />
+                    <Route path="settle" element={<SettleSentinel />} />
+                  </Routes>
+                </ActiveTripProvider>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </SessionProvider>
+    </QueryClientProvider>,
+  );
+}
+
+/** Every distinct money STRING the Greek balances fixture should put on screen (magnitudes). */
+const FIXTURE_MAGNITUDES = ["142", "50", "118", "00", "24", "50", "100", "00", "42", "50", "18", "00"];
+
+describe("BalancesPage — normal", () => {
+  it("renders the viewer hero from the SERVER balance string + the per-payer cells (no recompute)", async () => {
+    const { container } = renderBalances();
+
+    // The hero reads the viewer's (Женя's) per_payer balance verbatim: +€142.50 (credit sign + glyph).
+    const hero = await screen.findByLabelText(/вам должны 142[.,]50/);
+    expect(hero).toBeInTheDocument();
+    expect(hero).toHaveTextContent("142");
+    expect(hero).toHaveTextContent(".50");
+    expect(hero.className).toContain("credit");
+
+    // The per-payer grid renders all three payer nodes by name (dependents never appear as cells).
+    // Scope to the `.payer-net` grid — names also appear inside the edge claims below it.
+    const payerNet = container.querySelector(".payer-net") as HTMLElement;
+    expect(payerNet).toBeTruthy();
+    expect(within(payerNet).getByText("Толя")).toBeInTheDocument();
+    expect(within(payerNet).getByText("Тимофей")).toBeInTheDocument();
+    // The viewer cell is suffixed «· вы».
+    expect(within(payerNet).getByText("Женя · вы")).toBeInTheDocument();
+
+    // The reconcile trust line is a static server signal (not a client sum).
+    expect(screen.getByText("Сумма позиций сходится в ноль")).toBeInTheDocument();
+  });
+
+  it("lists the directed edges with the «{debtor} должен {creditor}» claim and a settle shortcut", async () => {
+    const { container } = renderBalances();
+    await screen.findByLabelText(/вам должны 142/);
+
+    // Three directed edges, each with an explicit claim (debtor → creditor) — colorblind-safe text.
+    // Scope to `.edge-card` (the brand subtitle «кто кому должен» also contains the word "должен").
+    const edgeCard = container.querySelector(".edge-card") as HTMLElement;
+    expect(edgeCard).toBeTruthy();
+    const claims = within(edgeCard).getAllByText(/должен/);
+    expect(claims.length).toBe(3);
+
+    // The first edge (Толя → Женя, €100.00) carries Толя as debtor and Женя as creditor in its claim.
+    const firstClaim = claims[0];
+    expect(firstClaim).toHaveTextContent("Толя");
+    expect(firstClaim).toHaveTextContent("Жен"); // «Жене» (dative) — substring match
+
+    // Each edge offers «Записать оплату».
+    const settleButtons = within(edgeCard).getAllByRole("button", { name: "Записать оплату" });
+    expect(settleButtons.length).toBe(3);
+  });
+
+  it("hands the REAL debtor/creditor payer ids + amount to settle via router state", async () => {
+    const user = userEvent.setup();
+    renderBalances();
+    await screen.findByLabelText(/вам должны 142/);
+
+    // Click the first edge's «Записать оплату» (Толя → Женя, €100.00).
+    const settleButtons = screen.getAllByRole("button", { name: "Записать оплату" });
+    await user.click(settleButtons[0]);
+
+    // The settle route received the REAL payer ids (NOT slugs) + the server amount string.
+    const sentinel = await screen.findByTestId("settle-state");
+    const state = JSON.parse(sentinel.textContent || "{}");
+    expect(state).toEqual({
+      from: greek.PERSON_IDS.tolya, // debtor
+      to: greek.PERSON_IDS.zhenya, // creditor
+      amt: "100.00",
+    });
+  });
+
+  it("no on-screen money value differs from the fixture strings (screen-level no-recompute guard)", async () => {
+    const { container } = renderBalances();
+    await screen.findByLabelText(/вам должны 142/);
+
+    // Collect every rendered `.money` element's visible digits and assert each chunk is a fixture
+    // magnitude — i.e. the SPA put no derived/summed number on screen.
+    const moneyEls = container.querySelectorAll(".money");
+    expect(moneyEls.length).toBeGreaterThan(0);
+    for (const el of Array.from(moneyEls)) {
+      const digits = (el.textContent || "").match(/\d+/g) ?? [];
+      for (const d of digits) {
+        expect(FIXTURE_MAGNITUDES).toContain(d);
+      }
+    }
+  });
+});
+
+describe("BalancesPage — all-settled", () => {
+  it("renders the celebrated AllSettled (NOT the edge list) when edges is empty", async () => {
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => HttpResponse.json(greek.balancesAllSettled)),
+    );
+
+    const { container } = renderBalances();
+
+    // The celebrated copy renders…
+    expect(await screen.findByText("Никто никому не должен")).toBeInTheDocument();
+    expect(screen.getByText("Все балансы сведены к нулю.")).toBeInTheDocument();
+    // …and there is NO directed-edge list / settle control (distinct from the normal reading).
+    // (The brand subtitle «кто кому должен» lives in the shell, so we assert on the edge-card DOM.)
+    expect(container.querySelector(".edge-card")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Записать оплату" })).not.toBeInTheDocument();
+  });
+});
+
+describe("BalancesPage — error", () => {
+  it("shows a retryable error on a 500", async () => {
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => new HttpResponse(null, { status: 500 })),
+    );
+
+    renderBalances();
+
+    // The retryable reading surfaces with a «Попробовать снова» action (not a forbidden/expired one).
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Что-то пошло не так")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Попробовать снова" })).toBeInTheDocument(),
+    );
+    // Not the all-settled / normal readings.
+    expect(screen.queryByText("Никто никому не должен")).not.toBeInTheDocument();
+  });
+});
