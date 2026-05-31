@@ -169,3 +169,34 @@ class Settlement(SoftDeleteModel):
 
     def __str__(self):
         return f"Settlement #{self.pk} {self.from_payer_id}->{self.to_payer_id} {self.amount}"
+
+
+class IdempotencyKey(models.Model):
+    """Dedupe store for the composite expense-entry POST (A4 / Pitfall 7).
+
+    A plain ``Model`` — NOT a :class:`SoftDeleteModel`: idempotency rows are not user-facing or
+    auditable, just an internal ``(trip, key) -> expense`` mapping. The ``UniqueConstraint`` on
+    ``(trip, key)`` serializes concurrent double-submits (a racing insert hits the constraint ->
+    ``IntegrityError`` -> the service falls back to replaying the now-existing row). The key is
+    scoped to the trip, so a replay only ever returns the caller's own trip's expense (closes the
+    Idempotency-Key cross-trip replay threat, T-03-08).
+    """
+
+    trip = models.ForeignKey(
+        Trip, on_delete=models.PROTECT, related_name="idempotency_keys"
+    )
+    key = models.CharField(max_length=255)
+    expense = models.ForeignKey(
+        Expense, on_delete=models.PROTECT, related_name="idempotency_keys"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "key"], name="uq_idempotency_trip_key"
+            )
+        ]
+
+    def __str__(self):
+        return f"IdempotencyKey {self.key!r} -> expense #{self.expense_id}"

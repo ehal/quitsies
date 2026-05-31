@@ -321,3 +321,68 @@ def test_restore_reenables_with_enable_audit():
     with pytest.raises(DomainValidationError) as exc_info:
         services.restore_expense(expense=expense, actor=owner, reason="again")
     assert exc_info.value.code == "NOT_DISABLED"
+
+
+# --------------------------------------------------------------------------- #
+# Task 3: Idempotency-Key dedupe (replay / cross-trip scope / no-key)
+# --------------------------------------------------------------------------- #
+def _create_kwargs(owner, category, eaters, payer, total="30.00"):
+    return dict(
+        actor=owner,
+        category=category,
+        date="2026-05-31",
+        total=Decimal(total),
+        participations=[_participation(p) for p in eaters],
+        alcohol=[],
+        payments=[_payment(payer, total)],
+    )
+
+
+def test_idempotency_replay_returns_same_expense():
+    """Two create_expense calls with the SAME key + identical payload in the same trip create
+    exactly ONE Expense; the second returns the SAME expense (re-serialized), not a duplicate."""
+    owner, trip, category, people = _trip_with_people(n_people=3)
+    a, b, c = people
+    kwargs = _create_kwargs(owner, category, [a, b, c], a)
+
+    first = services.create_expense(trip=trip, idempotency_key="abc", **kwargs)
+    second = services.create_expense(trip=trip, idempotency_key="abc", **kwargs)
+
+    # Exactly one expense persisted (the second was a replay).
+    assert Expense.objects.filter(trip=trip).count() == 1
+    # Same expense identity returned both times.
+    assert first["expense"]["id"] == second["expense"]["id"]
+
+
+def test_idempotency_key_scoped_to_trip():
+    """The same key "abc" in a DIFFERENT trip creates a SEPARATE expense (unique is on
+    (trip, key), and a replay never crosses trips — T-03-08)."""
+    owner1, trip1, cat1, people1 = _trip_with_people(n_people=2)
+    a1, b1 = people1
+    owner2, trip2, cat2, people2 = _trip_with_people(n_people=2)
+    a2, b2 = people2
+
+    r1 = services.create_expense(
+        trip=trip1, idempotency_key="abc", **_create_kwargs(owner1, cat1, [a1, b1], a1, "20.00")
+    )
+    r2 = services.create_expense(
+        trip=trip2, idempotency_key="abc", **_create_kwargs(owner2, cat2, [a2, b2], a2, "20.00")
+    )
+
+    assert Expense.objects.filter(trip=trip1).count() == 1
+    assert Expense.objects.filter(trip=trip2).count() == 1
+    # Distinct expenses — the key did NOT collide across trips.
+    assert r1["expense"]["id"] != r2["expense"]["id"]
+    assert r2["expense"]["trip"] == trip2.id
+
+
+def test_no_idempotency_key_creates_two_expenses():
+    """Two calls WITHOUT a key create two expenses (back-compat with the Task-1 behavior)."""
+    owner, trip, category, people = _trip_with_people(n_people=2)
+    a, b = people
+    kwargs = _create_kwargs(owner, category, [a, b], a, "20.00")
+
+    services.create_expense(trip=trip, **kwargs)
+    services.create_expense(trip=trip, **kwargs)
+
+    assert Expense.objects.filter(trip=trip).count() == 2

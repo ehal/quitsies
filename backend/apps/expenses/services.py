@@ -24,7 +24,7 @@ contract carves THIS module out (``ignore_imports``) while still forbidding the 
 everywhere else under ``apps.expenses.*``.
 """
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from apps.audit.services import disable, serialize_snapshot, write_audit
 from domain import (
@@ -41,7 +41,7 @@ from domain import (
 )
 from domain.errors import DomainValidationError
 
-from .models import AlcoholLine, Expense, Participation, Payment
+from .models import AlcoholLine, Expense, IdempotencyKey, Participation, Payment
 
 #: re-disable of an already-disabled expense (the view maps this to 409 — CC-71). ``disable()``
 #: itself does NOT guard, so the service guards before calling it.
@@ -220,7 +220,15 @@ def compute_trip_balances(trip) -> dict:
 # --------------------------------------------------------------------------- #
 # Composite atomic create (EXP-01 / PAY-01/02 / FOOD-01..04 / AUDIT-01).
 # --------------------------------------------------------------------------- #
-@transaction.atomic
+class _IdempotencyRace(Exception):
+    """Internal sentinel: a concurrent submit reserved the same (trip, key) first.
+
+    Raised from inside ``create_expense``'s ``transaction.atomic()`` so the whole write
+    (the duplicate expense + children + audit) rolls back; the outer handler then replays the
+    winner. Never escapes the module.
+    """
+
+
 def create_expense(
     *,
     trip,
@@ -236,33 +244,70 @@ def create_expense(
     """Persist an expense + its child rows + a create audit, atomically, and return the
     engine-computed breakdown + recomputed balances.
 
-    The whole body is one ``transaction.atomic()``:
-
-    1. **Idempotency replay** (Task 3): if ``idempotency_key`` already exists for this trip,
-       return the SAME expense re-serialized (no duplicate).
-    2. Capture the overlay snapshot (CC-23 freeze).
-    3. Persist ``Expense`` + ``Payment[]`` + ``Participation[]`` + ``AlcoholLine[]``. The
-       person/payer/category ids arrive already validated same-trip by the Plan-03 serializer.
-    4. Build the DTO and call ``compute_expense_breakdown`` — THIS VALIDATES the arithmetic
-       (Sigma payments != total, alcohol with no drinker, no participants, negative total, ...)
-       and raises ``DomainValidationError``, which rolls back the step-3 inserts. (persist-then-
-       validate is INTENTIONAL under ``atomic()`` — a rejection persists NOTHING.)
-    5. Write the create audit (create is not accountable -> no reason required).
-    6. Return the standard ``{expense, breakdown, balances}`` shape.
+    Idempotency (A4 / Pitfall 7): an optional ``idempotency_key`` dedupes duplicate composite
+    POSTs WITHIN a trip. A prior submit replays to the SAME expense (no duplicate). The fast path
+    is a pre-check; concurrent double-submits are made correct by reserving the ``(trip, key)``
+    row INSIDE the atomic write — the loser hits the ``unique(trip, key)`` constraint, the whole
+    transaction rolls back (no orphan duplicate expense ever commits), and the winner is replayed.
 
     Raises:
         DomainValidationError: propagated from the engine on invalid arithmetic (-> 400).
     """
-    # 1. Idempotency replay hook — wired in Task 3 (IdempotencyKey model + unique(trip, key)).
-    #    Until then this is a no-op so Task 1 is independently green.
+    # Fast-path replay: a prior submit with this key (scoped to THIS trip — T-03-08) returns the
+    # SAME expense without doing any work.
     replay = _idempotency_replay(trip, idempotency_key)
     if replay is not None:
         return replay
 
-    # 2. Freeze the overlay AS-OF creation (CC-23).
+    try:
+        return _create_expense_atomic(
+            trip=trip,
+            actor=actor,
+            category=category,
+            date=date,
+            total=total,
+            participations=participations,
+            alcohol=alcohol,
+            payments=payments,
+            idempotency_key=idempotency_key,
+        )
+    except _IdempotencyRace:
+        # A concurrent submit won the (trip, key) race; the duplicate write rolled back. Replay
+        # the winner (it is now committed by the racing transaction).
+        return _idempotency_replay(trip, idempotency_key)
+
+
+@transaction.atomic
+def _create_expense_atomic(
+    *,
+    trip,
+    actor,
+    category,
+    date,
+    total,
+    participations,
+    alcohol,
+    payments,
+    idempotency_key,
+):
+    """The atomic body of ``create_expense`` (one ``transaction.atomic()``):
+
+    1. Capture the overlay snapshot (CC-23 freeze).
+    2. Persist ``Expense`` + ``Payment[]`` + ``Participation[]`` + ``AlcoholLine[]``. The
+       person/payer/category ids arrive already validated same-trip by the Plan-03 serializer.
+    3. Build the DTO and call ``compute_expense_breakdown`` — THIS VALIDATES the arithmetic
+       (Sigma payments != total, alcohol with no drinker, no participants, negative total, ...)
+       and raises ``DomainValidationError``, which rolls back the step-2 inserts. (persist-then-
+       validate is INTENTIONAL under ``atomic()`` — a rejection persists NOTHING.)
+    4. Write the create audit (create is not accountable -> no reason required).
+    5. Reserve the idempotency ``(trip, key)`` row; a racing duplicate raises ``_IdempotencyRace``
+       (rolling back this whole transaction so no orphan duplicate commits).
+    6. Return the standard ``{expense, breakdown, balances}`` shape.
+    """
+    # 1. Freeze the overlay AS-OF creation (CC-23).
     snapshot = _capture_overlay_snapshot(trip)
 
-    # 3. Persist the parent + child rows.
+    # 2. Persist the parent + child rows.
     expense = Expense.objects.create(
         trip=trip,
         category=category,
@@ -292,12 +337,12 @@ def create_expense(
             qty=line["qty"],
         )
 
-    # 4. Validate via the engine (raises DomainValidationError -> rolls back the atomic block).
+    # 3. Validate via the engine (raises DomainValidationError -> rolls back the atomic block).
     exponent = _exponent_for(trip)
     e = _build_expense_input(expense, exponent)
     compute_expense_breakdown(e, _overlay_from_snapshot(snapshot))
 
-    # 5. Append-only create audit (create is not an accountable action — no reason required).
+    # 4. Append-only create audit (create is not an accountable action — no reason required).
     write_audit(
         trip=trip,
         actor=actor,
@@ -308,10 +353,8 @@ def create_expense(
         reason="",
     )
 
-    # 6. Record the idempotency key — wired in Task 3 (no-op until the model exists).
-    replay = _idempotency_record(trip, idempotency_key, expense)
-    if replay is not None:
-        return replay
+    # 5. Reserve the idempotency key (raises _IdempotencyRace on a concurrent duplicate).
+    _idempotency_reserve(trip, idempotency_key, expense)
 
     return _serialize_expense_result(expense)
 
@@ -444,19 +487,42 @@ def restore_expense(*, expense, actor, reason):
 
 
 # --------------------------------------------------------------------------- #
-# Idempotency hooks — no-ops in Task 1; Task 3 fills them with the IdempotencyKey store.
+# Idempotency (A4 / Pitfall 7) — replay a duplicate composite POST to the SAME expense.
 # --------------------------------------------------------------------------- #
 def _idempotency_replay(trip, idempotency_key):
     """Return the re-serialized prior expense for ``(trip, idempotency_key)``, or ``None``.
 
-    Task-1 no-op (no key store yet); Task 3 wires the ``IdempotencyKey`` lookup.
+    A prior submit with this key (scoped to THIS trip — T-03-08) replays to the SAME expense,
+    re-serialized (no duplicate created). Balances are still recomputed live on replay (only the
+    expense identity is deduped).
     """
-    return None
+    if not idempotency_key:
+        return None
+    existing = (
+        IdempotencyKey.objects.filter(trip=trip, key=idempotency_key)
+        .select_related("expense")
+        .first()
+    )
+    if existing is None:
+        return None
+    return _serialize_expense_result(existing.expense)
 
 
-def _idempotency_record(trip, idempotency_key, expense):
-    """Persist the ``(trip, idempotency_key) -> expense`` mapping; return a replay dict or ``None``.
+def _idempotency_reserve(trip, idempotency_key, expense):
+    """Reserve the ``(trip, idempotency_key) -> expense`` row; raise ``_IdempotencyRace`` on a race.
 
-    Task-1 no-op; Task 3 wires the unique(trip, key) insert + IntegrityError race fallback.
+    The ``unique(trip, key)`` constraint serializes concurrent double-submits (Pitfall 7). The
+    insert runs in a NESTED ``atomic()`` savepoint so that a constraint ``IntegrityError`` only
+    marks that savepoint for rollback (leaving the outer transaction connection usable on
+    Postgres). On a conflict we raise ``_IdempotencyRace``, which propagates out of
+    ``_create_expense_atomic``'s ``transaction.atomic()`` — rolling back the just-created
+    duplicate expense + children + audit so NO orphan duplicate ever commits — and the caller
+    replays the winner.
     """
-    return None
+    if not idempotency_key:
+        return
+    try:
+        with transaction.atomic():
+            IdempotencyKey.objects.create(trip=trip, key=idempotency_key, expense=expense)
+    except IntegrityError as exc:
+        raise _IdempotencyRace from exc
