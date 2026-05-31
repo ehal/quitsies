@@ -10,8 +10,10 @@ not) in ONE atomic transaction. Covers:
   * overlay validated: a setup wiring a participant to a non-self-settling payer (a CHAIN) ->
     400 OVERLAY_INVALID and NOTHING persisted (the atomic rollback).
   * default categories: exactly Food/Store/Excursion exist with the correct supports_alcohol flags.
-  * MEMBER-02: a managed participant (no user) and an invited registered user (user FK) both work;
-    the invited user gets a Membership so they can later add/edit expenses.
+  * MEMBER-01 / CR-03 consent: guided setup creates ONLY managed (login-less) Persons; it does NOT
+    account-link a registered ``user`` id (that would be unsolicited membership injection). A
+    stray ``user`` key is ignored — no Person is linked to that account and no Membership is
+    granted. Linking a registered user is a separate, consented step (MEMBER-02).
 """
 
 import pytest
@@ -156,37 +158,87 @@ def test_setup_blank_name_400(api_client):
 
 
 # --------------------------------------------------------------------------- #
-# MEMBER-02 — managed participant + invited registered user (gets a Membership)
+# MEMBER-01 / CR-03 — guided setup creates ONLY managed persons; no account-linking
 # --------------------------------------------------------------------------- #
-def test_setup_invited_user_gets_membership(api_client):
-    """A managed participant and an invited registered user both work; the invited user is a member."""
+def test_setup_creates_managed_persons_only(api_client):
+    """All setup participants are managed (login-less) Persons — no ``user`` FK is ever set."""
     owner = UserFactory()
-    invited = UserFactory()
     api_client.force_authenticate(user=owner)
 
     body = {
-        "name": "Trip with invite",
+        "name": "Managed Trip",
         "currency": "EUR",
         "participants": [
-            {"display_name": "Owner-person"},                  # managed (no user)
-            {"display_name": "Invited", "user": invited.id},   # invited registered user
+            {"display_name": "P1"},
+            {"display_name": "P2"},
         ],
     }
     resp = api_client.post("/api/trips/setup/", body, format="json")
     assert resp.status_code == 201, resp.content
     trip = Trip.objects.get(id=resp.json()["trip"]["id"])
 
-    # The managed participant has no user; the invited participant carries the user FK.
+    # Every created Person is managed (user is None) — none is account-linked.
+    for p in resp.json()["persons"]:
+        assert p["user"] is None
+    assert not Person.objects.filter(trip=trip).exclude(user=None).exists()
+
+    # Only the owner is a member (the create_trip owner Membership) — setup grants no others.
+    assert list(Membership.objects.filter(trip=trip).values_list("user_id", "role")) == [
+        (owner.id, "owner")
+    ]
+
+
+def test_setup_does_not_account_link_arbitrary_user(api_client):
+    """CR-03 (consent): a stray ``user`` id in the payload is IGNORED — it must NOT silently
+    attach a stranger's account to the requester's trip nor grant them a Membership."""
+    owner = UserFactory()
+    victim = UserFactory()  # an arbitrary other account the attacker tries to inject.
+    api_client.force_authenticate(user=owner)
+
+    body = {
+        "name": "Injection Attempt",
+        "currency": "EUR",
+        "participants": [
+            {"display_name": "Owner-person"},
+            # An attacker tries to attach the victim's account by raw id.
+            {"display_name": "Victim", "user": victim.id},
+        ],
+    }
+    resp = api_client.post("/api/trips/setup/", body, format="json")
+    assert resp.status_code == 201, resp.content
+    trip = Trip.objects.get(id=resp.json()["trip"]["id"])
+
+    # The "Victim" participant exists as a MANAGED person — NOT linked to the victim's account.
     by_name = {p["display_name"]: p for p in resp.json()["persons"]}
-    assert by_name["Owner-person"]["user"] is None
-    assert by_name["Invited"]["user"] == invited.id
+    assert by_name["Victim"]["user"] is None
+    assert not Person.objects.filter(trip=trip, user=victim).exists()
 
-    # MEMBER-02: the invited registered user is now a trip member (can later add/edit).
-    assert Membership.objects.filter(trip=trip, user=invited, role="member").exists()
+    # The victim is NOT a member of the attacker's trip (no unsolicited membership injection).
+    assert not Membership.objects.filter(trip=trip, user=victim).exists()
 
-    # And they can actually reach the trip's scoped surface (e.g. balances) as a member.
-    api_client.force_authenticate(user=invited)
-    assert api_client.get(f"/api/trips/{trip.id}/balances/").status_code == 200
+    # And the victim cannot reach the trip's scoped surface — a non-member 404s (not 200).
+    api_client.force_authenticate(user=victim)
+    assert api_client.get(f"/api/trips/{trip.id}/balances/").status_code == 404
+
+
+def test_setup_nonexistent_user_id_does_not_500(api_client):
+    """A non-existent ``user`` id must NOT raise a foreign-key 500 (T-03-01) — it is ignored,
+    the setup succeeds, and the participant is a plain managed person."""
+    owner = UserFactory()
+    api_client.force_authenticate(user=owner)
+
+    body = {
+        "name": "Bad-id Trip",
+        "currency": "EUR",
+        "participants": [
+            {"display_name": "P1", "user": 999999},  # no such user id
+        ],
+    }
+    resp = api_client.post("/api/trips/setup/", body, format="json")
+    # Clean success (the id is ignored), never a 500 stack-trace leak.
+    assert resp.status_code == 201, resp.content
+    trip = Trip.objects.get(id=resp.json()["trip"]["id"])
+    assert not Person.objects.filter(trip=trip).exclude(user=None).exists()
 
 
 def test_setup_requires_authentication(api_client):

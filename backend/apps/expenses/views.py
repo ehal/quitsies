@@ -27,6 +27,7 @@ The IDOR spine is copied VERBATIM from the Phase-2 trips viewset:
   * ``get_object`` is NOT overridden without ``check_object_permissions`` (DRF #5232).
 """
 
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import status as http_status
 from rest_framework import viewsets
@@ -115,6 +116,11 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         """
         if not hasattr(self, "_scoped_trip_cache"):
             trip_id = self.request.data.get("trip") or self.request.query_params.get("trip")
+            # Explicit missing-trip guard (WR-02): a missing ``trip`` is a 404 "you must name a
+            # trip", asserted directly rather than relying on ``get_object_or_404(..., pk=None)``
+            # happening to raise (fragile across Django versions / field types).
+            if not trip_id:
+                raise Http404("trip is required")
             self._scoped_trip_cache = get_object_or_404(
                 Trip.objects.filter(memberships__user=self.request.user).distinct(),
                 pk=trip_id,
@@ -308,6 +314,11 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         """
         if not hasattr(self, "_scoped_trip_cache"):
             trip_id = self.request.data.get("trip") or self.request.query_params.get("trip")
+            # Explicit missing-trip guard (WR-02): a missing ``trip`` is a 404 "you must name a
+            # trip", asserted directly rather than relying on ``get_object_or_404(..., pk=None)``
+            # happening to raise (fragile across Django versions / field types).
+            if not trip_id:
+                raise Http404("trip is required")
             self._scoped_trip_cache = get_object_or_404(
                 Trip.objects.filter(memberships__user=self.request.user).distinct(),
                 pk=trip_id,
@@ -398,10 +409,16 @@ class BalancesView(APIView):
 
     A singleton-per-trip read (not a CRUD collection), so an ``APIView`` mounted at a nested
     ``path()`` with a ``trip_id`` kwarg (Pitfall 8 — the CONTEXT nested URL shape with no new
-    dependency). The trip is resolved membership-scoped from the kwarg
-    (``Trip.objects.filter(memberships__user=request.user)``), so a NON-MEMBER 404s the singleton
-    — the IDOR guarantee on the nested read (T-03-17), the same membership-scoping the viewsets'
-    ``_scoped_trip`` uses. ``IsTripMember`` is also set for defense-in-depth.
+    dependency). TWO independent membership layers guard it (WR-01):
+
+      * ``IsTripMember.has_permission`` resolves the ``trip_id`` kwarg and asserts membership
+        BEFORE ``get()`` runs — a REAL enforcement layer (this ``APIView`` never calls
+        ``check_object_permissions``, so the object-perm hook alone would be a no-op here);
+      * ``get()`` ALSO resolves the trip membership-scoped
+        (``Trip.objects.filter(memberships__user=request.user)``), so a non-member 404s.
+
+    The two agree (a non-member is rejected either way) and neither is load-bearing alone — a
+    refactor dropping one is still caught by the other (T-03-17).
 
     ``compute_trip_balances`` recomputes from the ACTIVE ledger (no stored/mutable balance column
     — CC-67/CC-25), feeding each expense's FROZEN ``overlay_snapshot`` into the engine and folding
@@ -420,10 +437,11 @@ class BalancesView(APIView):
 class ReportsView(APIView):
     """``GET /api/trips/{trip_id}/reports/`` — spend-by-category + spend-by-payer (RPT-01/02).
 
-    Mirrors ``BalancesView``: a singleton-per-trip read, membership-scoped from the ``trip_id``
-    kwarg so a NON-MEMBER 404s (T-03-17); ``IsTripMember`` set for defense-in-depth.
-    ``compute_trip_reports`` aggregates from the ACTIVE ledger (a soft-deleted expense is excluded
-    from both aggregations); money is returned as decimal strings (CC-38).
+    Mirrors ``BalancesView`` (WR-01): TWO real membership layers — ``IsTripMember.has_permission``
+    resolves the ``trip_id`` kwarg and asserts membership before ``get()`` runs, AND ``get()``
+    resolves the trip membership-scoped so a non-member 404s (T-03-17). Neither is a no-op; the
+    two agree. ``compute_trip_reports`` aggregates from the ACTIVE ledger (a soft-deleted expense
+    is excluded from both aggregations); money is returned as decimal strings (CC-38).
     """
 
     permission_classes = [IsAuthenticated, IsTripMember]

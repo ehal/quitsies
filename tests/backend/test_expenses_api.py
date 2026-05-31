@@ -472,6 +472,55 @@ def test_reject_payment_amount_not_positive(authenticated_client, user):
     _assert_rejected(authenticated_client, trip, body, "PAYMENT_AMOUNT_NOT_POSITIVE")
 
 
+def test_reject_negative_payment_amount_400_not_500(authenticated_client, user):
+    """CR-01: a NEGATIVE payment amount -> clean 400 PAYMENT_AMOUNT_NOT_POSITIVE, NOT a 500.
+
+    The serializer ``validate_amount`` guard rejects ``amount < 0`` BEFORE any persist, so the
+    ``ck_payment_amount_nonneg`` DB CHECK never fires an unhandled IntegrityError (T-03-01). The
+    uniform engine code is returned, and nothing persists (atomic rollback / pre-persist 400).
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [{"person": a.id, "ate": True}],
+        "payments": [{"payer": a.id, "amount": "-5.00"}],  # NEGATIVE — the CR-01 500 window.
+    }
+    _assert_rejected(authenticated_client, trip, body, "PAYMENT_AMOUNT_NOT_POSITIVE")
+
+
+def test_edit_negative_payment_amount_400_not_500(authenticated_client, user):
+    """WR-03: a NEGATIVE payment amount on EDIT (PATCH) -> clean 400, original rows unchanged.
+
+    The edit path persists child rows before re-validating too, so the same CR-01 500 window
+    exists on edit. The serializer ``validate_amount`` guard (re-run on update) closes it; the
+    original expense's child rows are unchanged (the rejection rolls back / never persists).
+    """
+    from apps.expenses.models import Expense, Payment
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+
+    created = _create_expense_via_api(authenticated_client, trip, cat, a, [a], total="30.00")
+    eid = created["expense"]["id"]
+    original_amount = Payment.objects.get(expense_id=eid).amount
+
+    edit_body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [{"person": a.id, "ate": True}],
+        "payments": [{"payer": a.id, "amount": "-5.00"}],  # NEGATIVE on edit.
+        "reason": "trying a negative",
+    }
+    resp = authenticated_client.patch(f"/api/expenses/{eid}/", edit_body, format="json")
+    assert resp.status_code == 400, resp.content
+    assert resp.json()["code"] == "PAYMENT_AMOUNT_NOT_POSITIVE", resp.content
+    # The original child rows are unchanged (rollback) — still exactly one payment at 30.00.
+    assert Expense.objects.get(id=eid).payments.count() == 1
+    assert Payment.objects.get(expense_id=eid).amount == original_amount
+
+
 def test_reject_alcohol_no_drinker(authenticated_client, user):
     """Alcohol component > 0 with no drinker -> ALCOHOL_REQUIRES_DRINKER (CC-11/CC-09)."""
     trip = _trip_owned_by(user)

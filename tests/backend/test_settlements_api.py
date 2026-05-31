@@ -334,6 +334,27 @@ def test_self_settlement_rejected_400(api_client):
     assert Settlement.objects.filter(trip=trip).count() == 0
 
 
+def test_negative_settlement_amount_400_not_500(api_client):
+    """CR-02: a NEGATIVE settlement amount -> clean 400, NOT a 500, nothing persisted.
+
+    Settlements have no engine validation, so the ``ck_settlement_amount_nonneg`` DB CHECK was the
+    ONLY defense and could only surface as an unhandled IntegrityError -> 500 + stack-trace leak
+    (T-03-01). The serializer ``validate_amount`` guard rejects ``amount < 0`` BEFORE the persist.
+    """
+    owner = UserFactory()
+    trip, _cat, a, b, _expense = _trip_a_owes_b(owner)
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.post(
+        "/api/settlements/",
+        {"trip": trip.id, "from_payer": a.id, "to_payer": b.id, "amount": "-10.00", "date": TODAY},
+        format="json",
+    )
+    assert resp.status_code == 400, resp.content
+    assert "amount" in resp.json()
+    assert Settlement.objects.filter(trip=trip).count() == 0
+
+
 def test_mass_assignment_ignored_on_settlement(api_client):
     """A POST forging created_by/status is ignored — created_by is the request user, status active."""
     owner = UserFactory()

@@ -29,7 +29,7 @@ from decimal import Decimal
 from django.db import IntegrityError, transaction
 
 from apps.audit.services import disable, serialize_snapshot, write_audit
-from apps.trips.models import Category, Membership, Person
+from apps.trips.models import Category, Person
 from apps.trips.services import create_trip, validate_overlay
 from domain import (
     AlcoholLineInput,
@@ -64,8 +64,15 @@ def _exponent_for(trip) -> int:
     v1 is single-currency EUR -> ``2`` (A6). The engine's ``to_minor``/``from_minor`` take an
     explicit exponent, so multi-currency (v2) only needs a per-trip ``minor_units`` here —
     there is NEVER a hardcoded divide-by-100 in the money path (CLAUDE.md / CC-29 / CC-54).
+
+    KNOWN v1 LIMITATION (IN-01): the currency allowlist (``TripSerializer`` /
+    ``TripSetupSerializer``) accepts a few non-2-decimal codes (e.g. JPY = 0 minor units), but v1
+    splits EVERY trip with exponent 2 — v1 is EUR-only in practice and does not yet read
+    ``trip.currency`` here. A non-EUR code is therefore a latent mismatch, NOT a live v1 bug; the
+    v2 multi-currency epoch makes this data-driven (store ``minor_units`` on the Trip and return
+    it here). Do NOT add a hardcoded per-code table here for v1 — that is the v2 seam.
     """
-    return 2  # EUR (A6)
+    return 2  # EUR (A6); v2 multi-currency reads trip.currency -> minor_units (IN-01).
 
 
 def _build_expense_input(expense, exponent: int) -> ExpenseInput:
@@ -636,14 +643,21 @@ def restore_settlement(*, settlement, actor, reason):
 
 
 # --------------------------------------------------------------------------- #
-# Guided trip-setup (TRIP-02 + the participant-add half of MEMBER-02) — Plan 04 Task 3.
+# Guided trip-setup (TRIP-02) — Plan 04 Task 3.
 #
 # ONE atomic call that configures a brand-new trip: the trip + its owner Membership (reusing the
-# Phase-2 create_trip primitive — never reimplemented), the participant Persons with the payer
-# overlay wired (validated via the Phase-2 validate_overlay — same-trip + single-level, no chains),
-# a Membership for each invited registered user (so they can later add/edit — MEMBER-02), and the
-# three default categories (only Food supports_alcohol). Any overlay violation raises
-# OVERLAY_INVALID and rolls the WHOLE setup back (the @transaction.atomic guarantee).
+# Phase-2 create_trip primitive — never reimplemented), the participant Persons (managed /
+# login-less — MEMBER-01) with the payer overlay wired (validated via the Phase-2 validate_overlay
+# — same-trip + single-level, no chains), and the three default categories (only Food
+# supports_alcohol). Any overlay violation raises OVERLAY_INVALID and rolls the WHOLE setup back
+# (the @transaction.atomic guarantee).
+#
+# CR-03 (consent/authz): guided setup creates ONLY managed Persons — it does NOT accept a raw
+# ``user`` id to account-link a registered user. Doing so let any authenticated requester silently
+# inject an arbitrary existing account as a member of a trip they own (an unsolicited-membership
+# abuse vector for a public product) and 500'd on a non-existent id (FK IntegrityError, T-03-01).
+# Linking a registered user to a trip (MEMBER-02) is a SEPARATE, consented account-linking step
+# (the documented invite/link-token flow), never a side effect of trip creation by a third party.
 # --------------------------------------------------------------------------- #
 
 #: The three default categories seeded per trip; only Food supports the alcohol sub-split path
@@ -655,18 +669,17 @@ _DEFAULT_CATEGORIES = (("Food", True), ("Store", False), ("Excursion", False))
 def setup_trip(*, actor, name, currency, participants):
     """Atomically create a fully-configured trip from a guided-setup payload (TRIP-02).
 
-    ``participants`` is a list of dicts ``{display_name, user?, settled_by_index?}`` (already
+    ``participants`` is a list of dicts ``{display_name, settled_by_index?}`` (already
     shape-validated by ``TripSetupSerializer``). Steps, all inside one ``transaction.atomic()`` so
     an invalid overlay rolls EVERYTHING back (no half-configured trip ever commits):
 
     1. ``create_trip`` — the Phase-2 atomic trip + owner Membership primitive (never reimplemented).
-    2. First pass: create each ``Person`` (carrying an optional ``user`` FK for an invited
-       registered user); remember the created rows by input index.
+    2. First pass: create each managed (login-less) ``Person`` (MEMBER-01 — guided setup does NOT
+       account-link registered users, CR-03); remember the created rows by input index.
     3. Second pass: wire the payer overlay — for each participant with a ``settled_by_index``, set
        ``person.settled_by`` to the indexed person and run ``validate_overlay`` (the same-trip +
        single-level acyclic guard — a chain/cross-trip ref raises ``OVERLAY_INVALID`` -> 400 and
-       rolls the whole setup back). For an invited registered user, ``get_or_create`` a Membership
-       so they can later add/edit (MEMBER-02).
+       rolls the whole setup back).
     4. Seed the three default categories (only Food ``supports_alcohol``).
     5. Write the create audit for the trip.
     6. Return ``{trip, persons, categories}`` (ids + flat fields) for the 201 body.
@@ -678,17 +691,18 @@ def setup_trip(*, actor, name, currency, participants):
     # 1. Atomic trip + owner Membership (Phase-2 primitive).
     trip = create_trip(name=name, created_by=actor, currency=currency)
 
-    # 2. First pass — create the Persons, indexed by their position in the input list.
+    # 2. First pass — create the managed Persons, indexed by their position in the input list.
+    #    No ``user`` FK: guided setup never account-links a registered user (CR-03 consent guard).
     persons: list[Person] = []
     for spec in participants:
         person = Person.objects.create(
             trip=trip,
             display_name=spec["display_name"],
-            user_id=spec.get("user"),  # optional invited registered-user FK (None = managed person)
         )
         persons.append(person)
 
-    # 3. Second pass — wire the overlay (validated) + grant invited users a Membership.
+    # 3. Second pass — wire the overlay (validated). No invited-user Membership here (CR-03):
+    #    member-adding for a REGISTERED user is a separate consented account-linking step.
     for idx, spec in enumerate(participants):
         settled_by_index = spec.get("settled_by_index")
         if settled_by_index is not None:
@@ -697,12 +711,6 @@ def setup_trip(*, actor, name, currency, participants):
             person.save(update_fields=["settled_by"])
             # Same-trip + single-level (no chains) — raises OVERLAY_INVALID, rolling back the setup.
             validate_overlay(person)
-
-        # MEMBER-02: an invited registered user becomes a trip member (can add/edit expenses).
-        if spec.get("user") is not None:
-            Membership.objects.get_or_create(
-                user_id=spec["user"], trip=trip, defaults={"role": "member"}
-            )
 
     # 4. Seed the three default categories (only Food supports the alcohol sub-split).
     categories: list[Category] = [

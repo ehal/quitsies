@@ -111,6 +111,39 @@ def test_nonmember_404_on_detail_and_writes(api_client):
     assert expense.status == "active"
 
 
+def test_nonmember_404_on_disabled_foreign_expense_delete_and_restore(api_client):
+    """WR-04: an outsider DELETEing / restoring another trip's DISABLED expense gets 404, NOT 409.
+
+    ``destroy``/``restore`` switch to ``all_objects`` so a disabled row is resolvable (for the
+    CC-71 re-disable 409 and the restore target). The membership filter is STILL applied in that
+    branch, so a non-member must never resolve a foreign disabled row — they get 404, never the
+    409 (which would leak the disabled row's existence to a stranger). Pins that the ``all_objects``
+    branch never widens cross-trip visibility for tombstoned rows.
+    """
+    owner = UserFactory()
+    outsider = UserFactory()
+    trip, _cat, _a, expense = _trip_with_expense(owner)
+
+    # Owner disables their own expense (now a tombstoned row, resolvable only via all_objects).
+    api_client.force_authenticate(user=owner)
+    assert api_client.delete(
+        f"/api/expenses/{expense.id}/", {"reason": "owner disables"}, format="json"
+    ).status_code in (200, 204)
+
+    # The outsider probes DELETE + restore of that DISABLED foreign expense -> 404 both times.
+    api_client.force_authenticate(user=outsider)
+    assert api_client.delete(
+        f"/api/expenses/{expense.id}/", {"reason": "hijack"}, format="json"
+    ).status_code == 404
+    assert api_client.post(
+        f"/api/expenses/{expense.id}/restore/", {"reason": "hijack"}, format="json"
+    ).status_code == 404
+
+    # Untouched: still disabled, never resurrected or re-disabled by the outsider.
+    expense.refresh_from_db()
+    assert expense.status == "disabled"
+
+
 def test_nonmember_cannot_create_in_foreign_trip(api_client):
     """A non-member POSTing an expense into a foreign trip gets 404 — never a cross-trip create."""
     owner = UserFactory()

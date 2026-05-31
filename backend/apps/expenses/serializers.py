@@ -24,7 +24,11 @@ automatically via ``COERCE_DECIMAL_TO_STRING = True`` (base.py) — never hand-`
 
 from rest_framework import serializers
 
-from domain.errors import NEGATIVE_TOTAL, DomainValidationError
+from domain.errors import (
+    NEGATIVE_TOTAL,
+    PAYMENT_AMOUNT_NOT_POSITIVE,
+    DomainValidationError,
+)
 
 from .models import Expense, Settlement
 
@@ -57,6 +61,33 @@ class _PaymentField(serializers.Serializer):
 
     payer = serializers.IntegerField()
     amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+    def validate_amount(self, value):
+        """Reject a NEGATIVE payment amount at the HTTP boundary (CR-01), mirroring the
+        ``ExpenseWriteSerializer.validate_total`` guard.
+
+        ``amount < 0`` is a pure FIELD-domain / data-quality guard, NOT engine arithmetic that
+        needs resolved components — so the serializer is the right layer. Without it a negative
+        amount would persist FIRST in ``_create_expense_atomic`` (persist-then-validate) and trip
+        the model's ``ck_payment_amount_nonneg`` DB CHECK during ``Payment.objects.create()``,
+        surfacing as an unhandled 500 + stack-trace leak (T-03-01) BEFORE the engine's own
+        ``PAYMENT_AMOUNT_NOT_POSITIVE`` guard (``split.py``) could run — and the SAME hole exists
+        on the edit path (``edit_expense`` also persists children before re-validating, WR-03).
+        Raising ``DomainValidationError(PAYMENT_AMOUNT_NOT_POSITIVE)`` here yields the SAME uniform
+        ``{code, detail}`` 400 the engine path produces (the global handler catches it from
+        ``is_valid(raise_exception=True)``), so the rejection matrix's ``code`` assertion stays
+        uniform. We guard only ``< 0`` (the DB-CHECK window): a ZERO line and a sum-mismatch are
+        still the ENGINE's to reject (``PAYMENT_AMOUNT_NOT_POSITIVE`` / ``PAYMENTS_SUM_MISMATCH``),
+        which keeps the validation split intact (no arithmetic duplication) while making the engine
+        code the single uniform answer for a non-positive amount. This is defense-in-depth
+        (serializer 400 / DB CHECK / engine guard all reject a negative amount).
+        """
+        if value < 0:
+            raise DomainValidationError(
+                PAYMENT_AMOUNT_NOT_POSITIVE,
+                "each payment amount must be > 0",
+            )
+        return value
 
 
 # --------------------------------------------------------------------------- #
@@ -162,17 +193,21 @@ class ExpenseWriteSerializer(serializers.Serializer):
 class ExpenseReadSerializer(serializers.ModelSerializer):
     """Serialize an Expense row for list/detail.
 
-    EXPLICIT ``fields`` (never ``__all__`` — T-02-19). ``trip`` / ``created_by`` / ``status``
-    are server-set and read-only (a client must not mass-assign ownership, undelete, or move
-    an expense between trips). ``status`` is EXPOSED so the SPA flags a disabled row in the
-    history feed (Pattern 7). ``total`` serializes as a STRING via
-    ``COERCE_DECIMAL_TO_STRING = True`` (never hand-``str()``).
+    EXPLICIT ``fields`` (never ``__all__`` — T-02-19). This serializer is OUTPUT-ONLY (it drives
+    list / detail / restore representations; the WRITE path is the bespoke composite
+    ``ExpenseWriteSerializer`` + ``create_expense``/``edit_expense``), so ALL fields are read-only
+    (IN-03): a future maintainer wiring this into a generic ``ModelViewSet.update`` must NOT be
+    able to mutate ``category``/``date``/``total`` directly, bypassing the engine/audit path. A
+    client must also never mass-assign ownership, undelete, or move an expense between trips.
+    ``status`` is EXPOSED so the SPA flags a disabled row in the history feed (Pattern 7).
+    ``total`` serializes as a STRING via ``COERCE_DECIMAL_TO_STRING = True`` (never hand-``str()``).
     """
 
     class Meta:
         model = Expense
         fields = ["id", "trip", "category", "date", "total", "status", "created_by", "created_at"]
-        read_only_fields = ["id", "trip", "status", "created_by", "created_at"]
+        # Output-only serializer -> every field read-only (IN-03 mass-assignment hardening).
+        read_only_fields = fields
 
 
 # --------------------------------------------------------------------------- #
@@ -201,13 +236,30 @@ class SettlementSerializer(serializers.ModelSerializer):
         fields = ["id", "trip", "from_payer", "to_payer", "amount", "date", "status", "created_by", "created_at"]
         read_only_fields = ["id", "trip", "status", "created_by", "created_at"]
 
+    def validate_amount(self, value):
+        """Reject a NEGATIVE settlement amount at the HTTP boundary (CR-02).
+
+        A settlement has NO engine validation whatsoever (it is folded post-engine in
+        ``compute_trip_balances``), so the ``ck_settlement_amount_nonneg`` DB CHECK is the ONLY
+        other line of defense — and it can ONLY express itself as an unhandled ``IntegrityError``
+        -> 500 + stack-trace leak (T-03-01) when ``Settlement.objects.create(amount=...)`` runs in
+        ``create_settlement``. This field-domain guard turns ``amount < 0`` into a clean 400 BEFORE
+        any persist, mirroring the same-trip payer guards this serializer already does. (A negative
+        transfer "A paid B -10" is also a malformed transfer that would invert the A2 fold sign if
+        the CHECK were ever relaxed.) We reject ``< 0`` only — a zero settlement is a harmless no-op
+        edge that contributes 0 to the fold, so it is not rejected here.
+        """
+        if value < 0:
+            raise serializers.ValidationError("settlement amount must be >= 0.")
+        return value
+
     def validate(self, attrs):
         """Same-trip ``from_payer``/``to_payer`` (CR-01) + ``from_payer != to_payer`` (T-03-18).
 
         Arithmetic (the amount sign, the balance fold) is NOT this layer's job — the ledger fold
         in ``compute_trip_balances`` owns it. This is purely the cross-trip reference + degenerate
         self-transfer data-quality guard, mirroring ``ExpenseWriteSerializer.validate``'s same-trip
-        person/payer checks.
+        person/payer checks. (The non-negative amount guard is ``validate_amount`` above — CR-02.)
         """
         trip = self.context["trip"]
         valid_person_ids = set(trip.persons.values_list("id", flat=True))
@@ -236,16 +288,22 @@ class SettlementSerializer(serializers.ModelSerializer):
 # hands validated_data to setup_trip, which builds the trip + persons + overlay + categories.
 # --------------------------------------------------------------------------- #
 class _SetupParticipantField(serializers.Serializer):
-    """One participant in the guided setup: a display name + optional invited-user + payer index.
+    """One participant in the guided setup: a display name + an optional payer index.
 
-    ``user`` is the id of an invited REGISTERED user (a managed login-less person omits it).
+    Guided setup creates ONLY managed (login-less) Persons (MEMBER-01) — it deliberately carries
+    NO ``user`` field (CR-03). Accepting a raw ``user`` id here let any authenticated requester
+    silently attach an ARBITRARY existing account to a trip they own (unsolicited membership
+    injection — an authz/consent gap), and a non-existent id raised a foreign-key 500. Linking a
+    REGISTERED user to a trip is a separate, consented account-linking step (the documented
+    invite/link-token flow, MEMBER-02), NOT a side effect of trip creation. See the CR-03 note in
+    ``setup_trip`` for the full rationale.
+
     ``settled_by_index`` is an index INTO the participants list — the payer this participant rolls
     up onto (the overlay), validated for range here and for same-trip/acyclic in ``setup_trip`` via
     ``validate_overlay``.
     """
 
     display_name = serializers.CharField()
-    user = serializers.IntegerField(required=False, allow_null=True)
     settled_by_index = serializers.IntegerField(required=False, allow_null=True)
 
     def validate_display_name(self, value):
