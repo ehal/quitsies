@@ -27,12 +27,13 @@ The IDOR spine is copied VERBATIM from the Phase-2 trips viewset:
   * ``get_object`` is NOT overridden without ``check_object_permissions`` (DRF #5232).
 """
 
-from django.http import Http404
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status as http_status
 from rest_framework import viewsets
 from rest_framework.decorators import action
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -42,11 +43,13 @@ from apps.common.permissions import IsTripMember
 from apps.trips.models import Trip
 from domain.errors import DomainValidationError
 
-from .models import Expense, Settlement
+from .models import Expense, ReceiptPhoto, Settlement
 from .pagination import LedgerCursorPagination
 from .serializers import (
     ExpenseReadSerializer,
     ExpenseWriteSerializer,
+    ReceiptReadSerializer,
+    ReceiptUploadSerializer,
     SettlementSerializer,
     TripSetupSerializer,
 )
@@ -55,10 +58,12 @@ from .services import (
     IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
     NOT_DISABLED,
     _serialize_expense_result,
+    attach_receipt,
     compute_trip_balances,
     compute_trip_reports,
     create_expense,
     create_settlement,
+    detach_receipt,
     disable_expense,
     disable_settlement,
     edit_expense,
@@ -506,3 +511,115 @@ class TripSetupView(APIView):
         s.is_valid(raise_exception=True)
         result = setup_trip(actor=request.user, **s.validated_data)
         return Response(result, status=http_status.HTTP_201_CREATED)
+
+
+# =========================================================================== #
+# Phase 4 — receipt photos (RCPT-01 attach / RCPT-02 serve + detach). THIN views
+# over the 04-02 service: the upload view parses the multipart file + resolves the
+# membership-scoped expense (404 not 403) then calls ``attach_receipt``; the detail
+# view streams via ``FileResponse`` on GET and detaches (soft-delete) on DELETE. ALL
+# image validation / persist / audit lives in ``services.py`` — the views never import
+# the engine (single-engine-importer KEPT) and never reimplement the security gate.
+# =========================================================================== #
+class ReceiptUploadView(APIView):
+    """``POST /api/expenses/{expense_id}/receipts/`` — attach a receipt (multipart, RCPT-01).
+
+    THIN view (CLAUDE.md "thin views -> fat services"): it parses the multipart ``file``, resolves
+    the target expense MEMBERSHIP-SCOPED so a foreign/unknown ``expense_id`` is ``404`` BEFORE any
+    byte is read (T-04-12 / Pitfall 6 — existence never leaked, nothing persisted), then hands the
+    file to ``attach_receipt``. The authoritative image gate (size/verify/sniff/bomb/EXIF) lives in
+    the service; a ``RECEIPT_*`` ``DomainValidationError`` surfaces as a uniform ``400 {code, detail}``
+    via the Plan-01 global handler — so there is NO ``try/except`` here (mirrors the no-arithmetic-
+    try/except rule of ``ExpenseViewSet``). ``uploaded_by``/``status`` are server-set by the service,
+    so a forged form field is ignored (T-04-15).
+
+    ``permission_classes = [IsAuthenticated]`` ONLY: there is no ``trip_id`` kwarg for
+    ``IsTripMember`` to resolve, so the membership-scoped expense lookup IS the real IDOR guard
+    (a non-member 404s, not 403).
+    """
+
+    parser_classes = [MultiPartParser]
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        request={"multipart/form-data": ReceiptUploadSerializer},
+        responses=ReceiptReadSerializer,
+    )
+    def post(self, request, expense_id):
+        """Resolve the scoped expense (404 if foreign) -> validate the file field -> attach.
+
+        The expense is resolved through the requesting user's memberships so a foreign/unknown
+        ``expense_id`` is ``404`` before the file is touched (nothing processed/persisted —
+        T-04-12). ``ReceiptUploadSerializer`` only proves a ``file`` field is present (a missing
+        file -> ``400`` from ``is_valid``); the AUTHORITATIVE validation is inside ``attach_receipt``.
+        The ``201`` body carries ``ReceiptReadSerializer`` data so the auth-gated ``url`` is returned.
+        """
+        expense = get_object_or_404(
+            Expense.objects.filter(trip__memberships__user=request.user).distinct(),
+            pk=expense_id,
+        )
+        s = ReceiptUploadSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        receipt = attach_receipt(
+            expense=expense,
+            actor=request.user,
+            uploaded_file=s.validated_data["file"],
+        )
+        return Response(
+            ReceiptReadSerializer(receipt).data, status=http_status.HTTP_201_CREATED
+        )
+
+
+class ReceiptDetailView(APIView):
+    """``GET/DELETE /api/receipts/{pk}/`` — serve (RCPT-02) or detach (soft-delete) a receipt.
+
+    The ONLY read path for a receipt (there is NO public ``MEDIA_URL`` route — 04-01); ``GET``
+    streams the stored bytes via ``FileResponse`` and ``DELETE`` soft-deletes via ``detach_receipt``.
+    Each method resolves the receipt MEMBERSHIP-SCOPED (``expense__trip__memberships__user``) so a
+    non-member / unknown id is ``404`` (existence never leaked — T-04-11 / Pitfall 5, never 403/200);
+    an unauthenticated request is ``401`` before any resolution.
+
+    ``GET`` uses ``ReceiptPhoto.objects`` (ACTIVE only) so a detached receipt 404s on read; ``DELETE``
+    uses ``ReceiptPhoto.all_objects`` so a RE-detach of an already-disabled receipt RESOLVES the row
+    and returns the CC-71 ``409`` (a ``404`` would wrongly hide an existing-but-disabled receipt from
+    its own member) — mirrors ``ExpenseViewSet._ALL_OBJECTS_ACTIONS``. Membership scoping is applied
+    in BOTH branches, so IDOR holds regardless of manager.
+
+    ``permission_classes = [IsAuthenticated]`` ONLY: there is no ``trip_id`` kwarg for
+    ``IsTripMember``; the membership-scoped queryset is the real guard (404 not 403).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        """Stream the receipt bytes (RCPT-02). Non-member/unknown id -> 404 (existence never leaked)."""
+        receipt = get_object_or_404(
+            ReceiptPhoto.objects.filter(
+                expense__trip__memberships__user=request.user
+            ).distinct(),
+            pk=pk,
+        )
+        # v1: stream the bytes from the FileSystemStorage seam. The S3 future branch — return a
+        # signed URL — is RESERVED, not implemented in v1 (storage backend is a settings-only swap).
+        return FileResponse(receipt.file.open("rb"))
+
+    def delete(self, request, pk):
+        """Soft-delete via ``detach_receipt`` (reason + actor, append-only disable audit) -> 204.
+
+        Resolves through ``all_objects`` (membership-scoped) so a re-detach of an already-disabled
+        receipt 409s rather than 404s. ``detach_receipt`` raises ``ALREADY_DISABLED`` on a re-detach
+        (-> 409 via ``_conflict_or_reraise``) and ``REASON_REQUIRED`` on a blank reason (re-raised ->
+        400 via the global handler) — the exact ``SettlementViewSet.destroy`` shape.
+        """
+        receipt = get_object_or_404(
+            ReceiptPhoto.all_objects.filter(
+                expense__trip__memberships__user=request.user
+            ).distinct(),
+            pk=pk,
+        )
+        reason = request.data.get("reason", "")
+        try:
+            detach_receipt(receipt=receipt, actor=request.user, reason=reason)
+        except DomainValidationError as exc:
+            return _conflict_or_reraise(exc)
+        return Response(status=http_status.HTTP_204_NO_CONTENT)
