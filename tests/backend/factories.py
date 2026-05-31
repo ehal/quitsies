@@ -10,21 +10,51 @@ same-trip Person to model a "1 payer + N dependents" overlay.
 """
 
 import datetime
+import io
 from decimal import Decimal
 
 import factory
-from django.contrib.auth import get_user_model
-
 from apps.expenses.models import (
     AlcoholLine,
     Expense,
     Participation,
     Payment,
+    ReceiptPhoto,
     Settlement,
 )
 from apps.trips.models import Category, Membership, Person, Trip
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from PIL import Image
 
 User = get_user_model()
+
+
+# --------------------------------------------------------------------------- #
+# Image helpers (Phase 4 receipts) — Pillow-generated in-memory bytes; no fixtures on disk.
+# Source: 04-RESEARCH §Code Examples (verified in-env 2026-05-31).
+# --------------------------------------------------------------------------- #
+def make_image(fmt="PNG", size=(8, 8), color=(0, 128, 255), with_exif=False):
+    """Return the bytes of a tiny valid PNG/JPEG/WEBP/GIF image.
+
+    When ``with_exif and fmt == "JPEG"`` the image carries two EXIF tags (Model +
+    DateTimeOriginal) so the EXIF-strip test has metadata to prove it strips.
+    """
+    img = Image.new("RGB", size, color)
+    buf = io.BytesIO()
+    if with_exif and fmt == "JPEG":
+        exif = Image.Exif()
+        exif[0x0110] = "TestCamera"
+        exif[0x9003] = "2020:01:01 12:00:00"
+        img.save(buf, format=fmt, exif=exif)
+    else:
+        img.save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def make_upload(fmt="PNG", name="receipt.png", content_type="image/png", **kw):
+    """Wrap ``make_image`` bytes in a ``SimpleUploadedFile`` for a multipart POST."""
+    return SimpleUploadedFile(name, make_image(fmt=fmt, **kw), content_type=content_type)
 
 
 class UserFactory(factory.django.DjangoModelFactory):
@@ -152,3 +182,13 @@ class SettlementFactory(factory.django.DjangoModelFactory):
     created_by = factory.SubFactory(UserFactory)
     amount = Decimal("10.00")
     date = factory.LazyFunction(datetime.date.today)
+
+
+class ReceiptPhotoFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = ReceiptPhoto
+
+    # No ``trip`` field — the model derives it via the ``expense.trip`` property.
+    expense = factory.SubFactory(ExpenseFactory)
+    uploaded_by = factory.SubFactory(UserFactory)
+    file = factory.django.FileField(data=make_image(), filename="receipt.png")
