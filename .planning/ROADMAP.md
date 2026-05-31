@@ -142,7 +142,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 04-02-PLAN.md — Service core (sanitize_image verify→sniff→bomb→EXIF-strip) + attach/detach + ReceiptUpload/ReceiptRead serializers
+- [x] 04-02-PLAN.md — Service core (sanitize_image verify→sniff→bomb→EXIF-strip) + attach/detach + ReceiptUpload/ReceiptRead serializers
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -173,7 +173,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
-| 4. Receipt Photo Upload | 1/3 | In Progress|  |
+| 4. Receipt Photo Upload | 2/3 | In Progress|  |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
 
 ---

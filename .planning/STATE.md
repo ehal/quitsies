@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T10:25:46.732Z"
+last_updated: "2026-05-31T10:56:24.240Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 5
   completed_phases: 3
   total_plans: 16
-  completed_plans: 15
+  completed_plans: 16
   percent: 60
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 04 (receipt-photo-upload) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-05-31
 
-Progress: [█████████░] 94%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -66,6 +66,7 @@ Progress: [█████████░] 94%
 | Phase 3 P03-03 | 14min | 3 tasks | 6 files |
 | Phase 3 P03-04 | 39min | 3 tasks | 9 files |
 | Phase 04 P04-01 | 15min | 3 tasks | 7 files |
+| Phase 04 P04-02 | 27min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -115,6 +116,8 @@ Recent decisions affecting current work:
 - [Phase 04]: [04-01]: Storage seam is the Django-native STORAGES['receipts'] callable alias; django-storages deferred (RESEARCH A1) — settings-only S3 switch, zero new dependency, identical model/endpoints
 - [Phase 04]: [04-01]: ReceiptPhoto.trip is a @property (return self.expense.trip), no trip column — so the Phase-2 _trip_of()/disable()/write_audit() primitives resolve unchanged; private MEDIA_ROOT with no public MEDIA_URL route (auth-gated view is the only read path)
 - [Phase 04]: [04-01]: 16-test RCPT-01/02 + security matrix written RED first (Nyquist) as the executable spec; DATA_UPLOAD_MAX_MEMORY_SIZE raised to 11 MB so the Wave-2 10 MB service cap is the binding limit (clean RECEIPT_TOO_LARGE 400)
+- [Phase 04]: [04-02]: sanitize_image is THE authoritative image gate (size cap -> verify -> sniff Image.format against {JPEG,PNG,WEBP} -> load() bomb-guard -> EXIF-strip by re-encode) returning (clean_bytes, fmt) so attach_receipt derives the storage name from the SNIFFED format (client filename never trusted, T-04-08); the three RECEIPT_* codes are SERVICE constants (not domain/errors.py), raised as DomainValidationError so the global handler maps them to a uniform 400
+- [Phase 04]: [04-02]: attach_receipt mirrors create_settlement (atomic persist + create audit, server-generated filename); detach_receipt reuses the Phase-2 disable() primitive verbatim (re-detach guard -> ALREADY_DISABLED 409, blank reason -> REASON_REQUIRED) — the 04-01 trip property makes _trip_of(receipt) resolve unchanged. ReceiptReadSerializer.get_url returns reverse('receipt-detail', ...) (auth-gated endpoint, never obj.file.url) — the route name 'receipt-detail' is the load-bearing contract Wave 3 MUST honor. Endpoint-driven receipt tests stay RED until 04-03 wires the views/urls
 
 ### Pending Todos
 
@@ -141,6 +144,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T10:25:34.034Z
-Stopped at: Completed 04-01-PLAN.md (receipt foundation + RED matrix)
+Last session: 2026-05-31T10:56:00.281Z
+Stopped at: Completed 04-02-PLAN.md (receipt service + serializers)
 Resume file: None
