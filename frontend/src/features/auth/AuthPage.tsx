@@ -36,11 +36,29 @@ const GENERIC_ERROR = "Что-то пошло не так. Попробуйте 
  * Validate a ?next= return target. Honor it ONLY when it is a same-origin RELATIVE path
  * (starts with a single "/", not "//" which is protocol-relative, and has no scheme) — the
  * open-redirect guard (T-05-15). Anything else falls back to the default destination.
+ *
+ * Hardened (WR-05): some user agents normalize backslashes toward forward slashes, so
+ * "/\evil.com", "\\evil.com" and "\/evil.com" can become protocol-relative "//evil.com". We
+ * decode percent-encoding first (so "/%2F%2Fevil.com" is caught), then reject any leading
+ * backslash or "//" form. The decoded value is only INSPECTED; the ORIGINAL `next` is returned so
+ * react-router navigates the exact path it was given.
  */
 function safeNext(next: string | null): string | null {
   if (!next) return null;
-  // Reject protocol-relative ("//evil.com") and absolute ("http://…", "https://…", "javascript:…").
-  if (!next.startsWith("/") || next.startsWith("//")) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(next);
+  } catch {
+    // Malformed percent-encoding → reject rather than guess.
+    return null;
+  }
+  // Must be a relative path rooted at a single "/".
+  if (!decoded.startsWith("/")) return null;
+  // Reject protocol-relative ("//evil.com"), absolute, and the backslash variants UAs normalize
+  // toward "//evil.com" ("/\evil.com", "\\evil.com", "\/evil.com").
+  if (decoded.startsWith("//") || decoded.startsWith("/\\") || decoded.startsWith("\\")) {
+    return null;
+  }
   return next;
 }
 
