@@ -562,21 +562,26 @@ This is a code-and-serialization phase with **no rename, no migration, no datast
 
 **If this table is empty:** it is not — A4 in particular is a decision the planner must lock (receipt shape: full `ReceiptRead` vs minimal `{id,url}`), and it directly drives the frontend dto + `ReceiptPanel` wiring.
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+> All three locked during planning — see CONTEXT.md `<decisions>` + the five PLAN.md actions.
 
 1. **Receipt payload shape: full `ReceiptRead` or minimal `{id, url}`?**
    - What we know: CONTEXT says `{id, url}`. The frontend `ReceiptPanel` consumes a full `ReceiptReadT`, and `ReceiptReadSerializer` already produces the full shape with the load-bearing `url` reverse.
    - What's unclear: whether to honor the literal `{id,url}` (and reduce the frontend `receipt` schema to `{id,url}`) or emit the full serializer (zero frontend adapter).
    - Recommendation: **emit the full `ReceiptReadSerializer` shape**; it threads straight into `ReceiptPanel` and matches the existing `ReceiptRead` zod schema, eliminating a mismatch. If the planner prefers the literal `{id,url}`, reduce `ExpenseDetail.receipt` to `z.object({id, url}).nullable()` and relax `ReceiptPanel`'s prop. Either is correct; lock it before coding.
+   - **RESOLVED:** emit the full `ReceiptReadSerializer` shape (06-02 Task 1); `ExpenseDetail.receipt = ReceiptRead.nullable()` (06-04 Task 1) — zero frontend adapter.
 
 2. **`participations`/`payments` field placement: top-level vs inside `breakdown`?**
    - What we know: CONTEXT lists them as top-level result keys (`participations:[…]`, `payments:[…]`), while `food_component`/`alcohol_component` go *inside* `breakdown`. The frontend `SharesTable` reads `ate`/`drank`/`paid`/`food_component`/`alcohol_component` ALL off the `SharesBreakdown` object (= `result.breakdown` widened).
    - What's unclear: if the backend puts `participations`/`payments` at the top level but `SharesTable` reads them off `breakdown`, the frontend must either (a) merge them into the breakdown object before passing to `SharesTable`, or (b) `SharesTable` reads them from a new prop.
    - Recommendation: keep components inside `breakdown` (matches `SharesTable` today) and pass `participations`/`payments`/`alcohol_lines` as **separate props** to `SharesTable` (cleaner than merging), OR have `ExpenseDetailPage` compose a single `SharesBreakdown` object from the parsed parts. Decide during planning; it's a frontend-internal wiring choice, not a contract change.
+   - **RESOLVED:** components stay inside `breakdown`; `participations`/`payments`/`alcohol_lines` are top-level result keys; `ExpenseDetailPage` derives `ate`/`drank`/`paid` from the rows before passing to `SharesTable` (06-04 Task 2).
 
 3. **Reuse `tripCategories` cache key or add a `categories` key?**
    - What we know: `queryKeys.tripCategories` (`['trip-categories', id]`) is currently seeded ONLY from the setup response. The fetched list is conceptually the same data.
    - Recommendation: add a distinct `queryKeys.categories(tripId)` (`['categories', id]`) for the fetched list to avoid conflating the opportunistic setup-seed cache with the authoritative fetch; AddExpensePage can read either, preferring the fetched one. Claude's discretion.
+   - **RESOLVED:** distinct `queryKeys.categories(tripId)` (`['categories', id]`) added for the fetched list (06-04 Task 1).
 
 ## Environment Availability
 
