@@ -1,0 +1,282 @@
+/* ReportsPage.module.css — screen-local LAYOUT for the reports screen. Ported from design/reports.html's
+   <style> block (the segmented wrap, the `.chart`/`.bar-row` bar chart, the `.card-head`, the
+   `.rep-table` + `.swatch`/`.who-cell`/`.net-line` table vocabulary), MINUS:
+     - the `.demo-band` review state-switcher (review-only chrome — reports.md "Gotchas"),
+     - the `.rep-summary` mobile grand-total block + the `.chart-card-head` total chip (there is NO
+       server grand total; summing by_category would be client money math — FOLLOW-UP-2 / T-05-36; the
+       page omits a grand total entirely),
+     - the `.bar-fill` scaleX TRANSITION is kept but honors prefers-reduced-motion.
+
+   The `.chart` / `.bar-row` / `.rep-table` / `.who-cell` / `.net-line` markup classes are emitted by
+   ReportBars + ReportsPage as plain class strings, so these selectors are :global() (a CSS-module
+   local class would not reach them) — mirroring HistoryPage.module.css / BalancesPage.module.css. NO
+   token redefinition and NO core design-system class override; only the screen-local layout vocabulary. */
+
+.reportsShell {
+  width: 100%;
+}
+
+/* segmented tab control — full-width on this screen */
+.segWrap {
+  margin-bottom: var(--sp-6);
+}
+.fullSeg {
+  display: flex;
+  width: 100%;
+}
+.fullSeg :global(button) {
+  flex: 1;
+}
+
+.panel {
+  display: block;
+}
+
+/* card section header (chart card / table card) */
+:global(.card-head) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-5) var(--sp-5) var(--sp-3);
+}
+:global(.card-head) h2 {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+:global(.card-head) :global(.ch-meta) {
+  font-size: 13px;
+  color: var(--fg-subtle);
+  font-weight: 600;
+}
+
+/* chart: horizontal bars, one light source, coral accent for the leader */
+:global(.chart) {
+  padding: var(--sp-1) var(--sp-5) var(--sp-5);
+}
+:global(.bar-row) {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+  padding: var(--sp-3) 0;
+}
+:global(.bar-row) + :global(.bar-row) {
+  border-top: 1px solid var(--border);
+}
+:global(.bar-top) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+:global(.bar-label) {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+:global(.bar-amt) {
+  font-size: 14px;
+}
+:global(.bar-track) {
+  height: 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-sunken);
+  box-shadow: inset 0 1px 2px oklch(22% 0.011 48 / 0.05);
+  overflow: hidden;
+}
+:global(.bar-fill) {
+  height: 100%;
+  border-radius: var(--r-sm);
+  background: var(--border-strong);
+  transform-origin: left center;
+  /* --v is the PRESENTATION width fraction (reportScale.barFraction); default 0. */
+  transform: scaleX(var(--v, 0));
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+:global(.bar-row.lead) :global(.bar-fill) {
+  background: var(--accent);
+}
+:global(.bar-row.lead) :global(.bar-amt) {
+  color: var(--accent-hover);
+}
+:global(.bar-row.zero) :global(.bar-fill) {
+  background: var(--border);
+}
+:global(.bar-meta) {
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+:global(.bar-meta) b {
+  color: var(--fg-muted);
+  font-weight: 700;
+}
+
+/* aligned table (categories / payers) */
+:global(.rep-table) {
+  width: 100%;
+  border-collapse: collapse;
+}
+:global(.rep-table) th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+  padding: 0 var(--sp-5) var(--sp-2);
+}
+:global(.rep-table) th:global(.num),
+:global(.rep-table) td:global(.num) {
+  text-align: right;
+}
+:global(.rep-table) td {
+  padding: var(--sp-3) var(--sp-5);
+  font-size: 15px;
+  vertical-align: middle;
+}
+:global(.rep-table) tbody tr + tr td {
+  border-top: 1px solid var(--border);
+}
+:global(.rep-table) :global(.swatch) {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: var(--sp-2);
+  vertical-align: middle;
+  background: var(--border-strong);
+  flex-shrink: 0;
+}
+:global(.rep-table) tr:global(.lead) :global(.swatch) {
+  background: var(--accent);
+}
+:global(.rep-table) tr:global(.zero) :global(.swatch) {
+  background: var(--border);
+}
+:global(.rep-table) :global(.cat-name) {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+}
+:global(.rep-table) :global(.cat-name) :global(.cn-sub) {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  margin-left: 6px;
+}
+:global(.rep-table) :global(.money) {
+  font-size: 15px;
+}
+
+/* person cell: avatar + name + settle hint */
+:global(.who-cell) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+:global(.who-cell) :global(.avatar) {
+  width: 34px;
+  height: 34px;
+  font-size: 12px;
+}
+:global(.who-cell) :global(.wc-name) {
+  font-weight: 600;
+}
+:global(.who-cell) :global(.wc-sub) {
+  display: block;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  font-weight: 400;
+}
+:global(.net-line) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+:global(.net-line) :global(.status) {
+  white-space: nowrap;
+}
+:global(.net-line) :global(.status) :global(.money) {
+  font-size: 14px;
+}
+:global(.net-line) :global(.status) :global(.money) :global(.cur),
+:global(.net-line) :global(.status) :global(.money) :global(.minor) {
+  color: inherit;
+  opacity: 0.78;
+}
+
+/* the per-payer explainer note under the table */
+.pplNote {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  margin-top: var(--sp-3);
+  padding: 0 var(--sp-5) var(--sp-5);
+  line-height: 1.5;
+}
+
+/* screen-local card flavors (overflow clip so the chart bars never bleed the radius) */
+.catCard,
+.pplCard,
+.tableCard {
+  overflow: hidden;
+}
+
+/* empty / error helpers */
+.stateCentered {
+  max-width: 520px;
+  margin-inline: auto;
+  padding: var(--sp-6) var(--sp-4) 0;
+}
+.emptyCard {
+  padding: var(--sp-2);
+}
+.errorAlt {
+  padding-top: var(--sp-5);
+}
+
+/* loading skeleton padding/lines */
+.skPad {
+  padding: var(--sp-5);
+}
+.skLine {
+  margin-bottom: var(--sp-4);
+}
+
+/* ============ DESKTOP ============ */
+@media (min-width: 1024px) {
+  /* by-category: chart card + table card SIDE BY SIDE, equal-height */
+  .panel :global(.dash-2col.even) {
+    align-items: stretch;
+  }
+  .catCard,
+  .tableCard {
+    display: flex;
+    flex-direction: column;
+  }
+  .tableCard :global(.rep-table) {
+    flex: 1;
+  }
+  /* person table breathes wider */
+  .pplCard :global(.rep-table) td {
+    padding: var(--sp-4) var(--sp-6);
+  }
+  .pplCard :global(.rep-table) th {
+    padding: var(--sp-2) var(--sp-6);
+  }
+  :global(.card-head) {
+    padding: var(--sp-6) var(--sp-6) var(--sp-3);
+  }
+  :global(.chart) {
+    padding: var(--sp-1) var(--sp-6) var(--sp-6);
+  }
+}
+
+/* honor reduced motion — freeze the bar-fill grow */
+@media (prefers-reduced-motion: reduce) {
+  :global(.bar-fill) {
+    transition: none;
+  }
+}
