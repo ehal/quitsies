@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T13:38:05.018Z"
-last_activity: 2026-05-31 -- Phase 5 planning complete
+last_updated: "2026-05-31T13:57:36.301Z"
+last_activity: 2026-05-31
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 28
-  completed_plans: 17
-  percent: 61
+  completed_plans: 18
+  percent: 64
 ---
 
 # Project State
@@ -20,16 +20,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-05-30)
 
 **Core value:** Accurately answer "who owes whom, and how much" for a group's shared trip spending — with correct partial participation, alcohol sub-splits, and multi-payer expenses — provably correct and tamper-evident.
-**Current focus:** Phase 04 — receipt-photo-upload
+**Current focus:** Phase 5 — Responsive React Web App
 
 ## Current Position
 
-Phase: 04 (receipt-photo-upload) — EXECUTING
-Plan: 3 of 3
+Phase: 5 (Responsive React Web App) — EXECUTING
+Plan: 2 of 12
 Status: Ready to execute
-Last activity: 2026-05-31 -- Phase 5 planning complete
+Last activity: 2026-05-31
 
-Progress: [██████████] 100%
+Progress: [██████░░░░] 64%
 
 ## Performance Metrics
 
@@ -68,6 +68,7 @@ Progress: [██████████] 100%
 | Phase 04 P04-01 | 15min | 3 tasks | 7 files |
 | Phase 04 P04-02 | 27min | 2 tasks | 2 files |
 | Phase 04 P04-03 | 44min | 3 tasks | 4 files |
+| Phase Phase 05 P05-01 | 11min | 3 tasks tasks | 16 files files |
 
 ## Accumulated Context
 
@@ -121,6 +122,8 @@ Recent decisions affecting current work:
 - [Phase 04]: [04-02]: attach_receipt mirrors create_settlement (atomic persist + create audit, server-generated filename); detach_receipt reuses the Phase-2 disable() primitive verbatim (re-detach guard -> ALREADY_DISABLED 409, blank reason -> REASON_REQUIRED) — the 04-01 trip property makes _trip_of(receipt) resolve unchanged. ReceiptReadSerializer.get_url returns reverse('receipt-detail', ...) (auth-gated endpoint, never obj.file.url) — the route name 'receipt-detail' is the load-bearing contract Wave 3 MUST honor. Endpoint-driven receipt tests stay RED until 04-03 wires the views/urls
 - [Phase 04]: 04-03: ReceiptUploadView + ReceiptDetailView are THIN APIViews over the 04-02 service (multipart upload resolves the expense membership-scoped -> 404; serve streams via FileResponse over the ACTIVE manager, detach uses all_objects so a re-detach 409s) — no engine import, _conflict_or_reraise reused; routes named receipt-upload/receipt-detail (the latter load-bearing for the serializer reverse())
 - [Phase 04]: 04-03: docker-compose media volume mounts at /app/backend/media (the container MEDIA_ROOT = BASE_DIR/media under WORKDIR /app/backend), not /app/media; both receipt views are IsAuthenticated-only (the membership-scoped queryset is the IDOR guard, 404 not 403); full suite 435/435 green, both import-linter contracts KEPT, OpenAPI schema generates; RCPT-01/02 now observable, phase 04 complete (Docker volume-persistence is the lone deferred HUMAN-UAT)
+- [Phase Phase 05]: 05-01: SD pipeline emits literal token values (outputReferences:false + tbp/consumed filter); generated tokens.css :root reproduces design-system.css L21-73 exactly (51/51 vars) and is committed byte-stable; build input is frontend/tokens.build.json (never design/tokens.json).
+- [Phase Phase 05]: 05-01: frontend/ pinned to RESEARCH stack (TS 5.x not create-vite's 6.0, eslint dropped); main.tsx imports tokens.css before design-system.css; Vitest = vitest run (jsdom+globals), setup at src/test/setup.ts (minimal jest-dom now, MSW in 05-03).
 
 ### Pending Todos
 
@@ -147,6 +150,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T11:45:42.437Z
+Last session: 2026-05-31T13:57:20.655Z
 Stopped at: Completed 04-03-PLAN.md (receipt views + routes + media volume) — Phase 04 complete, ready for HUMAN-UAT
 Resume file: None

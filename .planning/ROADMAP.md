@@ -164,7 +164,7 @@ Plans:
 
 **Wave 1** *(foundation: scaffold + Style Dictionary token pipeline)*
 
-- [ ] 05-01-PLAN.md — Vite+React 19+TS scaffold + pinned installs + dev proxy + Vitest harness; Style Dictionary pipeline (reconciled tokens.build.json → name/tbp-flat transform → committed tokens.css) + ported design-system.css (:root stripped) + token-parity test
+- [x] 05-01-PLAN.md — Vite+React 19+TS scaffold + pinned installs + dev proxy + Vitest harness; Style Dictionary pipeline (reconciled tokens.build.json → name/tbp-flat transform → committed tokens.css) + ported design-system.css (:root stripped) + token-parity test
 
 **Wave 2** *(blocked on 05-01; parallel — disjoint files)*
 
@@ -205,7 +205,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
-| 5. Responsive React Web App | 0/12 | Planned | - |
+| 5. Responsive React Web App | 1/12 | In Progress|  |
 
 ---
 *Roadmap created: 2026-05-30*
