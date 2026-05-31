@@ -55,8 +55,17 @@ export function ReceiptPanel({ expenseId, tripId, receipt }: ReceiptPanelProps) 
     if (file) upload.mutate(file);
   }
 
+  // The effective receipt (WR-07): prefer the server-threaded `receipt` prop, but when it is still
+  // null (the GET-detail contract carries no receipt id yet — FOLLOW-UP-1), fall back to the
+  // ReceiptReadT the upload mutation JUST returned. uploadReceipt() returns the server's OWN parsed
+  // ReceiptRead (id/status/url/uploaded_by) — this is NOT a client-constructed receipt, it is the
+  // server's response retained in mutation state. Without this, a successful upload snapped back to
+  // the NONE ("attach") state because the refetched bare row carries no receipt, falsely suggesting
+  // the upload failed. The prop wins once the backend threads it through.
+  const effectiveReceipt: ReceiptReadT | null = receipt ?? upload.data ?? null;
+
   // The serve URL is ALWAYS the auth-gated endpoint — never a raw media path.
-  const src = receipt ? receiptUrl(receipt.id) : null;
+  const src = effectiveReceipt ? receiptUrl(effectiveReceipt.id) : null;
 
   return (
     <section className="card card-pad receipt-panel">

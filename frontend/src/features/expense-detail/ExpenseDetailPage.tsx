@@ -263,7 +263,10 @@ function DetailBody({
           )}
         </section>
 
-        {/* receipt — the detail contract carries no receipt id yet (FOLLOW-UP); offer attach */}
+        {/* receipt — the GET-detail contract carries no receipt id yet (FOLLOW-UP-1), so we pass
+            receipt={null}; the panel itself surfaces a just-uploaded receipt from its mutation
+            state (WR-07), so a successful attach shows the thumbnail instead of snapping back to
+            the empty state. Thread the real receipt here once the backend exposes it. */}
         <ReceiptPanel expenseId={expenseId} tripId={tripId} receipt={null} />
       </div>
 
