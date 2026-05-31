@@ -1,0 +1,79 @@
+// reportScale.test.ts — RED-first executable spec for the reports chart's PRESENTATION bar scale.
+//
+// The real GET /api/trips/:id/reports/ returns by_category:[{category,name,total}] + by_payer:[{payer,total}]
+// with NO server-provided pct / count / grand-total and NO bar fraction (05-RESEARCH §"reports" + Open
+// Q#1; 05-PATTERNS §"Reports DTO"; FOLLOW-UP-2). The design's ReportChart wants a 0..1 width per bar, so
+// the SPA derives a VISUAL SCALE `Number(total)/Number(maxTotal)` — explicitly a display ratio, NOT a
+// currency/owed-amount computation: it produces a unitless width fraction, never a money value.
+//
+// These tests pin that the scale module:
+//   - barFraction returns the correct 0..1 ratio (mid → its share of the max; the max itself → 1; a 0 → 0)
+//   - guards the all-zero denominator (maxTotal === "0…") → 0 (never NaN / Infinity)
+//   - maxTotalOf SELECTS the largest total STRING by numeric comparison — it returns a row's OWN string,
+//     never a computed sum (no money is added together anywhere)
+//   - neither function emits a money value (outputs are a number ratio + a selected string)
+
+import { describe, expect, it } from "vitest";
+
+import { barFraction, maxTotalOf } from "./reportScale";
+
+describe("reportScale.barFraction — a presentation (display) ratio, not money math", () => {
+  it("returns the max value's share as 1 (the longest bar)", () => {
+    expect(barFraction("240.00", "240.00")).toBe(1);
+  });
+
+  it("returns a mid value's correct 0..1 ratio against the max", () => {
+    // 120 / 240 = 0.5 — a unitless width fraction (no currency in/out).
+    expect(barFraction("120.00", "240.00")).toBeCloseTo(0.5, 10);
+    // 186.40 / 240.00 = 0.776666… (the design's ≈.777 illustrative value).
+    expect(barFraction("186.40", "240.00")).toBeCloseTo(0.7766666, 5);
+  });
+
+  it("returns 0 for a €0.00 (comped) row — a calm empty bar, not an error", () => {
+    expect(barFraction("0.00", "240.00")).toBe(0);
+  });
+
+  it("returns 0 when the max is zero (all-zero dataset) — guards NaN/Infinity", () => {
+    expect(barFraction("0.00", "0.00")).toBe(0);
+    expect(barFraction("0", "0")).toBe(0);
+  });
+
+  it("clamps to the 0..1 range (a defensive presentation guard)", () => {
+    // Even if a value somehow exceeds the chosen max, the WIDTH never exceeds 1.
+    expect(barFraction("500.00", "240.00")).toBe(1);
+    // A negative magnitude never produces a negative width.
+    expect(barFraction("-10.00", "240.00")).toBe(0);
+  });
+
+  it("produces a number ratio, never a money string/value", () => {
+    const v = barFraction("23.80", "240.00");
+    expect(typeof v).toBe("number");
+    expect(v).toBeGreaterThan(0);
+    expect(v).toBeLessThan(1);
+  });
+});
+
+describe("reportScale.maxTotalOf — selects the largest total STRING (never a sum)", () => {
+  it("returns the largest total as the row's own string (the denominator)", () => {
+    const rows = [{ total: "186.40" }, { total: "23.80" }, { total: "240.00" }];
+    const max = maxTotalOf(rows);
+    // It must be one of the input strings — proves a SELECT, not a computed aggregate.
+    expect(rows.map((r) => r.total)).toContain(max);
+    expect(max).toBe("240.00");
+  });
+
+  it("is NOT a sum of the totals (would be client money math)", () => {
+    const rows = [{ total: "10.00" }, { total: "20.00" }, { total: "30.00" }];
+    // The sum (60.00) must never be returned — only the max string (30.00).
+    expect(maxTotalOf(rows)).toBe("30.00");
+    expect(maxTotalOf(rows)).not.toBe("60.00");
+  });
+
+  it("returns the all-zero string when every row is €0.00 (drives the barFraction guard)", () => {
+    expect(maxTotalOf([{ total: "0.00" }, { total: "0.00" }])).toBe("0.00");
+  });
+
+  it("returns a safe '0' for an empty dataset (no rows to select from)", () => {
+    expect(barFraction("0.00", maxTotalOf([]))).toBe(0);
+  });
+});
