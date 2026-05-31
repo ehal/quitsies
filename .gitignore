@@ -27,6 +27,11 @@ dist/
 # Django local artifacts
 backend/db.sqlite3
 backend/staticfiles/
+# Private receipt media (Phase 4) — MEDIA_ROOT/RECEIPTS_ROOT is private storage; locally it
+# fills with files when a test exercises the real FS backend (most use InMemoryStorage). Never
+# commit user receipt photos (private media; T-04 trust boundary). In Docker it lives on the
+# named `media` volume, not in the repo.
+backend/media/
 
 # Virtual environments
 .venv/
