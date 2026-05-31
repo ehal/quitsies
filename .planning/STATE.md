@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T19:48:44.484Z"
+last_updated: "2026-05-31T20:08:02.118Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 33
-  completed_plans: 30
+  completed_plans: 31
   percent: 83
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 6 (Close v1 gaps: expense-detail enrichment (HIST-02/RCPT-02) + categories endpoint (EXP-01/03)) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Ready to execute
 Last activity: 2026-05-31
 
-Progress: [█████████░] 91%
+Progress: [█████████░] 94%
 
 ## Performance Metrics
 
@@ -82,6 +82,7 @@ Progress: [█████████░] 91%
 | Phase 05 P11 | 9min | 2 tasks | 6 files |
 | Phase 05 P12 | 19min | 3 tasks | 11 files |
 | Phase 06 P06-01 | 6min | 2 tasks | 3 files |
+| Phase 06 P06-03 | 13min | 2 tasks tasks | 4 files files |
 
 ## Accumulated Context
 
@@ -165,6 +166,7 @@ Recent decisions affecting current work:
 - [Phase 05]: [05-12]: a11y.sweep.test.tsx is a static phase gate — matches USAGE not prose (.scrollIntoView( call / dangerouslySetInnerHTML= prop) and self-excludes, so screens may document the ban; codebase has ZERO real offenders (T-05-39/40). states.test.tsx proves the 6 cross-cutting readings are distinct. docker-compose frontend service is APPEND-ONLY (19 ins/0 del; web/db/volumes untouched); full image smoke deferred HUMAN-UAT (UAT-2), docker compose config validates.
 - [Phase ?]: [06-01]: Surfaced food/alcohol components on ExpenseBreakdown via Option-B recompute (re-resolve _resolve_alcohol_component in compute_expense_breakdown, engine to engine import) — split_expense byte-identical, domain 100% coverage held, both import-linter contracts KEPT. Service (Plan 02) only from_minor to str-serializes; no alcohol aggregation outside domain.split.
 - [Phase ?]: [06-01]: New frozen-DTO component fields are integer minor units defaulted to 0 (slots+defaults valid on Py 3.11.9) — money stays int at the engine layer; stringification (CC-38) is the service boundary's job, never the engine's.
+- [Phase ?]: [06-03]: GET /api/categories/?trip= is a ReadOnlyModelViewSet on the flat router scoped by ?trip= AND trip__memberships__user (list-IDOR); missing ?trip= -> [] (none()), writes auto-405, unauth 401. Placed in apps.expenses though Category lives in apps.trips. Both import-linter contracts KEPT (no engine import).
 
 ### Pending Todos
 
@@ -191,6 +193,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T19:48:01.296Z
+Last session: 2026-05-31T20:07:54.680Z
 Stopped at: Completed 05-12-PLAN.md (integration close: routes wiring + cross-cutting states + a11y sweep + frontend docker)
 Resume file: None

@@ -205,7 +205,7 @@ Plans:
 **Wave 1** *(parallel — disjoint files: engine vs categories endpoint)*
 
 - [x] 06-01-PLAN.md — Engine: surface the already-computed food/alcohol components on `ExpenseBreakdown` (recompute via the engine-internal `_resolve_alcohol_component`; `split_expense` byte-identical) + exact-equality property (HIST-02)
-- [ ] 06-03-PLAN.md — Categories endpoint: read-only `CategoryViewSet` (`?trip=` + membership scoped, `[]`/405/401) on the flat router + IDOR test matrix (EXP-01/EXP-03)
+- [x] 06-03-PLAN.md — Categories endpoint: read-only `CategoryViewSet` (`?trip=` + membership scoped, `[]`/405/401) on the flat router + IDOR test matrix (EXP-01/EXP-03)
 
 **Wave 2** *(blocked on 06-01 — needs the engine component fields)*
 
@@ -231,7 +231,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
 | 5. Responsive React Web App | 12/12 | Complete    | 2026-05-31 |
-| 6. Close v1 gaps (HIST-02/RCPT-02, EXP-01/03) | 1/5 | In Progress|  |
+| 6. Close v1 gaps (HIST-02/RCPT-02, EXP-01/03) | 2/5 | In Progress|  |
 
 ---
 *Roadmap created: 2026-05-30*
