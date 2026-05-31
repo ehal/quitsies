@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-last_updated: "2026-05-31T10:56:24.240Z"
+status: verifying
+last_updated: "2026-05-31T11:45:42.454Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 5
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 16
-  completed_plans: 16
-  percent: 60
+  completed_plans: 17
+  percent: 80
 ---
 
 # Project State
@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 
 Phase: 04 (receipt-photo-upload) — EXECUTING
 Plan: 3 of 3
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-05-31
 
 Progress: [██████████] 100%
@@ -67,6 +67,7 @@ Progress: [██████████] 100%
 | Phase 3 P03-04 | 39min | 3 tasks | 9 files |
 | Phase 04 P04-01 | 15min | 3 tasks | 7 files |
 | Phase 04 P04-02 | 27min | 2 tasks | 2 files |
+| Phase 04 P04-03 | 44min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -118,6 +119,8 @@ Recent decisions affecting current work:
 - [Phase 04]: [04-01]: 16-test RCPT-01/02 + security matrix written RED first (Nyquist) as the executable spec; DATA_UPLOAD_MAX_MEMORY_SIZE raised to 11 MB so the Wave-2 10 MB service cap is the binding limit (clean RECEIPT_TOO_LARGE 400)
 - [Phase 04]: [04-02]: sanitize_image is THE authoritative image gate (size cap -> verify -> sniff Image.format against {JPEG,PNG,WEBP} -> load() bomb-guard -> EXIF-strip by re-encode) returning (clean_bytes, fmt) so attach_receipt derives the storage name from the SNIFFED format (client filename never trusted, T-04-08); the three RECEIPT_* codes are SERVICE constants (not domain/errors.py), raised as DomainValidationError so the global handler maps them to a uniform 400
 - [Phase 04]: [04-02]: attach_receipt mirrors create_settlement (atomic persist + create audit, server-generated filename); detach_receipt reuses the Phase-2 disable() primitive verbatim (re-detach guard -> ALREADY_DISABLED 409, blank reason -> REASON_REQUIRED) — the 04-01 trip property makes _trip_of(receipt) resolve unchanged. ReceiptReadSerializer.get_url returns reverse('receipt-detail', ...) (auth-gated endpoint, never obj.file.url) — the route name 'receipt-detail' is the load-bearing contract Wave 3 MUST honor. Endpoint-driven receipt tests stay RED until 04-03 wires the views/urls
+- [Phase 04]: 04-03: ReceiptUploadView + ReceiptDetailView are THIN APIViews over the 04-02 service (multipart upload resolves the expense membership-scoped -> 404; serve streams via FileResponse over the ACTIVE manager, detach uses all_objects so a re-detach 409s) — no engine import, _conflict_or_reraise reused; routes named receipt-upload/receipt-detail (the latter load-bearing for the serializer reverse())
+- [Phase 04]: 04-03: docker-compose media volume mounts at /app/backend/media (the container MEDIA_ROOT = BASE_DIR/media under WORKDIR /app/backend), not /app/media; both receipt views are IsAuthenticated-only (the membership-scoped queryset is the IDOR guard, 404 not 403); full suite 435/435 green, both import-linter contracts KEPT, OpenAPI schema generates; RCPT-01/02 now observable, phase 04 complete (Docker volume-persistence is the lone deferred HUMAN-UAT)
 
 ### Pending Todos
 
@@ -144,6 +147,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T10:56:00.281Z
-Stopped at: Completed 04-02-PLAN.md (receipt service + serializers)
+Last session: 2026-05-31T11:45:42.437Z
+Stopped at: Completed 04-03-PLAN.md (receipt views + routes + media volume) — Phase 04 complete, ready for HUMAN-UAT
 Resume file: None

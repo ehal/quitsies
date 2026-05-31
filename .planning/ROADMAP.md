@@ -28,7 +28,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Calculation Domain Engine** - Pure, Django-free money engine proven against every CORNER-CASES.md fixture and the INV-1..INV-8 invariants (completed 2026-05-30)
 - [x] **Phase 2: Persistence, Accounts & Audit Foundation** - Django models, accounts/auth, trips, payer overlay, append-only audit log, soft-delete, Docker (completed 2026-05-30)
 - [x] **Phase 3: Expense Service Layer & REST API** - ORM⇄engine service layer, guided expense entry, recomputed balances, history, soft-delete, reports (completed 2026-05-31)
-- [ ] **Phase 4: Receipt Photo Upload** - Optional auth-gated receipt attachment per expense
+- [x] **Phase 4: Receipt Photo Upload** - Optional auth-gated receipt attachment per expense (completed 2026-05-31)
 - [ ] **Phase 5: Responsive React Web App** - First user-facing surface built on Open Design tokens; guided entry, history, balances, reports
 
 ## Phase Details
@@ -146,7 +146,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 04-03-PLAN.md — Thin upload/serve views + routes + docker-compose media volume; turns the matrix green
+- [x] 04-03-PLAN.md — Thin upload/serve views + routes + docker-compose media volume; turns the matrix green
 
 ### Phase 5: Responsive React Web App
 
@@ -173,7 +173,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
-| 4. Receipt Photo Upload | 2/3 | In Progress|  |
+| 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
 
 ---
