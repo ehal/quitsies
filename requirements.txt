@@ -13,3 +13,4 @@ django-cors-headers~=4.9
 drf-spectacular~=0.28
 whitenoise~=6.12
 gunicorn~=23.0
+Pillow~=12.2

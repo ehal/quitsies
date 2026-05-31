@@ -203,4 +203,28 @@ STORAGES = {
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
 
+# --------------------------------------------------------------------------- #
+# Media — receipt photos (Phase 4). PRIVATE storage, NO public URL.
+# --------------------------------------------------------------------------- #
+MEDIA_ROOT = BASE_DIR / "media"  # PRIVATE root — NOT mapped to any public URL.
+RECEIPTS_ROOT = MEDIA_ROOT / "receipts"
+# NB: NO public MEDIA_URL route is set (no ``static(MEDIA_URL, ...)`` anywhere); whitenoise
+# serves STATIC_ROOT only. The auth-gated ReceiptDetailView (Wave 3) is the ONLY read path —
+# a public media URL would bypass the trip-membership check (RESEARCH §Pattern 3 / Anti-Pattern).
+
+# Receipt storage alias — bound to the FileField via a callable in models.py so the alias
+# re-resolves per access (honors @override_settings(InMemoryStorage) in tests, Pitfall 3).
+# v2 swaps BACKEND to "storages.backends.s3.S3Storage" (django-storages) — model/endpoints
+# unchanged (django-storages is intentionally NOT installed for v1, RESEARCH A1).
+STORAGES["receipts"] = {
+    "BACKEND": "django.core.files.storage.FileSystemStorage",
+    "OPTIONS": {"location": str(RECEIPTS_ROOT)},
+}
+
+# Raise above the 2.5 MB default so the SERVICE-level 10 MB cap (Wave 2) is the binding limit
+# and produces a clean RECEIPT_TOO_LARGE 400 — not an opaque Django RequestDataTooBig
+# (Pitfall 2). FILE_UPLOAD_MAX_MEMORY_SIZE stays at its default so large files spill to a temp
+# file (desirable — they never buffer wholly in RAM).
+DATA_UPLOAD_MAX_MEMORY_SIZE = 11 * 1024 * 1024
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
