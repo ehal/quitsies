@@ -59,6 +59,15 @@ from .models import (
     ReceiptPhoto,
     Settlement,
 )
+from .serializers import ReceiptReadSerializer
+
+# ``ReceiptReadSerializer`` is the SINGLE source of the receipt wire-shape ({id, expense, url,
+# status, uploaded_by, created_at}) — including the load-bearing ``url = reverse("receipt-detail")``
+# (auth-gated, never a raw storage path). It is imported at MODULE scope (not function-local)
+# because ``serializers.py`` provably does NOT import ``services.py`` (its imports are django/drf/
+# apps.trips.models/domain.errors/.models only) — so no import cycle exists. ``_serialize_expense_result``
+# emits ``ReceiptReadSerializer(active_receipt).data`` for the ACTIVE receipt so the frontend
+# ``ReceiptRead`` zod schema + ``ReceiptPanel`` consume it verbatim (zero adapter).
 
 #: re-disable of an already-disabled expense (the view maps this to 409 — CC-71). ``disable()``
 #: itself does NOT guard, so the service guards before calling it.
@@ -207,10 +216,34 @@ def _serialize_expense_result(expense) -> dict:
     replay. A client that caches the 201 body MUST treat ``balances`` as a live, possibly-changed
     view — only ``expense`` + ``breakdown`` are guaranteed byte-stable across a same-key/same-payload
     replay. Money is serialized as exact decimal strings (CC-38).
+
+    ENRICHED DETAIL (HIST-02 / RCPT-02 -- Plan 06-02): the shape additionally carries everything the
+    expense-detail screen needs, all derived from the SAME ``expense`` + its stored children (zod
+    strips unknown keys, so this growth is non-breaking for older callers):
+
+    * ``breakdown.food_component`` / ``breakdown.alcohol_component`` -- the two integer-minor-unit
+      component fields the engine now surfaces on ``ExpenseBreakdown`` (Plan 06-01), serialized as
+      exact decimal STRINGS via ``from_minor`` (CC-38). They are NESTED inside ``breakdown`` so the
+      frontend ``SharesTable`` reads them off ``result.breakdown``. NO alcohol aggregation happens
+      here -- the components come straight off ``breakdown`` (single-source-of-truth: the engine is
+      the ONLY place the food/alcohol split is computed -- Pitfall 5 / Don't-Hand-Roll).
+    * ``participations`` / ``payments`` / ``alcohol_lines`` -- the who-ate/drank/paid INPUT rows,
+      ECHOED from the stored ``Participation`` / ``Payment`` / ``AlcoholLine`` children (NEVER
+      inferred from the post-split shares -- Pitfall 5: a comped eater has share 0 but ``ate=True``).
+      Money/qty are decimal STRINGS (CC-38 / CC-47b -- never a float or JSON number).
+    * ``receipt`` -- the FULL ``ReceiptReadSerializer(active_receipt).data`` shape for the ACTIVE
+      receipt (the first row off the ``objects`` ACTIVE-only manager via ``related_name="receipts"``),
+      or ``None`` when there is no active receipt. It is ``None`` at create time (no receipt yet),
+      populated after ``attach_receipt``, and ``None`` again after ``detach_receipt`` (a detached/
+      soft-deleted receipt drops out of the ACTIVE manager). The ``url`` inside it is the auth-gated
+      ``reverse("receipt-detail")`` endpoint (never a raw storage/media-root path -- T-06-11).
     """
     exponent = _exponent_for(expense.trip)
     e = _build_expense_input(expense, exponent)
     breakdown = compute_expense_breakdown(e, _overlay_from_snapshot(expense.overlay_snapshot))
+    # The ACTIVE receipt only: ``ReceiptPhoto.objects`` (the SoftDeleteModel ACTIVE-only manager)
+    # via ``related_name="receipts"`` -> a detached (soft-deleted) receipt is invisible here -> None.
+    active_receipt = expense.receipts.first()
     return {
         "expense": {
             "id": expense.id,
@@ -220,7 +253,29 @@ def _serialize_expense_result(expense) -> dict:
             "total": str(expense.total),
             "status": expense.status,
         },
-        "breakdown": _serialize_breakdown(breakdown, exponent),
+        "breakdown": {
+            # The existing 3 lists (per_individual / per_payer_charge / per_payer_balance) ...
+            **_serialize_breakdown(breakdown, exponent),
+            # ... PLUS the two component fields off the engine breakdown (Plan 06-01), as STRINGS
+            #     (CC-38). NO alcohol math here -- these come straight off ``breakdown`` (Pitfall 5).
+            "food_component": str(from_minor(breakdown.food_component, exponent)),
+            "alcohol_component": str(from_minor(breakdown.alcohol_component, exponent)),
+        },
+        # Echo the STORED input rows (NEVER derived from shares -- Pitfall 5). Money/qty -> str.
+        "participations": [
+            {"person": p.person_id, "ate": p.ate, "drank": p.drank}
+            for p in expense.participations.all()
+        ],
+        "payments": [
+            {"payer": pay.payer_id, "amount": str(pay.amount)}
+            for pay in expense.payments.all()
+        ],
+        "alcohol_lines": [
+            {"kind": ln.kind, "unit_price": str(ln.unit_price), "qty": str(ln.qty)}
+            for ln in expense.alcohol_lines.all()
+        ],
+        # FULL ReceiptRead shape (auth-gated url) for the ACTIVE receipt, or None.
+        "receipt": ReceiptReadSerializer(active_receipt).data if active_receipt else None,
         "balances": compute_trip_balances(expense.trip),
     }
 
