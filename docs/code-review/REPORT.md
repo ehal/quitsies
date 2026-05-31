@@ -228,4 +228,29 @@ Mobile viewport (666×411). Re-built `web` + `frontend` images so the running ap
   engine KEPT`.
 - **Docker:** `web` + `frontend` images rebuilt and serving; migrations applied cleanly.
 
-> Round-2 review (audit of the fix commits) results are appended below once complete.
+---
+
+## 8. Round-2 review — audit of the fixes ("until clean")
+
+A second multi-agent review (5 reviewers + adversarial verification) audited the round-1 fix
+commits specifically for **correctness of the fixes, regressions, and incompleteness**. Result:
+
+**20 findings, 0 real defects.** Every fix was independently confirmed correct:
+
+- **MON-1** — verified symmetric to the charge roll-up; conserves money (`Σ == 0`) in all cases
+  (single/multi payer, dependent pays, identity overlay, non-participating payer); the flagged
+  identity case does **not** mis-credit. Regression tests assert the exact numbers.
+- **MON-2** — the `0 ≤ remainder ≤ n` bound is exactly right (no off-by-one); zero false rejections
+  of valid equal splits.
+- **TRIP-3** — post-wiring validation catches a chain in **both** orderings and does not
+  false-reject valid couples, nor interact badly with the TRIP-2 dependents check.
+- **TRIP-2 / TRIP-4 / AUDIT-1 / EXP-2 / EXP-3 / EXP-5 / AUTH-4 / CSRF seed / CSRF_TRUSTED_ORIGINS /
+  HSTS / FEAT-1 / FEAT-2 / settlements-cache / nav / Segmented / Sheet** — all verified correct.
+
+One **cosmetic** note (low/quality): the override registered the URL name `rest_user_details`
+twice. Resolved by dropping the explicit `name=` from the override (the library include keeps the
+canonical name; `reverse()` still resolves to the same `/api/auth/user/`, and request resolution
+still hits the CSRF-seeding override because it is matched first).
+
+**Conclusion: the branch is clean** — no outstanding correctness, security, or data-integrity
+defects from the review. Remaining items are the accepted/deferred LOW polish in §6.
