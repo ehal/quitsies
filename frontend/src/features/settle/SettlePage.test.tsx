@@ -1,0 +1,162 @@
+// SettlePage.test.tsx — proves the record-payment sheet's load-bearing contracts (RTL + MSW +
+// user-event), against the verbatim Greek-trip fixtures:
+//
+//   1. Prefill-from-edge: mounting /trips/:id/settle with router state { from: Толя, to: Женя,
+//      amt: "100.00" } pre-fills the «Кто платит»/«Кому» selects with the REAL payer ids and the
+//      amount input with the edge amount.
+//   2. Submit: the MSW handler receives POST /api/settlements/ with EXACTLY
+//      {trip, from_payer, to_payer, amount, date} and NO `note`; the success Toast «Платёж записан»
+//      fires; and BOTH ['balances', id] and ['history', id] are invalidated.
+//   3. from === to is blocked CLIENT-side (the same-payer refine) — no POST is issued.
+//
+// The page reads useActiveTrip() (persons + payerNodes + currency) — so each render wraps it in an
+// ActiveTripProvider mounted at the real /trips/:tripId/* layout route (it fetches trip + persons via
+// the shared MSW server). A fresh QueryClient per render isolates the cache; we spy on its
+// invalidateQueries to assert the precise post-success invalidation. The MemoryRouter seeds the
+// prefill router state and a /trips/:id/balances sentinel to observe the close-to-balances navigation.
+
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it, vi } from "vitest";
+
+import { server } from "../../test/handlers";
+import * as greek from "../../test/fixtures/greek-trip";
+import { ActiveTripProvider } from "../../app/ActiveTripProvider";
+import { SettlePage } from "./SettlePage";
+
+interface Prefill {
+  from?: number;
+  to?: number;
+  amt?: string;
+}
+
+function renderSettle(prefill: Prefill = { from: greek.PERSON_IDS.tolya, to: greek.PERSON_IDS.zhenya, amt: "100.00" }) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter
+        initialEntries={[{ pathname: `/trips/${greek.TRIP_ID}/settle`, state: prefill }]}
+      >
+        <Routes>
+          <Route
+            path="/trips/:tripId/*"
+            element={
+              <ActiveTripProvider>
+                <Routes>
+                  <Route path="settle" element={<SettlePage />} />
+                  <Route path="balances" element={<div>BALANCES HOME</div>} />
+                </Routes>
+              </ActiveTripProvider>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return { ...utils, invalidateSpy };
+}
+
+describe("SettlePage — prefill", () => {
+  it("pre-fills the from/to payer selects + amount from the balances edge (real payer ids)", async () => {
+    renderSettle();
+
+    // The «Кто платит» select is the debtor (Толя, id 13); «Кому» is the creditor (Женя, id 11).
+    const fromSel = (await screen.findByLabelText("Кто платит")) as HTMLSelectElement;
+    const toSel = screen.getByLabelText("Кому") as HTMLSelectElement;
+    await waitFor(() => expect(fromSel.value).toBe(String(greek.PERSON_IDS.tolya)));
+    expect(toSel.value).toBe(String(greek.PERSON_IDS.zhenya));
+
+    // The amount input carries the edge amount string verbatim.
+    const amount = screen.getByLabelText("Сумма") as HTMLInputElement;
+    expect(amount.value).toBe("100.00");
+
+    // The direction flow names the prefilled pair (presentation only).
+    expect(screen.getByText("платит")).toBeInTheDocument();
+    expect(screen.getByText("получает")).toBeInTheDocument();
+  });
+});
+
+describe("SettlePage — submit", () => {
+  it("POSTs {trip,from_payer,to_payer,amount,date} (NO note), toasts, and invalidates balances+history", async () => {
+    const user = userEvent.setup();
+    let captured: Record<string, unknown> | null = null;
+    server.use(
+      http.post("*/api/settlements/", async ({ request }) => {
+        captured = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(greek.settlements[0], { status: 201 });
+      }),
+    );
+
+    const { invalidateSpy } = renderSettle();
+    // Wait for the prefill to settle (selects populated from persons).
+    await waitFor(() =>
+      expect((screen.getByLabelText("Кто платит") as HTMLSelectElement).value).toBe(
+        String(greek.PERSON_IDS.tolya),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+
+    // The success toast fires…
+    expect(await screen.findByText("Платёж записан")).toBeInTheDocument();
+
+    // …the POST body is EXACTLY the real settlement shape (NO note).
+    await waitFor(() => expect(captured).not.toBeNull());
+    const body = captured as unknown as {
+      trip: number;
+      from_payer: number;
+      to_payer: number;
+      amount: string;
+      date: string;
+    };
+    expect(body.trip).toBe(greek.TRIP_ID);
+    expect(body.from_payer).toBe(greek.PERSON_IDS.tolya);
+    expect(body.to_payer).toBe(greek.PERSON_IDS.zhenya);
+    expect(body.amount).toBe("100.00");
+    expect(typeof body.date).toBe("string");
+    expect(body.date.length).toBeGreaterThan(0);
+    // No `note` (and no design-shaped fromPayerId/toPayerId) ever leaves the client.
+    const json = JSON.stringify(body);
+    expect(json).not.toMatch(/"note"|"fromPayerId"|"toPayerId"/);
+
+    // Both balances + history are invalidated (so the new netted edges + the transfer row re-fetch).
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["balances", greek.TRIP_ID] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["history", greek.TRIP_ID] });
+    });
+
+    // …then the sheet closes back to balances.
+    expect(await screen.findByText("BALANCES HOME")).toBeInTheDocument();
+  });
+
+  it("blocks a from === to attempt client-side (no POST is issued)", async () => {
+    const user = userEvent.setup();
+    let calls = 0;
+    server.use(
+      http.post("*/api/settlements/", () => {
+        calls += 1;
+        return HttpResponse.json(greek.settlements[0], { status: 201 });
+      }),
+    );
+
+    // Prefill BOTH ends as the same payer → the schema's from != to refine must reject on submit.
+    renderSettle({ from: greek.PERSON_IDS.tolya, to: greek.PERSON_IDS.tolya, amt: "50.00" });
+    await waitFor(() =>
+      expect((screen.getByLabelText("Кто платит") as HTMLSelectElement).value).toBe(
+        String(greek.PERSON_IDS.tolya),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+
+    // The client-side same-payer error surfaces and the request is NOT sent.
+    expect(
+      await screen.findByText("Плательщик и получатель должны отличаться"),
+    ).toBeInTheDocument();
+    expect(calls).toBe(0);
+  });
+});
