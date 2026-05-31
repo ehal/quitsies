@@ -135,10 +135,17 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. Storage is a `django-storages` FileField (local FS in v1) so the switch to an S3-compatible bucket is config-only, with no domain-layer changes.
 
 **Plans**: 3 plans
+Plans:
+**Wave 1**
 
-Plans:
 - [ ] 04-01-PLAN.md — Storage seam (settings) + Pillow pin + ReceiptPhoto model/migration + the full receipt test matrix (RED, Nyquist spec)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [ ] 04-02-PLAN.md — Service core (sanitize_image verify→sniff→bomb→EXIF-strip) + attach/detach + ReceiptUpload/ReceiptRead serializers
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
 - [ ] 04-03-PLAN.md — Thin upload/serve views + routes + docker-compose media volume; turns the matrix green
 
 ### Phase 5: Responsive React Web App
