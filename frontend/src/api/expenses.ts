@@ -1,12 +1,12 @@
 // expenses.ts — typed wrappers for the composite expense lifecycle.
 //
 // Real routes (backend/apps/expenses/{urls,views,serializers}.py, verified):
-//   POST   /api/expenses/            composite create -> {expense,breakdown,balances} (ExpenseResult)
+//   POST   /api/expenses/            composite create -> ExpenseDetail (the ENRICHED shape; CR-01)
 //                                    + an Idempotency-Key header (race-safe dedupe; replay => 200)
 //   GET    /api/expenses/?trip=:id   cursor history (active+disabled) -> Paginated(ExpenseRead)
 //   GET    /api/expenses/:id/        detail -> ExpenseDetail (the ENRICHED shape — components +
 //                                    participations/payments/alcohol_lines + receipt, Plan 06-02)
-//   PUT    /api/expenses/:id/        composite edit (audited full replace) -> ExpenseResult
+//   PUT    /api/expenses/:id/        composite edit (audited full replace) -> ExpenseDetail (CR-01)
 //   DELETE /api/expenses/:id/        soft-delete; body {reason} (required) -> 204
 //   POST   /api/expenses/:id/restore/  body {reason?} -> ExpenseRead
 //
@@ -17,8 +17,8 @@
 import { z } from "zod";
 
 import { api } from "./client";
-import { ExpenseDetail, ExpenseRead, ExpenseResult, Paginated } from "./dto";
-import type { ExpenseDetailT, ExpenseReadT, ExpenseResultT } from "./dto";
+import { ExpenseDetail, ExpenseRead, Paginated } from "./dto";
+import type { ExpenseDetailT, ExpenseReadT } from "./dto";
 
 /** The cursor page schema for the history feed (Paginated over ExpenseRead). */
 const ExpensePage = Paginated(ExpenseRead);
@@ -58,16 +58,20 @@ export interface ExpenseWriteBody {
 /**
  * POST /api/expenses/ — create the composite expense. `idempotencyKey` MUST be stable per submit
  * ATTEMPT (the caller holds it; see lib/idempotency) so a retry replays (200) instead of
- * duplicating. The server computes everything and returns {expense, breakdown, balances}.
+ * duplicating. The server computes everything and returns the ENRICHED _serialize_expense_result
+ * shape (Plans 06-02/06-03): {expense, breakdown(+food/alcohol components), participations,
+ * payments, alcohol_lines, receipt, balances}. Parsed through ExpenseDetail (NOT the narrow
+ * ExpenseResult, which zod-strips the enriched keys — CR-01) so the full payload survives the
+ * boundary for any caller that renders the detail straight off the create response.
  */
 export async function createExpense(
   body: ExpenseWriteBody,
   idempotencyKey: string,
-): Promise<ExpenseResultT> {
+): Promise<ExpenseDetailT> {
   const res = await api.post("/expenses/", body, {
     headers: { "Idempotency-Key": idempotencyKey },
   });
-  return ExpenseResult.parse(res.data);
+  return ExpenseDetail.parse(res.data);
 }
 
 /**
@@ -91,10 +95,14 @@ export async function getExpense(id: number): Promise<ExpenseDetailT> {
   return ExpenseDetail.parse(res.data);
 }
 
-/** PUT /api/expenses/:id/ — audited full-replace edit; returns the recomputed ExpenseResult. */
-export async function editExpense(id: number, body: ExpenseWriteBody): Promise<ExpenseResultT> {
+/**
+ * PUT /api/expenses/:id/ — audited full-replace edit; returns the recomputed ENRICHED detail.
+ * Parsed through ExpenseDetail (NOT ExpenseResult, which would strip participations/payments/
+ * alcohol_lines/receipt + the food/alcohol components — CR-01), matching the create path.
+ */
+export async function editExpense(id: number, body: ExpenseWriteBody): Promise<ExpenseDetailT> {
   const res = await api.put(`/expenses/${id}/`, body);
-  return ExpenseResult.parse(res.data);
+  return ExpenseDetail.parse(res.data);
 }
 
 /**

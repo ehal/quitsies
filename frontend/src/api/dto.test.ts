@@ -335,3 +335,38 @@ describe("dto — ExpenseDetail (enriched detail) parses the real shape, rejects
     expect(cats.find((c) => c.supports_alcohol)?.name).toBe("Еда"); // food supports the alcohol split
   });
 });
+
+// --------------------------------------------------------------------------- //
+// WR-01 / CR-01 regression: the create + edit API wrappers (api/expenses.ts) parse the backend's
+// ENRICHED _serialize_expense_result response through ExpenseDetail, NOT the narrow ExpenseResult.
+// These tests document the schema split that made CR-01 a real bug: ExpenseResult zod-STRIPS the
+// enriched keys (participations/payments/alcohol_lines/receipt + the breakdown components), so a
+// create/edit response parsed through it would silently lose them. ExpenseDetail is the superset
+// that PRESERVES them. greek.tavernaDetail is the exact enriched fixture the MSW create/edit
+// handlers return — so this guards the parse-schema choice in expenses.ts at the type+runtime level.
+// --------------------------------------------------------------------------- //
+describe("dto — create/edit responses MUST parse via ExpenseDetail, not the narrow ExpenseResult (CR-01/WR-01)", () => {
+  it("ExpenseResult STRIPS the enriched keys from an enriched payload (the CR-01 footgun)", () => {
+    // Parsing the enriched create/edit response through the narrow schema succeeds (the 3 breakdown
+    // lists + balances are a subset) but DROPS every enriched key — exactly the silent data loss.
+    const stripped = ExpenseResult.parse(greek.tavernaDetail);
+    expect("participations" in stripped).toBe(false);
+    expect("payments" in stripped).toBe(false);
+    expect("alcohol_lines" in stripped).toBe(false);
+    expect("receipt" in stripped).toBe(false);
+    // The breakdown components are stripped too (ExpenseResult's Breakdown has only the 3 lists).
+    expect("food_component" in stripped.breakdown).toBe(false);
+    expect("alcohol_component" in stripped.breakdown).toBe(false);
+  });
+
+  it("ExpenseDetail PRESERVES the enriched keys (the correct create/edit parse schema)", () => {
+    // ExpenseDetail is the schema api/expenses.ts createExpense + editExpense now parse through.
+    const full = ExpenseDetail.parse(greek.tavernaDetail);
+    expect(full.participations.length).toBeGreaterThan(0);
+    expect(full.payments.length).toBeGreaterThan(0);
+    expect(full.alcohol_lines.length).toBeGreaterThan(0);
+    expect(full.receipt).not.toBeUndefined();
+    expect(typeof full.breakdown.food_component).toBe("string");
+    expect(typeof full.breakdown.alcohol_component).toBe("string");
+  });
+});
