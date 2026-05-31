@@ -193,10 +193,20 @@ def _serialize_breakdown(breakdown, exponent: int) -> dict:
 def _serialize_expense_result(expense) -> dict:
     """Build the standard service return: ``{expense, breakdown, balances}``.
 
-    Used by BOTH the fresh-create path and the idempotency replay (Task 3), so a replay returns
-    the IDENTICAL shape as a fresh create (re-serializing the stored expense). ``balances`` are
-    ALWAYS recomputed live on read (recompute-on-read is the single source of truth) — only the
-    expense identity is deduped on replay. Money is serialized as exact decimal strings (CC-38).
+    Used by BOTH the fresh-create path and the idempotency replay (Task 3). The replay returns the
+    IDENTICAL SHAPE as a fresh create (re-serializing the stored expense), and the ``expense`` +
+    ``breakdown`` sub-objects are stable across a replay: ``breakdown`` is recomputed from the
+    FROZEN ``overlay_snapshot`` stored on the expense (CC-23), so a later live ``settled_by``
+    reconfigure cannot change it.
+
+    IDEMPOTENCY SCOPE (WR-06): ``balances`` is NOT part of the idempotency guarantee. It is ALWAYS
+    recomputed live over the CURRENT active ledger (recompute-on-read is the single source of truth
+    — CC-67/CC-25), so an "identical replay" can legitimately return a DIFFERENT ``balances`` block
+    than the original 201 if the ledger moved on (other expenses/settlements were added, edited, or
+    disabled between the original create and the replay). Only ``expense`` identity is deduped on
+    replay. A client that caches the 201 body MUST treat ``balances`` as a live, possibly-changed
+    view — only ``expense`` + ``breakdown`` are guaranteed byte-stable across a same-key/same-payload
+    replay. Money is serialized as exact decimal strings (CC-38).
     """
     exponent = _exponent_for(expense.trip)
     e = _build_expense_input(expense, exponent)
@@ -580,6 +590,7 @@ def edit_expense(
     return _serialize_expense_result(expense)
 
 
+@transaction.atomic
 def disable_expense(*, expense, actor, reason):
     """Soft-delete an expense via the Phase-2 ``disable`` primitive (contributes 0 to balances).
 
@@ -588,13 +599,20 @@ def disable_expense(*, expense, actor, reason):
     does NOT guard. Otherwise delegates to ``disable(expense, actor=, reason=)`` (flips status +
     writes the disable audit atomically; a blank reason raises ``REASON_REQUIRED``). Returns the
     disabled expense.
+
+    CONCURRENCY (WR-05, parity with ``detach_receipt``): the check-then-act guard is wrapped in one
+    ``transaction.atomic`` and re-reads the row ``select_for_update()`` so two concurrent DELETEs
+    cannot both pass the guard and write a duplicate disable audit row (a no-op lock on sqlite-fast,
+    correct on the Postgres target). The re-read uses ``all_objects`` because a disabled row is
+    invisible to the default manager; membership scoping was already enforced by the view's lookup.
     """
-    if expense.status == expense.Status.DISABLED:
+    locked = Expense.all_objects.select_for_update().get(pk=expense.pk)
+    if locked.status == locked.Status.DISABLED:
         raise DomainValidationError(
             ALREADY_DISABLED,
             "expense is already disabled.",
         )
-    return disable(expense, actor=actor, reason=reason)
+    return disable(locked, actor=actor, reason=reason)
 
 
 @transaction.atomic
@@ -668,6 +686,7 @@ def create_settlement(*, trip, actor, from_payer, to_payer, amount, date):
     return settlement
 
 
+@transaction.atomic
 def disable_settlement(*, settlement, actor, reason):
     """Soft-delete a Settlement via the Phase-2 ``disable`` primitive (contributes 0 to balances).
 
@@ -678,13 +697,21 @@ def disable_settlement(*, settlement, actor, reason):
     fold in ``compute_trip_balances`` iterates ACTIVE settlements only, so a disabled one drops
     out of balances automatically (the previously-cleared edge re-opens — CC-67). Returns the
     disabled settlement.
+
+    CONCURRENCY (WR-05, parity with ``detach_receipt``/``disable_expense``): the check-then-act
+    guard is wrapped in one ``transaction.atomic`` and re-reads the row ``select_for_update()`` so
+    two concurrent DELETEs cannot both pass the guard and write a duplicate disable audit row (a
+    no-op lock on sqlite-fast, correct on the Postgres target). The re-read uses ``all_objects``
+    because a disabled row is invisible to the default manager; membership scoping was already
+    enforced by the view's lookup.
     """
-    if settlement.status == settlement.Status.DISABLED:
+    locked = Settlement.all_objects.select_for_update().get(pk=settlement.pk)
+    if locked.status == locked.Status.DISABLED:
         raise DomainValidationError(
             ALREADY_DISABLED,
             "settlement is already disabled.",
         )
-    return disable(settlement, actor=actor, reason=reason)
+    return disable(locked, actor=actor, reason=reason)
 
 
 @transaction.atomic
@@ -790,9 +817,23 @@ def sanitize_image(uploaded_file):
 
     # 5. EXIF/GPS strip — re-encode the decoded pixels and pass NO metadata argument, so Pillow
     #    drops all EXIF/GPS (Pitfall 4 — metadata only survives a re-save when explicitly passed).
-    out = io.BytesIO()
+    #    The re-encode is WRAPPED in the same RECEIPT_INVALID_IMAGE guard (WR-04): re-saving in the
+    #    SOURCE format without mode normalization is fragile — a source mode the target encoder
+    #    cannot emit (e.g. an RGBA/P/CMYK image in a format/encoder combination that rejects it)
+    #    raises OSError/ValueError/KeyError HERE. Unwrapped, that surfaced as an unhandled 500 +
+    #    stack-trace leak (the T-03-01 class) instead of a clean 400. We first normalize any mode
+    #    outside ("RGB", "L") to RGB (which also strips alpha/ICC consistently, reinforcing the
+    #    metadata-strip guarantee), then re-encode under the guard.
     save_format = im.format  # keep the original (allowlisted) format
-    im.save(out, format=save_format)  # fresh, metadata-free bytes (T-04-07)
+    try:
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        out = io.BytesIO()
+        im.save(out, format=save_format)  # fresh, metadata-free bytes (T-04-07)
+    except (OSError, ValueError, KeyError) as exc:
+        raise DomainValidationError(
+            RECEIPT_INVALID_IMAGE, "image could not be re-encoded"
+        ) from exc
     return out.getvalue(), save_format
 
 
@@ -807,31 +848,56 @@ def attach_receipt(*, expense, actor, uploaded_file):
     Writes an append-only ``action="create"`` audit (create is not an accountable action — empty
     reason, exactly like ``create_settlement``). Returns the persisted ``ReceiptPhoto``.
 
+    ATOMICITY — DB *and* the stored file (CR-01): ``ReceiptPhoto.objects.create(file=...)`` has TWO
+    side effects — the storage backend writes the bytes to disk, AND the DB row is inserted — but a
+    filesystem write is NOT part of the DB transaction. If anything after the byte-write raises
+    inside this atomic block (``write_audit`` IntegrityError, a dropped connection between INSERT
+    and COMMIT, or any future code appended here), Django rolls back the DB row while the bytes
+    remain on disk — an ORPHANED file with no DB reference and no audit trail (a silent disk leak on
+    the v1 FileSystemStorage backend; tamper-evidence regression). So we capture the storage key the
+    moment the file is written and, on ANY post-write exception, ``storage.delete`` the orphan before
+    re-raising — the rollback then leaves NEITHER a row NOR a file. The success path is unchanged:
+    the file and row commit together exactly as before.
+
     Raises:
         DomainValidationError: from ``sanitize_image`` (``RECEIPT_*`` -> 400) on a bad upload.
     """
-    # Run the gate (size -> verify -> sniff -> bomb -> EXIF-strip); a rejection raises here.
+    # Run the gate (size -> verify -> sniff -> bomb -> EXIF-strip); a rejection raises here —
+    # BEFORE any byte is written, so a hostile upload never even reaches storage.
     clean_bytes, fmt = sanitize_image(uploaded_file)
 
     # Server-generated name from the sniffed format — the client filename never becomes the key.
     ext = fmt.lower()  # jpeg / png / webp
     content = ContentFile(clean_bytes, name=f"receipt.{ext}")
 
+    # This single call writes the bytes to storage AND inserts the row. Capture the FINAL storage
+    # key (``upload_to`` + the storage's ``get_valid_name`` finalize it) so we can delete the file
+    # if anything below rolls the transaction back (CR-01 — the filesystem does not roll back).
     receipt = ReceiptPhoto.objects.create(expense=expense, uploaded_by=actor, file=content)
+    stored_name = receipt.file.name
 
-    # Append-only create audit (create is not accountable — no reason, like create_settlement).
-    write_audit(
-        trip=expense.trip,
-        actor=actor,
-        action="create",
-        target=receipt,
-        before=None,
-        after=serialize_snapshot(receipt),
-        reason="",
-    )
+    try:
+        # Append-only create audit (create is not accountable — no reason, like create_settlement).
+        write_audit(
+            trip=expense.trip,
+            actor=actor,
+            action="create",
+            target=receipt,
+            before=None,
+            after=serialize_snapshot(receipt),
+            reason="",
+        )
+    except Exception:
+        # The DB row + audit roll back with the atomic block, but the written bytes would survive
+        # as an orphan (CR-01). Delete the just-written file before re-raising so the failure leaves
+        # NOTHING behind. ``storage.delete`` is idempotent (a no-op if the name is already gone).
+        receipt.file.storage.delete(stored_name)
+        raise
+
     return receipt
 
 
+@transaction.atomic
 def detach_receipt(*, receipt, actor, reason):
     """Soft-delete a receipt via the Phase-2 ``disable`` primitive (mirrors ``disable_settlement``).
 
@@ -842,13 +908,24 @@ def detach_receipt(*, receipt, actor, reason):
     ``REASON_REQUIRED``). Because ``disable()`` calls ``_trip_of(receipt)`` which reads
     ``receipt.trip``, the 04-01 ``trip`` property is what makes this work unchanged. Returns the
     disabled receipt.
+
+    CONCURRENCY (WR-05): the guard is a check-then-act, so it is wrapped in one ``transaction.atomic``
+    and re-reads the row ``select_for_update()`` (a row lock) so two concurrent DELETEs cannot both
+    pass the ``status == DISABLED`` guard and both call ``disable`` — which would re-flip an
+    already-disabled row and write a SECOND, spurious disable audit entry (a duplicate accountability
+    record for one logical detach, and a bypass of the 409 contract). The lock serializes them: the
+    loser re-reads ``disabled`` and gets the ``ALREADY_DISABLED`` 409. The re-read uses ``all_objects``
+    (the unscoped base manager) because a disabled row is invisible to the default ``objects`` manager;
+    membership scoping was already enforced by the view's ``all_objects`` lookup. ``select_for_update``
+    is a no-op on sqlite-fast (dev/test) but correct on the Postgres production target.
     """
-    if receipt.status == receipt.Status.DISABLED:
+    locked = ReceiptPhoto.all_objects.select_for_update().get(pk=receipt.pk)
+    if locked.status == locked.Status.DISABLED:
         raise DomainValidationError(
             ALREADY_DISABLED,
             "receipt is already disabled.",
         )
-    return disable(receipt, actor=actor, reason=reason)
+    return disable(locked, actor=actor, reason=reason)
 
 
 # --------------------------------------------------------------------------- #

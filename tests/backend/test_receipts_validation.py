@@ -18,6 +18,7 @@ seam — 04-RESEARCH Pitfall 3).
 
 import datetime
 import io
+import os
 
 import pytest
 from apps.expenses.models import Expense, ReceiptPhoto
@@ -180,3 +181,184 @@ def test_exif_is_stripped(api_client):
     receipt = ReceiptPhoto.objects.get(pk=resp.json()["id"])
     stored = receipt.file.open("rb").read()
     assert len(dict(Image.open(io.BytesIO(stored)).getexif())) == 0
+
+
+# --------------------------------------------------------------------------- #
+# WEBP accept path (WR-02) — WEBP is allowlisted but was never exercised by a test
+# --------------------------------------------------------------------------- #
+def test_webp_accepted(api_client):
+    """A real WEBP upload -> 201; the stored file is named ``*.webp`` (the unexercised accept path).
+
+    WEBP is one of the three ``ALLOWED_RECEIPT_FORMATS`` and ``attach_receipt`` derives the stored
+    extension as ``fmt.lower()`` -> ``receipt.webp``, but no prior test uploaded a WEBP — so the
+    WEBP ``ContentFile`` / extension branch was unverified (WR-02).
+    """
+    owner = UserFactory()
+    _trip, _cat, _a, expense = _trip_with_expense(owner)
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.post(
+        _upload_url(expense),
+        {"file": make_upload(fmt="WEBP", name="r.webp", content_type="image/webp")},
+        format="multipart",
+    )
+    assert resp.status_code == 201, resp.content
+    receipt = ReceiptPhoto.objects.get(pk=resp.json()["id"])
+    assert receipt.file.name.endswith(".webp")  # server-set extension from the sniffed format
+
+
+def test_webp_serve_roundtrips_with_correct_content_type(api_client):
+    """WEBP upload -> serve GET round-trips: 200, byte-identical, Content-Type image/webp (WR-02/03).
+
+    ``mimetypes.guess_type("receipt.webp")`` returns ``(None, None)`` on this platform, so the serve
+    Content-Type MUST be derived from the known/sniffed format — proven here for WEBP end-to-end.
+    Also asserts the WR-03 hardening headers (Content-Disposition inline + nosniff).
+    """
+    owner = UserFactory()
+    _trip, _cat, _a, expense = _trip_with_expense(owner)
+    api_client.force_authenticate(user=owner)
+
+    rid = api_client.post(
+        _upload_url(expense),
+        {"file": make_upload(fmt="WEBP", name="r.webp", content_type="image/webp")},
+        format="multipart",
+    ).json()["id"]
+    stored = ReceiptPhoto.objects.get(pk=rid).file.open("rb").read()
+
+    resp = api_client.get(f"/api/receipts/{rid}/")
+    assert resp.status_code == 200
+    served = b"".join(resp.streaming_content) if resp.streaming else resp.content
+    assert served == stored
+    assert resp["Content-Type"] == "image/webp"  # NOT (None) — derived from the format, not mimetypes
+    assert resp["X-Content-Type-Options"] == "nosniff"  # WR-03 defense-in-depth
+    assert resp["Content-Disposition"].startswith("inline;")  # WR-03 explicit disposition
+
+
+def test_jpeg_png_serve_content_types(api_client):
+    """JPEG and PNG serve with their correct Content-Type + nosniff header (WR-02/03 regression net)."""
+    owner = UserFactory()
+    _trip, _cat, _a, expense = _trip_with_expense(owner)
+    api_client.force_authenticate(user=owner)
+
+    for fmt, name, ct, expected in (
+        ("JPEG", "r.jpg", "image/jpeg", "image/jpeg"),
+        ("PNG", "r.png", "image/png", "image/png"),
+    ):
+        rid = api_client.post(
+            _upload_url(expense),
+            {"file": make_upload(fmt=fmt, name=name, content_type=ct)},
+            format="multipart",
+        ).json()["id"]
+        resp = api_client.get(f"/api/receipts/{rid}/")
+        assert resp.status_code == 200
+        assert resp["Content-Type"] == expected
+        assert resp["X-Content-Type-Options"] == "nosniff"
+
+
+# --------------------------------------------------------------------------- #
+# CR-01 — a failed DB write inside attach_receipt leaves NO orphaned file on storage
+#
+# These two tests assert on the ACTUAL storage the FileField uses, NOT the module's
+# InMemoryStorage and NOT a registry lookup. Two facts force this (both verified in-env):
+#   * Django's ``FileField`` resolves a CALLABLE storage exactly ONCE, at field instantiation
+#     (model import) — it caches the instance in ``field.storage`` and only keeps the callable for
+#     deconstruct(). The ``setting_changed`` signal resets the storages REGISTRY but never rebinds an
+#     already-instantiated FileField, so an ``override_settings(STORAGES=...)`` does NOT redirect the
+#     field's writes (the file lands in the import-time storage regardless).
+#   * InMemoryStorage never participates in DB-transaction rollback AND the registry hands back a
+#     DIFFERENT instance than the field captured — so a registry walk is a false pass.
+# We therefore (a) read the field's real storage via ``ReceiptPhoto._meta.get_field("file").storage``
+# (the SAME instance used for both the write and the cleanup), and (b) assert on the DELTA of files
+# under its location (the field's storage is a real FileSystemStorage and accumulates litter across
+# the suite, so an absolute "== []" would be wrong — a before/after delta is robust). This satisfies
+# the review's "assert on storage contents, not just ReceiptPhoto.objects.count" requirement.
+# Verified RED against a no-cleanup attach_receipt: the failure-path test fails (+1 orphan) without
+# the fix; GREEN with it (delta 0).
+# --------------------------------------------------------------------------- #
+def _receipt_field_storage():
+    """The storage instance the ``ReceiptPhoto.file`` FileField actually writes through."""
+    return ReceiptPhoto._meta.get_field("file").storage
+
+
+def _files_under(storage):
+    """Every stored file (recursively) under ``storage`` — works for FileSystemStorage on disk."""
+    location = getattr(storage, "location", None)
+    if not location or not os.path.isdir(location):
+        return set()
+    found = set()
+    for dirpath, _dirs, files in os.walk(location):
+        for f in files:
+            found.add(os.path.join(dirpath, f))
+    return found
+
+
+def _build_expense_with_member(owner, name="Greek Island"):
+    """A trip owned by ``owner`` + one valid persisted expense (the attach_receipt target)."""
+    from apps.trips.services import create_trip
+    from apps.trips.models import Category, Person
+    from apps.expenses.models import Participation, Payment
+
+    trip = create_trip(name=name, created_by=owner)
+    cat = Category.objects.create(trip=trip, name="Food", supports_alcohol=True)
+    person = Person.objects.create(trip=trip, display_name="A")
+    expense = Expense.objects.create(
+        trip=trip, category=cat, date=datetime.date.today(), total="30.00",
+        overlay_snapshot=[], created_by=owner,
+    )
+    Payment.objects.create(expense=expense, trip=trip, payer=person, amount="30.00")
+    Participation.objects.create(expense=expense, trip=trip, person=person, ate=True, drank=False)
+    return expense
+
+
+def test_attach_receipt_failed_db_write_leaves_no_orphan_file(api_client, monkeypatch):
+    """If a step AFTER the storage write raises inside the atomic block, NO orphaned file remains.
+
+    CR-01: ``ReceiptPhoto.objects.create(file=...)`` writes the bytes to storage AND inserts the
+    row, but a filesystem write does NOT roll back with the DB transaction. We force the post-write
+    ``write_audit`` to raise (the documented partial-failure scenario) and assert that BOTH the DB
+    has no row AND the storage gained NO new file — proving ``attach_receipt`` deletes the
+    just-written bytes on rollback. The assertion is on STORAGE CONTENTS (the file-set delta on the
+    field's real storage), not just ``ReceiptPhoto.objects.count`` (which passes even with an orphan).
+    """
+    from apps.expenses import services
+
+    owner = UserFactory()
+    expense = _build_expense_with_member(owner)
+    storage = _receipt_field_storage()
+    before = _files_under(storage)
+
+    # Force the post-write audit to blow up (an IntegrityError-class failure mid-transaction).
+    def _boom(*args, **kwargs):
+        raise RuntimeError("simulated audit failure after the file was written")
+
+    monkeypatch.setattr(services, "write_audit", _boom)
+
+    upload = make_upload(fmt="PNG", name="r.png", content_type="image/png")
+    with pytest.raises(RuntimeError):
+        services.attach_receipt(expense=expense, actor=owner, uploaded_file=upload)
+
+    # The DB row rolled back AND the written bytes were cleaned up — no NEW file on storage.
+    assert ReceiptPhoto.all_objects.filter(expense=expense).count() == 0
+    orphans = _files_under(storage) - before
+    assert orphans == set(), f"orphaned receipt file(s) left after rollback: {orphans}"
+
+
+def test_attach_receipt_success_persists_file_on_storage(api_client):
+    """Positive control: on the SUCCESS path the bytes ARE persisted (cleanup is conditional).
+
+    Proves the CR-01 failure-path test above is meaningful — the storage write is real and only the
+    FAILURE path deletes it; a successful attach adds exactly one new file and one active row.
+    """
+    from apps.expenses import services
+
+    owner = UserFactory()
+    expense = _build_expense_with_member(owner)
+    storage = _receipt_field_storage()
+    before = _files_under(storage)
+
+    upload = make_upload(fmt="PNG", name="r.png", content_type="image/png")
+    receipt = services.attach_receipt(expense=expense, actor=owner, uploaded_file=upload)
+
+    assert ReceiptPhoto.objects.filter(pk=receipt.pk, status="active").exists()
+    added = _files_under(storage) - before
+    assert len(added) == 1, f"expected exactly one new file on the happy path, got {added}"
