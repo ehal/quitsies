@@ -33,8 +33,10 @@ def test_user_model_email_login(db):
 
     assert User.USERNAME_FIELD == "email"
     assert not hasattr(user, "username")
-    # Email normalized (domain lowercased by BaseUserManager.normalize_email).
-    assert user.email == "Alice@example.com"
+    # Email normalized to FULL lowercase by User.save (AUTH-4 — the DB unique constraint is
+    # case-sensitive but registration/login compare case-insensitively, so the whole address is
+    # lowercased to make the constraint effectively case-insensitive — not just the domain).
+    assert user.email == "alice@example.com"
     # Password is hashed, not stored plaintext (T-02-02).
     assert user.password != "s3cret-pw"
     assert user.check_password("s3cret-pw") is True

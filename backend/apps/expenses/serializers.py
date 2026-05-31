@@ -25,6 +25,7 @@ automatically via ``COERCE_DECIMAL_TO_STRING = True`` (base.py) — never hand-`
 from django.urls import reverse
 from rest_framework import serializers
 
+from apps.common.constants import ALLOWED_CURRENCIES
 from apps.trips.models import Category
 from domain.errors import (
     NEGATIVE_TOTAL,
@@ -327,10 +328,9 @@ class TripSetupSerializer(serializers.Serializer):
     same-trip/acyclic overlay guard is the service's ``validate_overlay`` (a chain -> 400 rollback).
     """
 
-    #: Mirror TripSerializer's allowlist (WR-05) — keep them in lockstep.
-    _ALLOWED_CURRENCIES = frozenset(
-        {"EUR", "USD", "GBP", "JPY", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "CAD", "AUD"}
-    )
+    #: The single shared allowlist (TRIP-4) — same source as TripSerializer, so they can no longer
+    #: drift, and RESTRICTED to 2-minor-unit codes the hardcoded exponent-2 money path can handle.
+    _ALLOWED_CURRENCIES = ALLOWED_CURRENCIES
 
     name = serializers.CharField()
     currency = serializers.CharField(required=False, default="EUR")

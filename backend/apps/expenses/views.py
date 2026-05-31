@@ -30,6 +30,7 @@ The IDOR spine is copied VERBATIM from the Phase-2 trips viewset:
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import serializers
 from rest_framework import status as http_status
 from rest_framework import viewsets
 from rest_framework.decorators import action
@@ -302,7 +303,14 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         ``participations`` / ``alcohol`` / ``payments`` are plain dict lists the service iterates.
         """
         data = dict(validated_data)
-        category = trip.categories.get(id=data.pop("category"))
+        # The serializer validated the category is in the trip, but it is re-resolved here via the
+        # ACTIVE-only manager: if it were soft-disabled in the window between validate and now (or a
+        # stale id slips through), .get() would raise Category.DoesNotExist -> unhandled 500. Map it
+        # to a clean 400 instead (EXP-5). Currently latent (categories have no v1 disable surface).
+        try:
+            category = trip.categories.get(id=data.pop("category"))
+        except Category.DoesNotExist:
+            raise serializers.ValidationError({"category": "category not found in this trip."})
         return {
             "category": category,
             "date": data["date"],

@@ -20,7 +20,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
-from domain.errors import ALCOHOL_LINE_INVALID, NEGATIVE_TOTAL, DomainValidationError
+from domain.errors import (
+    ALCOHOL_LINE_INVALID,
+    IDEAL_SHARES_MISMATCH,
+    NEGATIVE_TOTAL,
+    DomainValidationError,
+)
 
 
 def apply_rounding(ideal_shares: Mapping[int, Decimal], total_minor: int) -> dict[int, int]:
@@ -80,7 +85,24 @@ def apply_rounding(ideal_shares: Mapping[int, Decimal], total_minor: int) -> dic
         pid: int(share.to_integral_value(rounding=ROUND_FLOOR))
         for pid, share in ideal_shares.items()
     }
-    remainder = total_minor - sum(floors.values())  # 0 <= remainder < n; 0 => no bump (CC-45)
+    remainder = total_minor - sum(floors.values())  # 0 <= remainder <= n on the valid domain
+
+    # Defend the conservation precondition explicitly (MON-2). Largest-remainder distributes at
+    # most ONE unit per id, so the loop can only place `remainder` units when 0 <= remainder <= n.
+    # That holds iff the ideal shares sum into [total_minor - n, total_minor] (true for every
+    # equal-split caller, where Σideal == the component). A caller that violates it (e.g. a future
+    # weighted/multi-currency split whose ideal shares do not sum to the total) would otherwise get
+    # a SILENT under/over-distribution: sum(result) != total_minor, breaking INV-1 with 100% test
+    # coverage giving false confidence. Reject loudly instead — the canonical division primitive
+    # must never quietly fail to conserve money.
+    n = len(floors)
+    if remainder < 0 or remainder > n:
+        raise DomainValidationError(
+            IDEAL_SHARES_MISMATCH,
+            f"apply_rounding ideal shares must sum into [total-n, total]: "
+            f"total_minor={total_minor}, sum(floors)={sum(floors.values())}, "
+            f"remainder={remainder}, n={n} (cannot conserve via largest-remainder)",
+        )
 
     # PRIMARY key: fractional part DESC (via negation); SECONDARY tie-break: person_id ASC (CC-44).
     order = sorted(

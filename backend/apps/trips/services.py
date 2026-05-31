@@ -54,6 +54,20 @@ def validate_overlay(person):
             "Payer chains are not allowed — the overlay is single-level (CC-23).",
         )
 
+    # TRIP-2 — the SYMMETRIC, downward check the add-dependent path missed: a person who is
+    # becoming a dependent must not THEMSELVES still have dependents, or the live graph becomes a
+    # 2-level chain (their_dependents -> person -> payer). Reachable by demoting an existing payer
+    # (PATCH a payer-with-dependents to settle via someone else): without this the single-level
+    # invariant is silently broken and PayerOverlay.resolve (which does NOT chain) mis-settles the
+    # ledger. ``dependents`` is the ACTIVE-only reverse manager (tombstones don't count); guard
+    # ``person.pk`` first — a not-yet-saved Person has no dependents.
+    if person.pk and person.dependents.exists():
+        raise DomainValidationError(
+            OVERLAY_INVALID,
+            "A payer that still has dependents cannot settle via someone else "
+            "(that would create a payer chain — the overlay is single-level).",
+        )
+
 
 @transaction.atomic
 def create_trip(*, name, created_by, currency="EUR"):

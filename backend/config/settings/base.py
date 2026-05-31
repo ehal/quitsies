@@ -186,6 +186,20 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=["http://localhost:5173"])
 
 # --------------------------------------------------------------------------- #
+# CSRF trusted origins — REQUIRED for the cookie-JWT + JWT_AUTH_COOKIE_USE_CSRF story.
+# --------------------------------------------------------------------------- #
+# Django's CSRF protection (Django 4+) verifies the request ``Origin`` header on every
+# cookie-authed UNSAFE method (POST/PUT/PATCH/DELETE). It accepts the origin only if it equals
+# ``scheme://request.get_host()`` OR appears in CSRF_TRUSTED_ORIGINS. In the Docker topology the
+# browser talks to the SPA origin ``http://localhost:5173`` while nginx proxies to ``web`` with a
+# Host that drops the port — so ``get_host()`` reconstructs ``http://localhost`` (no :5173) and the
+# browser's ``Origin: http://localhost:5173`` does NOT match, yielding a 403 "Origin checking
+# failed" on EVERY mutation (trip setup, expense create, settle, delete). The SPA origins must
+# therefore be explicitly trusted. Default mirrors the credentialed CORS origins (same SPA); both
+# are env-overridable so a VPS deploy lists its real origin(s). Entries MUST include the scheme.
+CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=CORS_ALLOWED_ORIGINS)
+
+# --------------------------------------------------------------------------- #
 # I18N / TZ
 # --------------------------------------------------------------------------- #
 LANGUAGE_CODE = "en-us"

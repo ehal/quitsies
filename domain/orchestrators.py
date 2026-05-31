@@ -27,15 +27,27 @@ from domain.split import _resolve_alcohol_component, split_expense
 from domain.types import Edge, ExpenseBreakdown, ExpenseInput, PayerOverlay
 
 
-def _aggregate_payments(e: ExpenseInput) -> dict[int, int]:
-    """Sum payment amounts per PAYER (duplicate payer lines aggregate before netting — CC-63).
+def _aggregate_payments(e: ExpenseInput, overlay: PayerOverlay) -> dict[int, int]:
+    """Sum payment amounts per RESOLVED PAYER NODE (duplicate lines aggregate first — CC-63).
 
-    Balances are keyed per payer, never per payment row: two card taps by the same person
-    [A 3000, A 2000] become A paid 5000.
+    Each payment's payer is resolved through the SAME per-expense overlay as the charge
+    roll-up (``roll_up_to_payers`` keys on ``overlay.resolve(person_id)``), so payments and
+    charges live in one key space — the resolved payer node (MON-1). Without this, a payment
+    physically made by a *dependent* (a person whose ``settled_by`` points at another) is
+    credited to the dependent as a standalone node instead of rolling onto their settling
+    payer: the per-payer balances and the "who owes whom" edges then come out economically
+    WRONG (e.g. a spouse appears to owe their own partner), and an ordinary "each spouse pays
+    their couple's half" expense even trips ``AMBIGUOUS_MULTI_PAYER_NETTING``. Resolving the
+    payer node here makes a dependent's payment correctly settle their payer — the flagship
+    "3 couples, one spouse pays for the pair" case (the project's first economic subject).
+
+    Balances are keyed per resolved payer, never per payment row: two card taps by the same
+    person ``[A 3000, A 2000]`` become ``resolve(A)`` paid 5000.
     """
     paid: dict[int, int] = {}
     for p in e.payments:
-        paid[p.payer_person_id] = paid.get(p.payer_person_id, 0) + p.amount_minor
+        payer = overlay.resolve(p.payer_person_id)
+        paid[payer] = paid.get(payer, 0) + p.amount_minor
     return paid
 
 
@@ -75,7 +87,7 @@ def compute_expense_breakdown(e: ExpenseInput, overlay: PayerOverlay) -> Expense
     """
     per_individual = split_expense(e)
     per_payer_charge = roll_up_to_payers(per_individual, overlay)
-    paid = _aggregate_payments(e)
+    paid = _aggregate_payments(e, overlay)
 
     # Union of payer keys (paid) and charge keys: a payer may appear in one but not the other
     # (pure creditor who didn't participate; absent settled_by target who only carries a charge).

@@ -16,7 +16,13 @@ Cookie wiring (httpOnly, SameSite, blacklist-on-logout) is configured by ``REST_
 
 from django.urls import include, path
 
+from .views import CsrfSeedingUserDetailsView
+
 urlpatterns = [
+    # GET /api/auth/user/ — overrides dj-rest-auth's identical view with a CSRF-cookie-seeding
+    # variant. Declared BEFORE the include so it wins URL resolution for `user/`; it is the SPA's
+    # bootstrap probe, so this is where the `csrftoken` cookie gets planted for the whole session.
+    path("user/", CsrfSeedingUserDetailsView.as_view(), name="rest_user_details"),
     # login, logout, user, password, token refresh
     path("", include("dj_rest_auth.urls")),
     # email-only registration (allauth-backed)

@@ -59,3 +59,9 @@ AMBIGUOUS_MULTI_PAYER_NETTING = "AMBIGUOUS_MULTI_PAYER_NETTING"
 #: FUNCTION (one payer per person); a duplicate key would silently use the first match (last-write
 #: differs from a dict), a latent mis-settlement. Rejected at construction. WR-03.
 OVERLAY_DUPLICATE_PERSON = "OVERLAY_DUPLICATE_PERSON"
+
+#: apply_rounding was given ideal shares that do not sum to ~total_minor, so the largest-remainder
+#: distribution cannot conserve the total (remainder < 0 or > n). The allocator only conserves when
+#: the ideal shares sum into [total - n, total]; a caller that violates this would otherwise get a
+#: SILENT under/over-distribution (sum(result) != total_minor), breaking INV-1. MON-2.
+IDEAL_SHARES_MISMATCH = "IDEAL_SHARES_MISMATCH"

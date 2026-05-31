@@ -36,12 +36,23 @@ def test_create_trip_numeric_currency_rejected_400(authenticated_client):
 
 
 def test_create_trip_known_currency_lowercased_ok(authenticated_client):
-    """A known code is accepted and normalised to upper-case (jpy -> JPY)."""
+    """A known 2-minor-unit code is accepted and normalised to upper-case (gbp -> GBP)."""
     resp = authenticated_client.post(
-        "/api/trips/", {"name": "Tokyo", "currency": "jpy"}, format="json"
+        "/api/trips/", {"name": "London", "currency": "gbp"}, format="json"
     )
     assert resp.status_code == 201, resp.content
-    assert resp.json()["currency"] == "JPY"
+    assert resp.json()["currency"] == "GBP"
+
+
+def test_create_trip_non_2decimal_currency_rejected_400(authenticated_client):
+    """JPY (0 minor units) is rejected: the v1 money path is hardcoded to exponent 2, so a
+    non-2-decimal code would be split on the wrong scale (TRIP-4). The allowlist no longer
+    whitelists codes the money path provably cannot handle."""
+    resp = authenticated_client.post(
+        "/api/trips/", {"name": "Tokyo", "currency": "JPY"}, format="json"
+    )
+    assert resp.status_code == 400, resp.content
+    assert "currency" in resp.json()
 
 
 # --------------------------------------------------------------------------- #

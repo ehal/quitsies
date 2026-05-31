@@ -13,6 +13,7 @@ convention is documented here so Phase-3 serializers follow it.
 
 from rest_framework import serializers
 
+from apps.common.constants import ALLOWED_CURRENCIES
 from domain.errors import DomainValidationError
 
 from .models import Person, Trip
@@ -28,13 +29,12 @@ class TripSerializer(serializers.ModelSerializer):
     request user via the ``create_trip`` service.
     """
 
-    #: A minimal ISO-4217 allowlist (WR-05). v1 is single-currency-EUR; the allowlist closes
-    #: the junk-code path (``"XXX"``/``"123"`` previously passed the length-only check) so a
-    #: bogus code can never mislead the Phase-3 minor-unit conversion (which keys off the
-    #: currency exponent — Pitfall 13). Extend as real multi-currency support lands.
-    _ALLOWED_CURRENCIES = frozenset(
-        {"EUR", "USD", "GBP", "JPY", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "CAD", "AUD"}
-    )
+    #: ISO-4217 allowlist (WR-05), the single shared source (TRIP-4) — RESTRICTED to 2-minor-unit
+    #: codes because the v1 money path is hardcoded to exponent 2 (a 0/3-decimal code like JPY would
+    #: be split on the wrong scale). The allowlist also closes the junk-code path (``"XXX"``/``"123"``
+    #: previously passed the length-only check). Extend via the shared constant as data-driven
+    #: minor_units lands (IN-01).
+    _ALLOWED_CURRENCIES = ALLOWED_CURRENCIES
 
     class Meta:
         model = Trip

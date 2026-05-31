@@ -131,6 +131,14 @@ class Person(SoftDeleteModel):
             raise ValidationError(
                 {"settled_by": "Payer chains are not allowed (single-level overlay only)."}
             )
+        # TRIP-2 (symmetric): a person that still has dependents cannot itself become a dependent —
+        # that forms a 2-level chain (their_dependents -> self -> payer). ``dependents`` is the
+        # ACTIVE-only reverse manager; guard ``self.pk`` (an unsaved Person has no dependents).
+        if self.pk and self.dependents.exists():
+            raise ValidationError(
+                {"settled_by": "A payer with dependents cannot settle via someone else "
+                 "(single-level overlay only)."}
+            )
 
     def __str__(self):
         return f"{self.display_name} @ {self.trip}"

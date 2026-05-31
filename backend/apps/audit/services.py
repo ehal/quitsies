@@ -25,7 +25,11 @@ AUDIT_ACTOR_REASON_REQUIRED = "AUDIT_ACTOR_REASON_REQUIRED"
 REASON_REQUIRED = "REASON_REQUIRED"
 
 #: actions that mutate an accountable row and therefore require actor + reason.
-_ACCOUNTABLE_ACTIONS = ("disable", "edit")
+#: "enable" (restore/un-delete) re-activates a ledger row and materially changes the computed
+#: balances — it is the inverse of "disable" and just as accountable, so it must also carry a
+#: non-null actor + non-blank reason (AUDIT-1/EXP-1). Omitting it let restore_expense/
+#: restore_settlement re-activate a row with a blank reason, contradicting their own docstrings.
+_ACCOUNTABLE_ACTIONS = ("disable", "edit", "enable")
 
 
 def _trip_of(obj):

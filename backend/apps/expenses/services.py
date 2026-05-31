@@ -322,7 +322,20 @@ def compute_trip_balances(trip) -> dict:
         for payer, a in settle_map.items():
             accumulated[payer] = accumulated.get(payer, 0) + a
 
+    # EXP-3: this trip-level fold is hand-rolled (it splices settlements in post-engine) and so
+    # bypasses compute_balances' INV-4/INV-5 conservation guards. Replicate them here so the
+    # single most important read FAILS LOUDLY if the expense/settlement fold ever stops conserving
+    # money, rather than silently returning a non-zero-sum balance set. Explicit raise (not assert)
+    # — python -O strips asserts and would silently disable the check in an optimized deploy (WR-01).
+    if sum(accumulated.values()) != 0:
+        raise AssertionError("INV-4 violated: trip-level per-payer balances must sum to 0")
+
     edges = net_balances(per_expense_balances)
+
+    seen_pairs = {frozenset((e.debtor_payer_id, e.creditor_payer_id)) for e in edges}
+    if len(seen_pairs) != len(edges):
+        raise AssertionError("INV-5 violated: more than one edge per payer pair")
+
     return {
         "per_payer": [
             {"payer": pid, "balance": str(from_minor(amt, exponent))}
@@ -576,6 +589,32 @@ def _create_expense_atomic(
 # --------------------------------------------------------------------------- #
 # Edit (audited = version history) + soft-delete + restore (EXP-04 / AUDIT-01/02).
 # --------------------------------------------------------------------------- #
+def _serialize_children(expense) -> dict:
+    """Capture an expense's child composition (payments/participations/alcohol) for the audit.
+
+    ``serialize_snapshot`` only walks the PARENT's concrete fields, so without this an edit that
+    changes ONLY the split (who ate/drank, the payment breakdown, alcohol lines) while leaving
+    ``total`` unchanged would leave a before/after audit that is identical and destroys the prior
+    split with no recoverable trace (EXP-2). Embedding the children in the before/after JSON makes
+    a historical who-owed-whom split reconstructable from the append-only log. Money as exact
+    decimal strings (CC-38); ids as ints — all jsonb-safe on sqlite-fast and Postgres alike.
+    """
+    return {
+        "payments": [
+            {"payer_id": p.payer_id, "amount": str(p.amount)}
+            for p in expense.payments.all().order_by("id")
+        ],
+        "participations": [
+            {"person_id": p.person_id, "ate": p.ate, "drank": p.drank}
+            for p in expense.participations.all().order_by("id")
+        ],
+        "alcohol_lines": [
+            {"kind": a.kind, "unit_price": str(a.unit_price), "qty": str(a.qty)}
+            for a in expense.alcohol_lines.all().order_by("id")
+        ],
+    }
+
+
 @transaction.atomic
 def edit_expense(
     *, expense, actor, reason, category, date, total, participations, alcohol, payments
@@ -599,6 +638,9 @@ def edit_expense(
             from the engine on invalid arithmetic.
     """
     before = serialize_snapshot(expense)
+    # EXP-2: capture the PRIOR child composition (still live here, before the hard-replace below)
+    # so the append-only audit can reconstruct a split-only edit that left the parent unchanged.
+    before["_children"] = _serialize_children(expense)
 
     # 2. Update parent + re-capture the overlay AS-OF the edit.
     expense.category = category
@@ -639,6 +681,7 @@ def edit_expense(
 
     # 5. Accountable edit audit (blank reason -> AUDIT_ACTOR_REASON_REQUIRED from write_audit).
     after = serialize_snapshot(expense)
+    after["_children"] = _serialize_children(expense)  # EXP-2: new split composition
     write_audit(
         trip=expense.trip,
         actor=actor,
@@ -1049,16 +1092,23 @@ def setup_trip(*, actor, name, currency, participants):
         )
         persons.append(person)
 
-    # 3. Second pass — wire the overlay (validated). No invited-user Membership here (CR-03):
-    #    member-adding for a REGISTERED user is a separate consented account-linking step.
+    # 3a. Second pass — wire ALL overlay links FIRST. No invited-user Membership here (CR-03):
+    #     member-adding for a REGISTERED user is a separate consented account-linking step.
     for idx, spec in enumerate(participants):
         settled_by_index = spec.get("settled_by_index")
         if settled_by_index is not None:
             person = persons[idx]
             person.settled_by = persons[settled_by_index]
             person.save(update_fields=["settled_by"])
-            # Same-trip + single-level (no chains) — raises OVERLAY_INVALID, rolling back the setup.
-            validate_overlay(person)
+
+    # 3b. THEN validate every person against the NOW-COMPLETE graph (TRIP-3). Validating inline in
+    #     the wiring loop above was ORDER-DEPENDENT: a forward reference to a not-yet-wired payer
+    #     (e.g. p1->p2, p2->p0 in input order) saw p2 still self-settling and passed, committing a
+    #     2-level chain that the single-level engine mis-resolves. Validating after all links are
+    #     wired makes chain/cross-trip detection independent of participant ordering; a violation
+    #     raises OVERLAY_INVALID -> 400 and rolls the WHOLE setup back (the @transaction.atomic).
+    for person in persons:
+        validate_overlay(person)
 
     # 4. Seed the three default categories (only Food supports the alcohol sub-split).
     categories: list[Category] = [

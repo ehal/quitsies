@@ -14,9 +14,12 @@ override is ever added, it MUST call ``self.check_object_permissions(request, ob
 """
 
 from django.shortcuts import get_object_or_404
+from rest_framework import status as http_status
 from rest_framework import viewsets
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 
+from apps.audit.services import disable
 from apps.common.mixins import TripScopedQuerysetMixin
 from apps.common.permissions import IsTripMember
 
@@ -25,7 +28,32 @@ from .serializers import PersonSerializer, TripSerializer
 from .services import create_trip
 
 
-class TripViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
+class _SoftDeleteDestroyMixin:
+    """Route DELETE through the audited soft-delete primitive instead of a HARD delete.
+
+    A plain ``ModelViewSet`` wires DELETE to ``DestroyModelMixin`` -> ``instance.delete()``,
+    a true row removal — violating the project's "soft-delete only (no hard deletes); every
+    create/edit/disable writes an append-only AuditLogEntry with actor + required reason" rule
+    (TRIP-1). This override flips ``status`` -> disabled and writes the disable audit row via
+    ``apps.audit.services.disable`` (the same primitive ExpenseViewSet uses), returning 204. A
+    blank reason raises ``REASON_REQUIRED`` -> 400 via the global handler. An already-disabled
+    row is hidden by the active-only scoped queryset, so a re-DELETE simply 404s.
+    """
+
+    def perform_destroy(self, instance):
+        disable(
+            instance,
+            actor=self.request.user,
+            reason=self.request.data.get("reason", ""),
+        )
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        self.perform_destroy(instance)  # REASON_REQUIRED propagates -> 400 (global handler)
+        return Response(status=http_status.HTTP_204_NO_CONTENT)
+
+
+class TripViewSet(_SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.ModelViewSet):
     """CRUD over the requesting user's trips only.
 
     ``queryset`` uses the default (active-only) manager — disabled trips are already hidden.
@@ -50,7 +78,7 @@ class TripViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         serializer.instance = trip
 
 
-class PersonViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
+class PersonViewSet(_SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.ModelViewSet):
     """CRUD over Persons belonging to the requesting user's trips only.
 
     ``trip_lookup = "trip__memberships__user"`` (the mixin default) scopes by the Person's

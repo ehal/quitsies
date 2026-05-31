@@ -24,5 +24,15 @@ class User(AbstractBaseUser, PermissionsMixin):
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []  # email is USERNAME_FIELD, so it is implicitly required
 
+    def save(self, *args, **kwargs):
+        # AUTH-4: lowercase the WHOLE email before persisting. The DB unique constraint is
+        # case-sensitive, but registration/login compare case-insensitively (allauth), so storing
+        # "User@x.com" and "user@x.com" as distinct rows is a latent duplicate-account / login-
+        # ambiguity hole. ``normalize_email`` only lowercases the domain — lowercase the full
+        # address here so every persistence path (manager, allauth adapter, admin) is consistent.
+        if self.email:
+            self.email = self.email.lower()
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.email
