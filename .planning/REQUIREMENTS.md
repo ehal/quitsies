@@ -24,7 +24,7 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 ### Participants & Payer Overlay (MEMBER)
 
 - [x] **MEMBER-01**: A trip participant may optionally be linked to a user account, or be a "managed" person without login
-- [ ] **MEMBER-02**: User can add managed participants and invite registered users to a trip; any logged-in trip member can add/edit expenses
+- [x] **MEMBER-02**: User can add managed participants and invite registered users to a trip; any logged-in trip member can add/edit expenses
 - [x] **MEMBER-03**: Each participant has a "settled_by" payer (default self), configurable per trip; distinct payers are the economic subjects balances roll up to
 - [x] **MEMBER-04**: The payer overlay supports arbitrary "1 payer + N dependents" shapes, scaling beyond 6 people (4/7/8/9…) as configuration
 
@@ -33,19 +33,19 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 - [x] **EXP-01**: User can add an expense with a category, date, and amount
 - [ ] **EXP-02**: On entry all participants are pre-selected (toggle chips); user can exclude any participant — participation is per-individual
 - [x] **EXP-03**: User can categorize an expense as Food, Store/market, or Excursion/rental (categories extensible)
-- [ ] **EXP-04**: User can edit an existing expense; the change is recorded in the audit log and balances recompute
+- [x] **EXP-04**: User can edit an existing expense; the change is recorded in the audit log and balances recompute
 
 ### Food & Alcohol Split (FOOD)
 
-- [ ] **FOOD-01**: For a food expense, user specifies which participants ate; the food cost splits among eaters
-- [ ] **FOOD-02**: User can indicate alcohol was consumed and select which participants drank
-- [ ] **FOOD-03**: User can enter the alcohol amount either by-volume (price per L/0.5L × quantity) or by-item (price × count) via a toggle
-- [ ] **FOOD-04**: Alcohol splits among drinkers; food = (bill total − alcohol) splits among eaters; food + alcohol = bill total
+- [x] **FOOD-01**: For a food expense, user specifies which participants ate; the food cost splits among eaters
+- [x] **FOOD-02**: User can indicate alcohol was consumed and select which participants drank
+- [x] **FOOD-03**: User can enter the alcohol amount either by-volume (price per L/0.5L × quantity) or by-item (price × count) via a toggle
+- [x] **FOOD-04**: Alcohol splits among drinkers; food = (bill total − alcohol) splits among eaters; food + alcohol = bill total
 
 ### Payments (PAY)
 
-- [ ] **PAY-01**: User can record who paid an expense
-- [ ] **PAY-02**: An expense can have multiple payers, each with their own amount (sum of payments = expense total)
+- [x] **PAY-01**: User can record who paid an expense
+- [x] **PAY-02**: An expense can have multiple payers, each with their own amount (sum of payments = expense total)
 
 ### Calculation & Balances (CALC)
 
@@ -68,8 +68,8 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 ### Audit & Soft-delete (AUDIT)
 
-- [ ] **AUDIT-01**: User can soft-delete an expense; it is marked disabled (shown struck-through/greyed), contributes 0 to balances, but remains visible
-- [ ] **AUDIT-02**: Soft-deleting requires a reason and records who deleted it
+- [x] **AUDIT-01**: User can soft-delete an expense; it is marked disabled (shown struck-through/greyed), contributes 0 to balances, but remains visible
+- [x] **AUDIT-02**: Soft-deleting requires a reason and records who deleted it
 - [x] **AUDIT-03**: System keeps an immutable, append-only audit log of every create/edit/delete (actor, timestamp, before/after, reason); no hard deletes
 
 ### Reports (RPT)
@@ -129,19 +129,19 @@ Which phases cover which requirements. Populated during roadmap creation.
 | AUTH-03 | Phase 2 | Complete |
 | AUTH-04 | Phase 2 | Complete |
 | MEMBER-01 | Phase 2 | Complete |
-| MEMBER-02 | Phase 3 | Pending |
+| MEMBER-02 | Phase 3 | Complete |
 | MEMBER-03 | Phase 2 | Complete |
 | MEMBER-04 | Phase 2 | Complete |
 | EXP-01 | Phase 3 | Complete |
 | EXP-02 | Phase 5 | Pending |
 | EXP-03 | Phase 3 | Complete |
-| EXP-04 | Phase 3 | Pending |
-| FOOD-01 | Phase 3 | Pending |
-| FOOD-02 | Phase 3 | Pending |
-| FOOD-03 | Phase 3 | Pending |
-| FOOD-04 | Phase 3 | Pending |
-| PAY-01 | Phase 3 | Pending |
-| PAY-02 | Phase 3 | Pending |
+| EXP-04 | Phase 3 | Complete |
+| FOOD-01 | Phase 3 | Complete |
+| FOOD-02 | Phase 3 | Complete |
+| FOOD-03 | Phase 3 | Complete |
+| FOOD-04 | Phase 3 | Complete |
+| PAY-01 | Phase 3 | Complete |
+| PAY-02 | Phase 3 | Complete |
 | CALC-01 | Phase 1 | Complete |
 | CALC-02 | Phase 1 | Complete |
 | CALC-03 | Phase 1 | Complete |
@@ -152,8 +152,8 @@ Which phases cover which requirements. Populated during roadmap creation.
 | SETTLE-02 | Phase 3 | Pending |
 | HIST-01 | Phase 5 | Pending |
 | HIST-02 | Phase 5 | Pending |
-| AUDIT-01 | Phase 3 | Pending |
-| AUDIT-02 | Phase 3 | Pending |
+| AUDIT-01 | Phase 3 | Complete |
+| AUDIT-02 | Phase 3 | Complete |
 | AUDIT-03 | Phase 2 | Complete |
 | RPT-01 | Phase 5 | Pending |
 | RPT-02 | Phase 5 | Pending |

@@ -116,7 +116,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 3** *(blocked on 03-02)*
 
-- [ ] 03-03-PLAN.md — Expense DRF surface: flat composite POST, cursor history, breakdown detail, edit/soft-delete/restore + the CC-rejection→400 matrix, money-as-string, idempotency replay, cross-trip IDOR matrix
+- [x] 03-03-PLAN.md — Expense DRF surface: flat composite POST, cursor history, breakdown detail, edit/soft-delete/restore + the CC-rejection→400 matrix, money-as-string, idempotency replay, cross-trip IDOR matrix
 
 **Wave 4** *(blocked on 03-03)*
 
@@ -160,7 +160,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
-| 3. Expense Service Layer & REST API | 2/4 | In Progress|  |
+| 3. Expense Service Layer & REST API | 3/4 | In Progress|  |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
 

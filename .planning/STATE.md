@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T00:21:01.176Z"
+last_updated: "2026-05-31T06:50:35.840Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 13
-  completed_plans: 11
+  completed_plans: 12
   percent: 40
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 3 (expense-service-layer-rest-api) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-05-31
 
-Progress: [█████████░] 85%
+Progress: [█████████░] 92%
 
 ## Performance Metrics
 
@@ -63,6 +63,7 @@ Progress: [█████████░] 85%
 | Phase 2 P4 | 14min | 3 tasks | 11 files |
 | Phase 3 P03-01 | 14min | 3 tasks | 16 files |
 | Phase 3 P03-02 | 22min | 3 tasks | 6 files |
+| Phase 3 P03-03 | 14min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -104,6 +105,8 @@ Recent decisions affecting current work:
 - [Phase 3]: [03-01]: second import-linter contract single-engine-importer forbids the 5 engine modules from a wildcard apps.expenses.* (domain.errors/types stay shared); the canonical lint command now REQUIRES backend/ on PYTHONPATH (sys.path.insert(0,'backend')); Wave 2 must ignore_imports the future apps.expenses.services engine import
 - [Phase ?]: [Phase 3]: [03-02]: apps.expenses.services is THE SOLE domain-engine importer (ORM<->DTO bridge); create/edit/disable/restore atomic + audited; money to_minor at the boundary, results str(from_minor(...)) — never float (CC-38); import-linter carve-out ignores only the services->domain re-export hop (direct engine import elsewhere still BREAKS)
 - [Phase ?]: [Phase 3]: [03-02]: CC-23 frozen overlay snapshot proven (mutating live settled_by leaves recorded balances byte-identical); compute_trip_balances recompute-on-read over the ACTIVE ledger + post-engine settlement fold {from_payer:+amt,to_payer:-amt} re-netted via net_balances; A2 sign pinned (exact clears the edge, over-settle flips); soft-delete contributes 0 and re-opens a netted pair (CC-25/CC-67); restore is a net-new enable path (action=enable), re-disable/restore-active guarded (CC-71)
+- [Phase 3]: [03-03]: thin /api/expenses/ DRF surface over apps.expenses.services — composite POST (flat ExpenseWriteSerializer, NOT writable-nested) calls create_expense and returns {expense,breakdown,balances} (money as strings, CC-38); cursor history over active+disabled (status-flagged), per-payer breakdown detail, edit (audited), DELETE soft-delete (reason), restore @action, re-disable/restore-active -> 409; views do NOT import the engine (single-engine-importer KEPT) — they call services.* (incl. _serialize_expense_result) + domain.errors (shared seam) only; every engine rejection -> 400 {code} via the global handler (no view try/except for arithmetic)
+- [Phase 3]: [03-03]: validation split locked at the API — serializer = shape/types + same-trip category/person/payer ids (CR-01) + alcohol-coherence (Pitfall 4b) + a NEGATIVE_TOTAL boundary guard (Rule 1/2 fix: persist-then-validate tripped the model ck_expense_total_nonneg DB CHECK and surfaced a 500 stack-trace leak before the engine NEGATIVE_TOTAL guard ran — now a clean uniform 400); engine = arithmetic; get_queryset uses all_objects for list/restore/destroy (must resolve disabled rows — history flag, restore target, re-disable 409 guard) + objects otherwise, membership-scoped in EVERY branch so IDOR holds regardless of manager; ALREADY_DISABLED/NOT_DISABLED -> 409, every other DomainValidationError re-raised to the global 400 handler
 
 ### Pending Todos
 
@@ -129,6 +132,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T00:20:40.890Z
+Last session: 2026-05-31T06:50:35.821Z
 Stopped at: Completed 03-02-PLAN.md (expense service layer: ORM<->engine bridge, CC-23 snapshot, settlement fold, idempotency)
 Resume file: None
