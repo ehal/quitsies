@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T14:12:08.407Z"
+last_updated: "2026-05-31T14:29:04.705Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 28
-  completed_plans: 19
-  percent: 68
+  completed_plans: 20
+  percent: 71
 ---
 
 # Project State
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 5 (Responsive React Web App) — EXECUTING
-Plan: 3 of 12
+Plan: 4 of 12
 Status: Ready to execute
 Last activity: 2026-05-31
 
-Progress: [███████░░░] 68%
+Progress: [███████░░░] 71%
 
 ## Performance Metrics
 
@@ -70,6 +70,7 @@ Progress: [███████░░░] 68%
 | Phase 04 P04-03 | 44min | 3 tasks | 4 files |
 | Phase Phase 05 P05-01 | 11min | 3 tasks tasks | 16 files files |
 | Phase Phase 05 P05-02 | 10min | 3 tasks tasks | 8 files files |
+| Phase Phase 05 PP05-04 | 12min | 3 tasks tasks | 23 files files |
 
 ## Accumulated Context
 
@@ -128,6 +129,8 @@ Recent decisions affecting current work:
 - [Phase Phase 05]: 05-02: zod DTOs in api/dto.ts mirror the REAL Phase 2-4 serializers verbatim — money is z.string() (never z.number()), real snake_case field names, NO phantom fields (minorUnits/members/payerNodes/note/SplitResult); a design/legacy/number-money payload fails .safeParse at the boundary (don't trust the wire, T-05-03). z.infer types are the single DTO type source.
 - [Phase Phase 05]: 05-02: money.ts is DISPLAY-ONLY — formatParts decomposes one server string via Intl.formatToParts into {cur,integer,fraction}; owns the sign glyph via Math.abs+kind (credit '+', debit '−', settled none); deriveMinorUnits via Intl resolvedOptions (data-driven). ZERO arithmetic, proven by a 'no money math' source-guard test (T-05-04).
 - [Phase Phase 05]: 05-02: errors.ts toUiError maps status/shape->UiError (409+code->conflict, 400+code->domain, 400->fields, 403/401, 5xx/network->retry); isLoginCredentialsError treats a /auth/login/ 400 as invalid-credentials inline (never refresh, Pitfall 2); domainCodeToStep maps real domain codes to the survey step (AMBIGUOUS_MULTI_PAYER_NETTING->G, never auto-decompose). idempotency mints crypto.randomUUID, caller holds it stable per submit attempt.
+- [Phase Phase 05]: 05-04: ~20 primitives are THIN wrappers over design-system.css classes (radius by role; pill ONLY on .chip); Money is the single renderer (.cur/.minor via lib/money.ts, zero arithmetic, data-driven minor units); Icon is a hand-ported inline line-SVG set (1.75 stroke, zero dependency).
+- [Phase Phase 05]: 05-04: AppShell renders all three chromes (side-rail/app-header/bottom-nav) + page-head with default/rootless/form-back variants; active nav is CONTROLLED via the active prop using react-router Link + explicit aria-current (NOT NavLink, whose URL-match would clobber it). DebtEdge reproduces the balances.html gold-standard .edge-row DOM, colorblind-safe (arrow+text+sign).
 
 ### Pending Todos
 
@@ -154,6 +157,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T14:11:41.111Z
-Stopped at: Completed 04-03-PLAN.md (receipt views + routes + media volume) — Phase 04 complete, ready for HUMAN-UAT
+Last session: 2026-05-31T14:28:54.783Z
+Stopped at: Completed 05-04-PLAN.md (primitive components + AppShell)
 Resume file: None

@@ -169,7 +169,7 @@ Plans:
 **Wave 2** *(blocked on 05-01; parallel — disjoint files)*
 
 - [x] 05-02-PLAN.md — Data contract layer (RED-first): zod DTOs mirroring the REAL serializers + lib/money.ts (Intl display-only, no-math guard) + lib/errors.ts (400/401/403/409 map; login-400=creds; domain-code→step) + lib/idempotency.ts
-- [ ] 05-04-PLAN.md — ~20 primitives as thin wrappers over design-system.css + inline-SVG Icon set + responsive AppShell (side-rail/header/bottom-nav/page-head; rootless/form-back variants); Money + DebtEdge gold-standard
+- [x] 05-04-PLAN.md — ~20 primitives as thin wrappers over design-system.css + inline-SVG Icon set + responsive AppShell (side-rail/header/bottom-nav/page-head; rootless/form-back variants); Money + DebtEdge gold-standard
 
 **Wave 3** *(blocked on 05-01 + 05-02)*
 
@@ -205,7 +205,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
-| 5. Responsive React Web App | 2/12 | In Progress|  |
+| 5. Responsive React Web App | 3/12 | In Progress|  |
 
 ---
 *Roadmap created: 2026-05-30*
