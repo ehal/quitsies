@@ -2,16 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: milestone_complete
-last_updated: 2026-05-31T17:42:29.721Z
+status: planning
+last_updated: "2026-05-31T18:31:16.825Z"
 last_activity: 2026-05-31
 progress:
-  total_phases: 5
+  total_phases: 6
   completed_phases: 5
   total_plans: 28
   completed_plans: 29
-  percent: 100
-stopped_at: Milestone complete (Phase 5 was final phase)
+  percent: 83
 ---
 
 # Project State
@@ -21,16 +20,16 @@ stopped_at: Milestone complete (Phase 5 was final phase)
 See: .planning/PROJECT.md (updated 2026-05-30)
 
 **Core value:** Accurately answer "who owes whom, and how much" for a group's shared trip spending — with correct partial participation, alcohol sub-splits, and multi-payer expenses — provably correct and tamper-evident.
-**Current focus:** Milestone complete
+**Current focus:** Closing v1 gaps (Phase 6)
 
 ## Current Position
 
-Phase: 5
+Phase: 6
 Plan: Not started
-Status: Milestone complete
+Status: Phase 6 added - planning pending
 Last activity: 2026-05-31
 
-Progress: [██████████] 100%
+Progress: [████████░░] 83%
 
 ## Performance Metrics
 
@@ -84,6 +83,10 @@ Progress: [██████████] 100%
 | Phase 05 P12 | 19min | 3 tasks | 11 files |
 
 ## Accumulated Context
+
+### Roadmap Evolution
+
+- Phase 6 added: Close v1 gaps: expense-detail enrichment (HIST-02/RCPT-02) + categories endpoint (EXP-01/03)
 
 ### Decisions
 
