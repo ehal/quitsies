@@ -41,7 +41,7 @@ from domain import (
 )
 from domain.errors import DomainValidationError
 
-from .models import AlcoholLine, Expense, IdempotencyKey, Participation, Payment
+from .models import AlcoholLine, Expense, IdempotencyKey, Participation, Payment, Settlement
 
 #: re-disable of an already-disabled expense (the view maps this to 409 — CC-71). ``disable()``
 #: itself does NOT guard, so the service guards before calling it.
@@ -484,6 +484,96 @@ def restore_expense(*, expense, actor, reason):
         reason=reason,
     )
     return expense
+
+
+# --------------------------------------------------------------------------- #
+# Settlement lifecycle (SETTLE-01/02) — create + soft-delete + restore (Plan 04 Task 1).
+#
+# A Settlement is a direct payer->payer transfer; it has NO engine input — it is folded into
+# ``compute_trip_balances`` post-engine (the A2 sign convention already lives there). So these
+# functions are PURELY the persistence + audit lifecycle (mirroring the expense lifecycle
+# above); the balance maths is unchanged. ``compute_trip_balances`` iterates
+# ``trip.settlements.all()`` (the default ``objects`` manager = ACTIVE only), so a disabled
+# settlement automatically contributes 0 — disable_settlement needs no extra balance work.
+# --------------------------------------------------------------------------- #
+@transaction.atomic
+def create_settlement(*, trip, actor, from_payer, to_payer, amount, date):
+    """Persist a Settlement ("from_payer paid to_payer amount") + a create audit, atomically.
+
+    ``from_payer``/``to_payer`` arrive validated same-trip (and distinct) by
+    ``SettlementSerializer`` — the CR-01 cross-trip guard (T-03-18). Returns the settlement.
+    The recorded transfer reduces the from_payer<->to_payer balance edge on the next
+    recompute-on-read (the A2 fold in ``compute_trip_balances``).
+    """
+    settlement = Settlement.objects.create(
+        trip=trip,
+        from_payer=from_payer,
+        to_payer=to_payer,
+        amount=amount,
+        date=date,
+        created_by=actor,
+    )
+    # Append-only create audit (create is not an accountable action — no reason required).
+    write_audit(
+        trip=trip,
+        actor=actor,
+        action="create",
+        target=settlement,
+        before=None,
+        after=serialize_snapshot(settlement),
+        reason="",
+    )
+    return settlement
+
+
+def disable_settlement(*, settlement, actor, reason):
+    """Soft-delete a Settlement via the Phase-2 ``disable`` primitive (contributes 0 to balances).
+
+    GUARDS re-disable first (CC-71, mirroring ``disable_expense``): an already-disabled
+    settlement raises ``DomainValidationError(ALREADY_DISABLED)`` (the view maps it to 409) —
+    ``disable()`` itself does NOT guard. Otherwise delegates to ``disable(...)`` (flips status +
+    writes the disable audit atomically; a blank reason raises ``REASON_REQUIRED``). The settlement
+    fold in ``compute_trip_balances`` iterates ACTIVE settlements only, so a disabled one drops
+    out of balances automatically (the previously-cleared edge re-opens — CC-67). Returns the
+    disabled settlement.
+    """
+    if settlement.status == settlement.Status.DISABLED:
+        raise DomainValidationError(
+            ALREADY_DISABLED,
+            "settlement is already disabled.",
+        )
+    return disable(settlement, actor=actor, reason=reason)
+
+
+@transaction.atomic
+def restore_settlement(*, settlement, actor, reason):
+    """Re-enable a disabled Settlement + write an ``action="enable"`` audit (parallels
+    ``restore_expense`` — Open Question 3 recommends create+soft-delete+restore for parity).
+
+    GUARDS restore-of-active (CC-71): a settlement that is not currently disabled raises
+    ``DomainValidationError(NOT_DISABLED)`` (guarded no-op). Otherwise, inside one atomic txn,
+    flips ``status`` back to active and writes the accountable enable audit (non-blank reason
+    required). Returns the restored settlement.
+    """
+    if settlement.status != settlement.Status.DISABLED:
+        raise DomainValidationError(
+            NOT_DISABLED,
+            "only a disabled settlement can be restored.",
+        )
+    before = serialize_snapshot(settlement)
+    settlement.status = settlement.Status.ACTIVE
+    settlement.save(update_fields=["status"])
+    after = serialize_snapshot(settlement)
+    write_audit(
+        trip=settlement.trip,
+        actor=actor,
+        action="enable",
+        target=settlement,
+        before=before,
+        after=after,
+        reason=reason,
+    )
+    return settlement
 
 
 # --------------------------------------------------------------------------- #

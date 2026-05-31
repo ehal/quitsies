@@ -33,23 +33,28 @@ from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.common.mixins import TripScopedQuerysetMixin
 from apps.common.permissions import IsTripMember
 from apps.trips.models import Trip
 from domain.errors import DomainValidationError
 
-from .models import Expense
+from .models import Expense, Settlement
 from .pagination import LedgerCursorPagination
-from .serializers import ExpenseReadSerializer, ExpenseWriteSerializer
+from .serializers import ExpenseReadSerializer, ExpenseWriteSerializer, SettlementSerializer
 from .services import (
     ALREADY_DISABLED,
     NOT_DISABLED,
     _serialize_expense_result,
+    compute_trip_balances,
     create_expense,
+    create_settlement,
     disable_expense,
+    disable_settlement,
     edit_expense,
     restore_expense,
+    restore_settlement,
 )
 
 #: The soft-delete / restore guard codes the service raises (CC-71). The global handler would
@@ -57,6 +62,23 @@ from .services import (
 #: an already-in-that-state expense is a conflict, not a bad request). Every OTHER
 #: ``DomainValidationError`` still falls through to the 400 handler.
 _CONFLICT_CODES = frozenset({ALREADY_DISABLED, NOT_DISABLED})
+
+
+def _conflict_or_reraise(exc):
+    """Map a soft-delete/restore guard code to a 409 Response; re-raise everything else.
+
+    ``ALREADY_DISABLED`` / ``NOT_DISABLED`` (CC-71) are conflicts, returned as a 409
+    ``{code, detail}`` body (mirroring the global handler's shape). Any OTHER
+    ``DomainValidationError`` (e.g. ``REASON_REQUIRED`` on a blank reason) is re-raised so the
+    Plan-01 global handler maps it to 400 — the view never swallows a non-conflict error. Shared
+    by ``ExpenseViewSet`` and ``SettlementViewSet`` (the lifecycle is identical).
+    """
+    if exc.code in _CONFLICT_CODES:
+        return Response(
+            {"code": exc.code, "detail": str(exc)},
+            status=http_status.HTTP_409_CONFLICT,
+        )
+    raise exc
 
 
 class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
@@ -195,7 +217,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         try:
             disable_expense(expense=expense, actor=request.user, reason=reason)
         except DomainValidationError as exc:
-            return self._conflict_or_reraise(exc)
+            return _conflict_or_reraise(exc)
         return Response(status=http_status.HTTP_204_NO_CONTENT)
 
     # ----------------------------------------------------------------------- #
@@ -214,7 +236,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
                 expense=expense, actor=request.user, reason=request.data.get("reason", "restore")
             )
         except DomainValidationError as exc:
-            return self._conflict_or_reraise(exc)
+            return _conflict_or_reraise(exc)
         expense.refresh_from_db()
         return Response(ExpenseReadSerializer(expense).data, status=http_status.HTTP_200_OK)
 
@@ -240,18 +262,149 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             "payments": data["payments"],
         }
 
-    @staticmethod
-    def _conflict_or_reraise(exc):
-        """Map a soft-delete/restore guard code to a 409 Response; re-raise everything else.
 
-        ``ALREADY_DISABLED`` / ``NOT_DISABLED`` (CC-71) are conflicts, returned as a 409
-        ``{code, detail}`` body (mirroring the global handler's shape). Any OTHER
-        ``DomainValidationError`` (e.g. ``REASON_REQUIRED`` on a blank reason) is re-raised so the
-        Plan-01 global handler maps it to 400 — the view never swallows a non-conflict error.
+# =========================================================================== #
+# Plan 04 — Settlement lifecycle viewset + the recompute-on-read balances singleton.
+# (Appended after ExpenseViewSet; the IDOR spine + 409 carve-out are copied from it.)
+# =========================================================================== #
+class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
+    """CRUD over Settlements (create / history list / soft-delete / restore) — SETTLE-01/02.
+
+    Mirrors ``ExpenseViewSet`` (the IDOR spine + the 409 carve-out): ``trip_lookup`` is the
+    mixin default (``trip__memberships__user``) — Settlement has a ``trip`` FK, so the LIST is
+    membership-scoped (a non-member gets ``[]``); ``IsTripMember`` 404s a non-member on
+    detail/write; ``IsAuthenticated`` 401s an unauth request.
+
+    A settlement is a direct payer->payer transfer with NO engine input — ``create()`` validates
+    the same-trip payer references (CR-01) and persists via ``create_settlement``; the balance
+    fold (the A2 sign) lives in ``compute_trip_balances`` and is exercised through ``BalancesView``.
+    """
+
+    queryset = Settlement.objects.all()
+    serializer_class = SettlementSerializer
+    permission_classes = [IsAuthenticated, IsTripMember]
+    pagination_class = LedgerCursorPagination
+
+    #: Actions that must SEE disabled rows (mirrors ExpenseViewSet): ``list`` is the history feed
+    #: (active + disabled, flagged); ``restore`` targets a disabled settlement BY DEFINITION;
+    #: ``destroy`` must resolve a disabled settlement so a RE-disable returns the CC-71 409 rather
+    #: than a 404 that would wrongly hide an existing-but-disabled row from its own member.
+    _ALL_OBJECTS_ACTIONS = frozenset({"list", "restore", "destroy"})
+
+    def _scoped_trip(self):
+        """Resolve the create-target trip from the request, membership-checked (cached).
+
+        Identical to ``ExpenseViewSet._scoped_trip``: the client names ``trip`` in the payload
+        (create) or the ``trip`` query param (list); we look it up through the user's memberships
+        so a foreign/unknown trip 404s before any insert (CR-02 write-hole fix). Cached so the
+        membership query runs ONCE per request despite ``get_serializer_context`` + ``create``.
         """
-        if exc.code in _CONFLICT_CODES:
-            return Response(
-                {"code": exc.code, "detail": str(exc)},
-                status=http_status.HTTP_409_CONFLICT,
+        if not hasattr(self, "_scoped_trip_cache"):
+            trip_id = self.request.data.get("trip") or self.request.query_params.get("trip")
+            self._scoped_trip_cache = get_object_or_404(
+                Trip.objects.filter(memberships__user=self.request.user).distinct(),
+                pk=trip_id,
             )
-        raise exc
+        return self._scoped_trip_cache
+
+    def get_queryset(self):
+        """Scope by trip membership; ``list``/``restore``/``destroy`` see disabled rows.
+
+        ``all_objects`` for the history-flag / restore-target / re-disable-guard actions, the
+        default ``objects`` (ACTIVE only) otherwise. Membership scoping is applied in EVERY branch
+        so a non-member still gets ``[]``/404 — IDOR holds regardless of manager (the ``all_objects``
+        branch never widens visibility beyond the user's own trips).
+        """
+        base = (
+            Settlement.all_objects
+            if self.action in self._ALL_OBJECTS_ACTIONS
+            else Settlement.objects
+        )
+        return base.filter(trip__memberships__user=self.request.user).distinct()
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        # On create the serializer needs the resolved trip to validate same-trip payer ids (CR-01).
+        # Guarded by getattr(request) so drf-spectacular schema generation is safe.
+        if getattr(self, "action", None) == "create" and getattr(self, "request", None) is not None:
+            ctx["trip"] = self._scoped_trip()
+        return ctx
+
+    def create(self, request, *args, **kwargs):
+        """Validate the settlement payload + call ``create_settlement`` -> 201.
+
+        The serializer checks the same-trip payer references (CR-01) + ``from_payer != to_payer``;
+        the service persists + audits atomically. Returns the created settlement's representation.
+        """
+        trip = self._scoped_trip()
+        s = SettlementSerializer(data=request.data, context={"trip": trip})
+        s.is_valid(raise_exception=True)
+        settlement = create_settlement(
+            trip=trip,
+            actor=request.user,
+            from_payer=s.validated_data["from_payer"],
+            to_payer=s.validated_data["to_payer"],
+            amount=s.validated_data["amount"],
+            date=s.validated_data["date"],
+        )
+        return Response(
+            SettlementSerializer(settlement).data, status=http_status.HTTP_201_CREATED
+        )
+
+    def destroy(self, request, *args, **kwargs):
+        """Soft-delete via ``disable_settlement`` (reason + actor, append-only audit) -> 204.
+
+        Re-disabling an already-disabled settlement raises ``ALREADY_DISABLED`` -> 409 (a
+        conflict, not a bad request). A blank reason raises ``REASON_REQUIRED`` -> 400 via the
+        global handler (every non-conflict ``DomainValidationError`` is re-raised, NOT swallowed).
+        """
+        settlement = self.get_object()
+        reason = request.data.get("reason", "")
+        try:
+            disable_settlement(settlement=settlement, actor=request.user, reason=reason)
+        except DomainValidationError as exc:
+            return _conflict_or_reraise(exc)
+        return Response(status=http_status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["post"])
+    def restore(self, request, pk=None):
+        """Re-enable a disabled settlement via ``restore_settlement`` (action="enable" audit).
+
+        Restoring a settlement that is not disabled raises ``NOT_DISABLED`` -> 409. Returns the
+        restored settlement's representation.
+        """
+        settlement = self.get_object()
+        try:
+            restore_settlement(
+                settlement=settlement,
+                actor=request.user,
+                reason=request.data.get("reason", "restore"),
+            )
+        except DomainValidationError as exc:
+            return _conflict_or_reraise(exc)
+        settlement.refresh_from_db()
+        return Response(SettlementSerializer(settlement).data, status=http_status.HTTP_200_OK)
+
+
+class BalancesView(APIView):
+    """``GET /api/trips/{trip_id}/balances/`` — recompute who-owes-whom on EVERY read.
+
+    A singleton-per-trip read (not a CRUD collection), so an ``APIView`` mounted at a nested
+    ``path()`` with a ``trip_id`` kwarg (Pitfall 8 — the CONTEXT nested URL shape with no new
+    dependency). The trip is resolved membership-scoped from the kwarg
+    (``Trip.objects.filter(memberships__user=request.user)``), so a NON-MEMBER 404s the singleton
+    — the IDOR guarantee on the nested read (T-03-17), the same membership-scoping the viewsets'
+    ``_scoped_trip`` uses. ``IsTripMember`` is also set for defense-in-depth.
+
+    ``compute_trip_balances`` recomputes from the ACTIVE ledger (no stored/mutable balance column
+    — CC-67/CC-25), feeding each expense's FROZEN ``overlay_snapshot`` into the engine and folding
+    ACTIVE settlements in post-engine (the A2 sign). Money is returned as decimal strings (CC-38).
+    """
+
+    permission_classes = [IsAuthenticated, IsTripMember]
+
+    def get(self, request, trip_id):
+        trip = get_object_or_404(
+            Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
+        )
+        return Response(compute_trip_balances(trip))

@@ -26,7 +26,7 @@ from rest_framework import serializers
 
 from domain.errors import NEGATIVE_TOTAL, DomainValidationError
 
-from .models import Expense
+from .models import Expense, Settlement
 
 
 # --------------------------------------------------------------------------- #
@@ -173,3 +173,59 @@ class ExpenseReadSerializer(serializers.ModelSerializer):
         model = Expense
         fields = ["id", "trip", "category", "date", "total", "status", "created_by", "created_at"]
         read_only_fields = ["id", "trip", "status", "created_by", "created_at"]
+
+
+# --------------------------------------------------------------------------- #
+# Settlement serializer (create + history) — explicit fields, same-trip payer guard (CR-01).
+# --------------------------------------------------------------------------- #
+class SettlementSerializer(serializers.ModelSerializer):
+    """Serialize + validate a Settlement ("from_payer paid to_payer amount").
+
+    EXPLICIT ``fields`` (never ``__all__`` — T-02-19). ``trip`` / ``status`` / ``created_by``
+    are server-set and read-only (a client must not mass-assign ownership, undelete, or move a
+    settlement between trips — T-03-21). ``status`` is EXPOSED so the SPA flags a disabled
+    settlement in the history feed. ``amount`` serializes as a STRING via
+    ``COERCE_DECIMAL_TO_STRING = True`` (base.py) — never hand-``str()``.
+
+    THE SAME-TRIP GUARD (CR-01 / T-03-18): the view supplies the membership-scoped trip via
+    ``context["trip"]`` (mirroring ``ExpenseViewSet``); ``validate()`` asserts both
+    ``from_payer`` and ``to_payer`` belong to THAT trip and that they are DISTINCT — a cross-trip
+    payer reference or a self-settlement is a clean 400, never a persisted bad row. (DRF
+    ``PrimaryKeyRelatedField`` resolves the ids to ``Person`` instances first; the cross-trip
+    membership of those instances is what we assert here.)
+    """
+
+    class Meta:
+        model = Settlement
+        # EXPLICIT fields — never "__all__" (T-02-19 mass-assignment guard).
+        fields = ["id", "trip", "from_payer", "to_payer", "amount", "date", "status", "created_by", "created_at"]
+        read_only_fields = ["id", "trip", "status", "created_by", "created_at"]
+
+    def validate(self, attrs):
+        """Same-trip ``from_payer``/``to_payer`` (CR-01) + ``from_payer != to_payer`` (T-03-18).
+
+        Arithmetic (the amount sign, the balance fold) is NOT this layer's job — the ledger fold
+        in ``compute_trip_balances`` owns it. This is purely the cross-trip reference + degenerate
+        self-transfer data-quality guard, mirroring ``ExpenseWriteSerializer.validate``'s same-trip
+        person/payer checks.
+        """
+        trip = self.context["trip"]
+        valid_person_ids = set(trip.persons.values_list("id", flat=True))
+
+        from_payer = attrs["from_payer"]
+        to_payer = attrs["to_payer"]
+
+        foreign = [
+            p.id for p in (from_payer, to_payer) if p.id not in valid_person_ids
+        ]
+        if foreign:
+            raise serializers.ValidationError(
+                {"from_payer": f"payer(s) {foreign} do not belong to this trip."}
+            )
+
+        if from_payer.id == to_payer.id:
+            raise serializers.ValidationError(
+                {"to_payer": "from_payer and to_payer must be different people."}
+            )
+
+        return attrs
