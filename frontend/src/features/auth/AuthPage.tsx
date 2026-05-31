@@ -1,0 +1,388 @@
+// AuthPage.tsx — the ONE shell-free screen (login.md). Login ⇄ register on a single page; the
+// route PATH selects the mode (/login | /register) so a deep-link opens the right tab and the
+// Segmented toggle navigates (back/forward behave). RHF + zod (authSchemas). It is the ONE
+// shell-free screen — it does NOT mount the responsive app chrome (no side-rail/header/bottom-nav).
+//
+// Load-bearing contracts:
+//   - Real bodies: login {email,password}; register {email,password1,password2} — NO `name`.
+//   - Invalid credentials: a LOGIN 400 renders the inline Banner «Неверный email или пароль»
+//     (isLoginCredentialsError) and DOES NOT trigger the refresh/redirect (Pitfall 2). A register
+//     400 maps to field errors (toUiError → kind:"fields").
+//   - On success: queryClient.clear() (drop any stale anonymous cache) → navigate to a validated
+//     same-origin relative ?next= (open-redirect guard) else /trips.
+//   - Accessibility: error Banner is role="alert"; on a shape error we focus the offending field
+//     (RHF default) — NEVER scrollIntoView.
+
+import { useState } from "react";
+import type { ReactNode } from "react";
+import { useLocation, useNavigate, useSearchParams, Link } from "react-router-dom";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
+
+import { login, register as registerAccount } from "../../api/auth";
+import { isLoginCredentialsError, toUiError } from "../../lib/errors";
+import { Banner, Button, Field, Input, Segmented } from "../../components";
+import { loginSchema, registerSchema } from "./authSchemas";
+import type { LoginValues, RegisterValues } from "./authSchemas";
+import styles from "./AuthPage.module.css";
+
+type Mode = "login" | "register";
+
+const INVALID_CREDENTIALS = "Неверный email или пароль";
+const GENERIC_ERROR = "Что-то пошло не так. Попробуйте ещё раз";
+
+/**
+ * Validate a ?next= return target. Honor it ONLY when it is a same-origin RELATIVE path
+ * (starts with a single "/", not "//" which is protocol-relative, and has no scheme) — the
+ * open-redirect guard (T-05-15). Anything else falls back to the default destination.
+ */
+function safeNext(next: string | null): string | null {
+  if (!next) return null;
+  // Reject protocol-relative ("//evil.com") and absolute ("http://…", "https://…", "javascript:…").
+  if (!next.startsWith("/") || next.startsWith("//")) return null;
+  return next;
+}
+
+export function AuthPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const queryClient = useQueryClient();
+
+  // Mode lives in the route: /register → register, anything else (/login) → login.
+  const mode: Mode = location.pathname === "/register" ? "register" : "login";
+
+  // The shared server-error line (invalid creds / network). Cleared when switching mode.
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  function goToMode(next: Mode) {
+    setServerError(null);
+    navigate(next === "register" ? "/register" : "/login");
+  }
+
+  /** Establish the session: drop stale anonymous cache, then redirect (validated ?next= or /trips). */
+  function onAuthSuccess() {
+    queryClient.clear();
+    const next = safeNext(searchParams.get("next"));
+    navigate(next ?? "/trips", { replace: true });
+  }
+
+  return (
+    <div className={styles.auth}>
+      <BrandPanel />
+
+      <section className={styles.panel}>
+        <div className={`card ${styles.card}`}>
+          <div className="card-pad">
+            <div className={styles.head}>
+              <h2 id="authTitle">{mode === "register" ? "Создайте аккаунт" : "С возвращением"}</h2>
+              <p id="authSubtitle">
+                {mode === "register"
+                  ? "Зарегистрируйтесь, чтобы делить расходы поездки."
+                  : "Войдите, чтобы вернуться к балансам поездки."}
+              </p>
+            </div>
+
+            <div className={styles.segRow}>
+              <Segmented<Mode>
+                aria-label="Вход или регистрация"
+                value={mode}
+                onChange={goToMode}
+                options={[
+                  { value: "login", label: "Войти" },
+                  { value: "register", label: "Регистрация" },
+                ]}
+              />
+            </div>
+
+            {serverError != null ? (
+              <Banner kind="error" className={styles.banner}>
+                {serverError}
+              </Banner>
+            ) : null}
+
+            {mode === "register" ? (
+              <RegisterForm
+                onSuccess={onAuthSuccess}
+                setServerError={setServerError}
+              />
+            ) : (
+              <LoginForm onSuccess={onAuthSuccess} setServerError={setServerError} />
+            )}
+
+            {mode === "register" ? (
+              <p className={styles.foot}>
+                Регистрируясь, вы соглашаетесь с <Link to="#">условиями</Link> и{" "}
+                <Link to="#">политикой данных</Link>.
+              </p>
+            ) : null}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// --------------------------------------------------------------------------- //
+// Login form — { email, password }                                            //
+// --------------------------------------------------------------------------- //
+function LoginForm({
+  onSuccess,
+  setServerError,
+}: {
+  onSuccess: () => void;
+  setServerError: (msg: string | null) => void;
+}) {
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<LoginValues>({ resolver: zodResolver(loginSchema) });
+  const [shown, setShown] = useState(false);
+
+  async function onSubmit(values: LoginValues) {
+    setServerError(null);
+    try {
+      await login(values);
+      onSuccess();
+    } catch (e) {
+      // A LOGIN 400 = invalid credentials → inline, NEVER a refresh/redirect (Pitfall 2).
+      if (isLoginCredentialsError(e, "/auth/login/")) {
+        setServerError(INVALID_CREDENTIALS);
+        return;
+      }
+      const ui = toUiError(e);
+      setServerError(ui.kind === "retry" ? GENERIC_ERROR : INVALID_CREDENTIALS);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit(onSubmit)} noValidate>
+      <Field htmlFor="email" label="Почта" error={errors.email?.message}>
+        <Input
+          id="email"
+          type="email"
+          inputMode="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          invalid={errors.email != null}
+          {...register("email")}
+        />
+      </Field>
+
+      <Field htmlFor="password" label="Пароль" error={errors.password?.message}>
+        <div className={styles.inputWrap}>
+          <Input
+            id="password"
+            type={shown ? "text" : "password"}
+            autoComplete="current-password"
+            placeholder="Введите пароль"
+            invalid={errors.password != null}
+            {...register("password")}
+          />
+          <RevealButton shown={shown} onToggle={() => setShown((s) => !s)} />
+        </div>
+      </Field>
+
+      <div className={styles.submitRow}>
+        <Button type="submit" variant="primary" block disabled={isSubmitting}>
+          {isSubmitting ? "Входим…" : "Войти"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// --------------------------------------------------------------------------- //
+// Register form — { email, password1, password2 } (NO name)                   //
+// --------------------------------------------------------------------------- //
+function RegisterForm({
+  onSuccess,
+  setServerError,
+}: {
+  onSuccess: () => void;
+  setServerError: (msg: string | null) => void;
+}) {
+  const {
+    register,
+    handleSubmit,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<RegisterValues>({ resolver: zodResolver(registerSchema) });
+  const [shown, setShown] = useState(false);
+
+  async function onSubmit(values: RegisterValues) {
+    setServerError(null);
+    try {
+      // Submit EXACTLY {email,password1,password2} — no name (allauth has no home for it).
+      await registerAccount({
+        email: values.email,
+        password1: values.password1,
+        password2: values.password2,
+      });
+      onSuccess();
+    } catch (e) {
+      const ui = toUiError(e);
+      if (ui.kind === "fields") {
+        // Map DRF field errors back onto the form (email / password1 / password2).
+        let mapped = false;
+        for (const [key, msgs] of Object.entries(ui.fields)) {
+          if (key === "email" || key === "password1" || key === "password2") {
+            setError(key, { message: Array.isArray(msgs) ? msgs.join(" ") : String(msgs) });
+            mapped = true;
+          }
+        }
+        if (!mapped) setServerError(GENERIC_ERROR);
+        return;
+      }
+      setServerError(GENERIC_ERROR);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit(onSubmit)} noValidate>
+      <Field htmlFor="email" label="Почта" error={errors.email?.message}>
+        <Input
+          id="email"
+          type="email"
+          inputMode="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          invalid={errors.email != null}
+          {...register("email")}
+        />
+      </Field>
+
+      <Field htmlFor="password1" label="Пароль" error={errors.password1?.message}>
+        <div className={styles.inputWrap}>
+          <Input
+            id="password1"
+            type={shown ? "text" : "password"}
+            autoComplete="new-password"
+            placeholder="Придумайте пароль"
+            invalid={errors.password1 != null}
+            {...register("password1")}
+          />
+          <RevealButton shown={shown} onToggle={() => setShown((s) => !s)} />
+        </div>
+      </Field>
+
+      <Field htmlFor="password2" label="Повторите пароль" error={errors.password2?.message}>
+        <Input
+          id="password2"
+          type={shown ? "text" : "password"}
+          autoComplete="new-password"
+          placeholder="Ещё раз"
+          invalid={errors.password2 != null}
+          {...register("password2")}
+        />
+      </Field>
+
+      <div className={styles.submitRow}>
+        <Button type="submit" variant="primary" block disabled={isSubmitting}>
+          {isSubmitting ? "Создаём…" : "Создать аккаунт"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// --------------------------------------------------------------------------- //
+// RevealButton — 44x44 password visibility toggle (icon-only; aria-pressed).   //
+// --------------------------------------------------------------------------- //
+function RevealButton({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className={styles.revealBtn}
+      aria-pressed={shown}
+      aria-label={shown ? "Скрыть пароль" : "Показать пароль"}
+      onClick={onToggle}
+    >
+      {shown ? (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="M3 3l18 18" />
+          <path d="M10.6 6.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9" />
+          <path d="M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4.3-1" />
+          <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
+// --------------------------------------------------------------------------- //
+// BrandPanel — the warm left/top brand + value pitch (decorative, shell-free). //
+// --------------------------------------------------------------------------- //
+function BrandPanel(): ReactNode {
+  return (
+    <section className={styles.brand}>
+      <div className={styles.brandMark}>
+        <span className={styles.mk} aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z" />
+          </svg>
+        </span>
+        <span className={styles.wm}>
+          Trip Budget<span className={styles.sb}>кто кому должен</span>
+        </span>
+      </div>
+
+      <div className={styles.pitch}>
+        <div className={`t-kicker ${styles.pitchKicker}`}>Бюджет поездки</div>
+        <h1>Кто кому должен — точно и без споров</h1>
+        <p>Скиньте расходы в одну поездку, а мы сведём балансы между всеми участниками до копейки.</p>
+        <svg
+          className={styles.spot}
+          viewBox="0 0 320 220"
+          fill="none"
+          role="img"
+          aria-label="Двое участников рассчитываются по поездке"
+        >
+          <path d="M28 178h264" stroke="var(--border-strong)" strokeWidth="1.75" strokeLinecap="round" />
+          <path
+            d="M40 178c22-34 58-44 90-30s52 8 78-14 44-18 60 6"
+            stroke="var(--border-strong)"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            opacity="0.55"
+          />
+          <path
+            d="M232 58a24 24 0 1 0-48 0c0 17 24 38 24 38s24-21 24-38z"
+            fill="var(--accent-weak)"
+            stroke="var(--accent)"
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+          />
+          <circle cx="208" cy="56" r="8" fill="var(--surface)" stroke="var(--accent)" strokeWidth="1.75" />
+          <circle cx="92" cy="80" r="15" fill="var(--surface)" stroke="var(--fg-muted)" strokeWidth="1.75" />
+          <path
+            d="M70 168v-34a22 22 0 0 1 44 0v34"
+            fill="var(--surface)"
+            stroke="var(--fg-muted)"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+          />
+          <circle cx="150" cy="118" r="17" fill="var(--accent)" stroke="none" />
+          <path
+            d="M150 110v16M146 114h6a3 3 0 0 1 0 6h-4a3 3 0 0 0 0 6h6"
+            stroke="var(--on-accent)"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+
+      <div className={styles.brandFoot}>Greek Islands · 6 дней · 6 участников</div>
+    </section>
+  );
+}
+
+export default AuthPage;

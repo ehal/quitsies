@@ -19,14 +19,14 @@
 //
 // Screens not yet built (waves 5-7) are referenced as lightweight PLACEHOLDER elements (a <div/>
 // stub) so the table typechecks and the IA is reachable now; later plans replace each stub with
-// the real screen. The AuthPage placeholder is replaced by the real shell-free AuthPage in this
-// plan's auth task. The TripLayout (ActiveTripProvider + AppShell) is the real shell; only the
-// screen leaves under it are stubs.
+// the real screen. The auth routes already mount the real shell-free AuthPage. The TripLayout
+// (ActiveTripProvider) is the real layout; only the screen leaves under it are stubs.
 
 import { createBrowserRouter, Navigate, Outlet } from "react-router-dom";
 
 import { ProtectedRoute } from "./ProtectedRoute";
 import { ActiveTripProvider } from "./ActiveTripProvider";
+import { AuthPage } from "../features/auth/AuthPage";
 
 // ── Placeholder screen elements ──────────────────────────────────────────────
 // One <div/> stub per not-yet-built screen, tagged by a data-screen attribute so a smoke test /
@@ -52,9 +52,9 @@ function TripLayout() {
 
 export const router = createBrowserRouter([
   // ── PUBLIC (shell-free) ─────────────────────────────────────────────────────
-  // login ⇄ register: one page, the path selects the mode. Replaced by the real AuthPage below.
-  { path: "/login", element: <Placeholder screen="auth-login" /> },
-  { path: "/register", element: <Placeholder screen="auth-register" /> },
+  // login ⇄ register: ONE page (AuthPage); the path selects the mode (shell-free).
+  { path: "/login", element: <AuthPage /> },
+  { path: "/register", element: <AuthPage /> },
 
   // ── PROTECTED ────────────────────────────────────────────────────────────────
   {

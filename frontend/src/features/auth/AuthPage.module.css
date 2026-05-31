@@ -1,0 +1,259 @@
+/* AuthPage.module.css — screen-local layout ONLY for the shell-free auth screen (login.md
+   "Design-system classes"). Ported from design/login.html's <style> block; the demo-hint is
+   dropped (mockup scaffolding, not product copy). NO token redefinition and NO design-system
+   class redefinition — these are layout-only, module-scoped class names; the card/btn/segmented/
+   field visuals come from the global design-system.css. All values reference existing tokens. */
+
+/* full-viewport grid; no app shell. min-height: 100dvh so mobile chrome doesn't clip the card. */
+.auth {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+/* ---------- LEFT / TOP : warm brand + value panel ---------- */
+.brand {
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-8) var(--sp-4) var(--sp-6);
+  background: var(--bg);
+}
+.brandMark {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  justify-content: center;
+}
+.mk {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-md);
+  flex-shrink: 0;
+  background: var(--accent);
+  display: grid;
+  place-items: center;
+  box-shadow: var(--e1);
+}
+.mk svg {
+  width: 24px;
+  height: 24px;
+  stroke: var(--on-accent);
+  stroke-width: 1.9;
+  fill: none;
+}
+.wm {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 20px;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+.wm .sb {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-subtle);
+  letter-spacing: 0;
+}
+
+/* value prop + spot illustration — hidden on small mobile, visible from larger phones up */
+.pitch {
+  display: none;
+}
+.pitchKicker {
+  margin-bottom: var(--sp-3);
+}
+.pitch h1 {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  font-size: 30px;
+  line-height: 1.12;
+  max-width: 16ch;
+}
+.pitch p {
+  color: var(--fg-muted);
+  font-size: 15px;
+  line-height: 1.55;
+  max-width: 34ch;
+  margin-top: var(--sp-3);
+}
+.spot {
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  display: block;
+}
+.brandFoot {
+  font-size: 13px;
+  color: var(--fg-subtle);
+}
+
+/* ---------- RIGHT / BOTTOM : auth card ---------- */
+.panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--sp-2) var(--sp-4) var(--sp-10);
+}
+.card {
+  width: 100%;
+  max-width: 408px;
+  margin-inline: auto;
+}
+.head {
+  margin-bottom: var(--sp-5);
+}
+.head h2 {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.head p {
+  color: var(--fg-muted);
+  font-size: 14px;
+  margin-top: 4px;
+}
+
+.segRow {
+  display: flex;
+  margin-bottom: var(--sp-5);
+}
+.segRow > * {
+  width: 100%;
+}
+
+.banner {
+  margin-bottom: var(--sp-4);
+}
+
+/* password field with reveal control */
+.inputWrap {
+  position: relative;
+}
+.inputWrap input {
+  padding-right: 52px;
+}
+.revealBtn {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
+}
+.revealBtn:hover {
+  color: var(--fg-muted);
+  background: var(--surface-sunken);
+}
+.revealBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.revealBtn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.submitRow {
+  margin-top: var(--sp-6);
+}
+
+.foot {
+  margin-top: var(--sp-4);
+  color: var(--fg-subtle);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.foot a {
+  color: var(--fg-muted);
+  text-decoration: none;
+  border-bottom: 1px solid var(--border-strong);
+}
+.foot a:hover {
+  color: var(--fg);
+}
+
+/* larger phones / tablets: let the pitch + spot show, still one column */
+@media (min-width: 600px) {
+  .brand {
+    padding-top: var(--sp-10);
+    align-items: center;
+    text-align: center;
+  }
+  .pitch {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: var(--sp-6);
+  }
+  .pitch h1,
+  .pitch p {
+    text-align: center;
+  }
+  .pitch .spot {
+    margin-top: var(--sp-6);
+  }
+}
+
+/* ---------- DESKTOP >=1024: two-pane split ---------- */
+@media (min-width: 1024px) {
+  .auth {
+    grid-template-columns: 1.05fr 1fr;
+  }
+  .brand {
+    text-align: left;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: var(--sp-12) var(--sp-12) var(--sp-10);
+    border-right: 1px solid var(--border);
+    background: var(--surface-sunken);
+  }
+  .brandMark {
+    justify-content: flex-start;
+  }
+  .pitch {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin-top: 0;
+    flex: 1;
+    justify-content: center;
+    max-width: 460px;
+  }
+  .pitch h1,
+  .pitch p {
+    text-align: left;
+  }
+  .pitch h1 {
+    font-size: 38px;
+  }
+  .pitch .spot {
+    margin-top: var(--sp-8);
+    max-width: 360px;
+  }
+  .panel {
+    padding: var(--sp-12);
+  }
+  .card {
+    max-width: 420px;
+  }
+}
+
+@media (min-width: 1440px) {
+  .auth {
+    grid-template-columns: 1fr 1fr;
+  }
+}
