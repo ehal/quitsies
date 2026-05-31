@@ -158,6 +158,35 @@ This file is the audit trail. Each entry: **Context → Question → Options →
   and cannot run Docker now; deferring is the only viable + recommended path and matches the established
   Phase-2 precedent. Phase 3 stands Complete (4/4) with all automated correctness proven.
 
+### D3.6 — Deep code review findings + idempotency-spec follow-up (combined hardening)
+- **Deep review (depth=deep, 30 files):** 3 Critical / 4 Warning / 3 Info. The money core is sound
+  (no float, frozen overlay/CC-23, correct A2 sign, recompute-on-read, IDOR on list+detail, import-linter
+  carve-out correct). The 3 Criticals are one systemic class — the documented persist-then-validate-under-
+  atomic pattern left **two more DB-CHECK 500/stack-trace-leak holes** beyond the one 03-03 already fixed:
+  - **CR-01:** negative payment `amount` trips `ck_payment_amount_nonneg` during persist → `IntegrityError`
+    (not a DomainValidationError) → DRF 500 + stack-trace leak, BEFORE the engine's
+    `PAYMENT_AMOUNT_NOT_POSITIVE` guard. The rejection matrix only tested `0.00` (passes the CHECK), so the
+    negative path was never exercised.
+  - **CR-02:** negative settlement `amount` — strictly worse (settlements have NO engine validation), so the
+    DB CHECK is the only defense and only ever surfaces as a 500.
+  - **CR-03:** `setup_trip` accepts an arbitrary `user` id unvalidated → (a) auth gap: any authed user can
+    attach ANY real account to their trip with no invite/consent; (b) non-existent id → FK IntegrityError 500.
+- **Idempotency follow-up (user directive, mid-run):** the user re-surfaced the STATE.md concern and gave a
+  detailed spec. Audit of the as-built `IdempotencyKey(trip,key,expense,created_at)` + race-safe reserve/replay
+  vs the spec → **4 gaps to close before phase-close:** (G1) no `payload_hash` → no **409 on same-key-different-
+  payload**; (G2) replay returns **201, not idempotent 200**; (G3) `Idempotency-Key` absent from the
+  **drf-spectacular OpenAPI schema**; (G4/G5) no tests for **exactly-one-audit-row** on double-submit and
+  **soft-deleted-expense-keeps-key-occupied**. Core dedup/race-safety/trip-scoping/replay-skips-audit already
+  correct.
+- **Decision:** ONE focused gsd-executor does both (review Criticals+Warnings AND idempotency completion) —
+  they touch the same files (services/serializers/models/views) and both need a migration, so a single agent
+  avoids conflicts; commit each concern atomically. Then re-review (deep) to confirm, re-run the suite, and
+  only then resolve the STATE.md idempotency concern + close the phase.
+- **Rationale:** Honors the user's explicit "deep review + auto-fix" and the "make create idempotent before
+  the endpoint locks" directive. The 500-leaks are real security/correctness regressions (info disclosure +
+  the T-03-01 threat the phase claimed closed); fixing the whole persist-then-validate class at once
+  (not just the 3 found instances) is the durable fix.
+
 ---
 
 ## Phase 4 — Receipt Photo Upload
