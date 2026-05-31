@@ -31,6 +31,21 @@ findings:
   info: 3
   total: 11
 status: issues_found
+fix_status: fixed
+fixed_at: 2026-06-01T00:00:00Z
+fix_scope: critical_warning
+dispositions:
+  CR-01: fixed          # commit 84973fe — parse create/edit via ExpenseDetail
+  CR-02: fixed          # commit cf95f6c — select_related(category) one-pass
+  CR-03: fixed          # commit ef39f50 — float-free integer-string fmt
+  WR-01: fixed          # commit 84973fe — schema-strip regression tests
+  WR-02: fixed          # commit cf95f6c — order_by(-id) deterministic active receipt
+  WR-03: deferred       # Phase-5 HIST-01 settlements pagination — out of Phase-6 scope (tech-debt)
+  WR-04: fixed          # commit ef39f50 — gate submit on authoritative categories
+  WR-05: fixed          # commit cf95f6c — single pass (merged with CR-02)
+  IN-01: skipped        # info-tier, out of fix scope (annotation-only)
+  IN-02: resolved_by_cr-01  # info-tier — CR-01 fix makes the MSW handler correct
+  IN-03: skipped        # info-tier, out of fix scope (shared-util refactor)
 ---
 
 # Phase 6: Code Review Report
@@ -71,9 +86,42 @@ The most serious issues are:
 
 ---
 
+## Fix Disposition (2026-06-01)
+
+Fix scope: **Critical + Warning** (Info findings annotated only). All 3 Critical and 4 of 5
+Warning findings fixed; WR-03 deferred as out-of-Phase-6-scope. Each fix verified (re-read +
+syntax/type check) and committed atomically; suites re-run green.
+
+| Finding | Disposition | Commit | Note |
+|---------|-------------|--------|------|
+| CR-01 | **fixed** | `84973fe` | `createExpense`/`editExpense` parse via `ExpenseDetail`; enriched keys survive. |
+| CR-02 | **fixed** | `cf95f6c` | `select_related("category")` kills the `category.name` N+1 (merged with WR-05). |
+| CR-03 | **fixed** | `ef39f50` | `fmt()` builds the decimal string from integer minor units — no IEEE-754. |
+| WR-01 | **fixed** | `84973fe` | Regression tests (dto.test.ts strip-doc + new expenses.test.ts) guard CR-01. |
+| WR-02 | **fixed** | `cf95f6c` | `order_by("-id")` makes the active-receipt pick deterministic. |
+| WR-03 | **deferred** | — | Settlements first-page-only is a **Phase-5 HIST-01** concern, not Phase-6 scope. Tracked as tech-debt (see note below). |
+| WR-04 | **fixed** | `ef39f50` | Submit gated on authoritative categories; seeded-fallback id can never be sent. |
+| WR-05 | **fixed** | `cf95f6c` | Two `trip.expenses.all()` scans collapsed into one pass. |
+| IN-01 | annotation-only (info) | — | Out of fix scope; `ExpenseResult` is now de-facto the documented narrow view (CR-01 fix). |
+| IN-02 | resolved by CR-01 (info) | — | The MSW `POST` handler already serves `tavernaDetail`; correct once CR-01 parses via `ExpenseDetail`. |
+| IN-03 | annotation-only (info) | — | Out of fix scope; `categoryResolver` duplication left for a future shared-util refactor. |
+
+**WR-03 deferral rationale:** the history page consuming only the first page of the
+cursor-paginated settlements feed predates Phase 6 — it is the Phase-5 HIST-01 settlements
+feed, untouched by the Phase-6 detail-enrichment/categories work. Fixing it (a
+`useInfiniteQuery` for settlements or a documented affordance) is a Phase-5-scoped change and
+is recorded here as tracked tech-debt rather than fixed under Phase 6. The existing `?? []`
+fallback is correct (no crash); the gap is only that settlements beyond the first page are not
+shown. Verification (the per-fix money/logic verification this run performed) did NOT modify
+`HistoryPage.tsx`.
+
+---
+
 ## Critical Issues
 
 ### CR-01: `createExpense` and `editExpense` parse enriched response through the old narrow `ExpenseResult` schema — silently strips enriched fields
+
+> **Disposition: FIXED** (commit `84973fe`) — both wrappers now `ExpenseDetail.parse(res.data)` and return `ExpenseDetailT`; unused `ExpenseResult`/`ExpenseResultT` imports dropped. Guarded by WR-01 regression tests.
 
 **File:** `frontend/src/api/expenses.ts:70`, `frontend/src/api/expenses.ts:97`
 
@@ -124,6 +172,8 @@ breakdown lists and adds the new fields — so no existing caller that accessed 
 ---
 
 ### CR-02: N+1 query — `expense.category.name` accessed in a loop without `select_related`
+
+> **Disposition: FIXED** (commit `cf95f6c`) — `compute_trip_reports` now iterates `trip.expenses.select_related("category").all()` (Option 1), so `category.name` costs no extra query. Fixed together with WR-05 (single pass). Returned shape and money strings unchanged.
 
 **File:** `backend/apps/expenses/services.py:371`
 
@@ -179,6 +229,8 @@ detail view but should be noted if `_serialize_expense_result` is ever used in a
 
 ### CR-03: Float division in `AddExpensePage.fmt()` violates the "never float in the money path" rule
 
+> **Disposition: FIXED** (commit `ef39f50`) — `fmt()` now builds the decimal string from the integer minor units via `String(abs).padStart(...)` + `slice` (quotient/remainder on integers), with no IEEE-754 division. Output byte-identical for valid inputs; 0-minor-unit currencies emit no trailing dot.
+
 **File:** `frontend/src/features/add-expense/AddExpensePage.tsx:188-190`
 
 **Issue:** The `fmt()` helper converts integer minor units to a display string via:
@@ -226,6 +278,8 @@ const fmt = (minor: number) => {
 
 ### WR-01: `ExpenseResult` and `ExpenseDetail` schemas diverge — `dto.test.ts` has no fail-case for receiving the OLD narrow shape from the enriched endpoint
 
+> **Disposition: FIXED** (commit `84973fe`) — added a `dto.test.ts` block asserting `ExpenseResult.parse(tavernaDetail)` STRIPS the enriched keys (`"participations" in parsed === false`, etc.) while `ExpenseDetail` preserves them, plus a new `frontend/src/api/expenses.test.ts` that drives the real `createExpense`/`editExpense` wrappers through MSW and asserts the enriched payload round-trips. Guards CR-01.
+
 **File:** `frontend/src/api/dto.test.ts:115-126`
 
 **Issue:** The `ExpenseResult` pass-case in `dto.test.ts` uses `expenseResultFixture` — a
@@ -253,6 +307,8 @@ intentional scope of `ExpenseResult` explicit.
 ---
 
 ### WR-02: `_serialize_expense_result` calls `expense.receipts.first()` — relies on manager ordering but `first()` ordering is undefined without `order_by`
+
+> **Disposition: FIXED** (commit `cf95f6c`) — now `expense.receipts.order_by("-id").first()`: deterministic, still ACTIVE-manager only (a detached/soft-deleted receipt stays invisible → `None`). Chose `-id` (monotonic, always present, the explicit "most-recently-attached" key) over `-created_at`.
 
 **File:** `backend/apps/expenses/services.py:246`
 
@@ -286,6 +342,8 @@ and open a ticket to add a `UniqueConstraint` on `(expense, status=active)` to t
 ---
 
 ### WR-03: `HistoryPage` — `settlementsQuery.data?.results` assumes paginated shape but `listSettlements` returns `SettlementPageT`; the `?? []` fallback is correct but the type is wrong
+
+> **Disposition: DEFERRED (out of Phase-6 scope) — tracked tech-debt.** The settlements-feed first-page-only consumption is a **Phase-5 HIST-01** concern (the settlements feed predates and is untouched by Phase 6's detail-enrichment/categories work). The `?? []` fallback is correct (no crash); the only gap is settlements beyond the first page are not shown. Fixing it (a `useInfiniteQuery` for settlements, symmetric with the expenses feed, or a documented affordance) belongs to Phase-5 HIST-01, not here. `HistoryPage.tsx` was deliberately NOT modified this run.
 
 **File:** `frontend/src/features/history/HistoryPage.tsx:160`
 
@@ -321,6 +379,8 @@ const settlements: SettlementT[] = settlementsQuery.data?.results ?? [];
 ---
 
 ### WR-04: `SEEDED_CATEGORY_IDS` fallback in `AddExpensePage` is still a real submit path on a deep-linked form load
+
+> **Disposition: FIXED** (commit `ef39f50`) — added a `categoriesAuthoritative` gate (live `listCategories` query succeeded OR a cached real source — setup-seed list / reports — exists). Both submit buttons `disabled` until it lifts AND the `submit()` handler short-circuits with a transient banner, so a `SEEDED_CATEGORY_IDS` guess can never reach the server on a cold deep-link. Gated at SUBMIT time (not by reseeding `categoryId` to `undefined`) to avoid reintroducing the 06-04 reseed race the author warned about. New `AddExpensePage.test.tsx` case proves a hung categories query blocks submit (zero POSTs).
 
 **File:** `frontend/src/features/add-expense/AddExpensePage.tsx:594`
 
@@ -362,6 +422,8 @@ time).
 
 ### WR-05: `compute_trip_reports` iterates `trip.expenses.all()` TWICE — two full table scans
 
+> **Disposition: FIXED** (commit `cf95f6c`) — the two loops are merged into ONE pass over `all_expenses = list(trip.expenses.select_related("category").all())` that builds `by_category` and `by_payer` from the same fetch. Also fixes CR-02 (the `select_related` eliminates the `category.name` N+1). Returned shape unchanged; `tests/backend/test_balances_reports_api.py` stays green.
+
 **File:** `backend/apps/expenses/services.py:367-384`
 
 **Issue:** `compute_trip_reports` has two separate `for expense in trip.expenses.all()` loops
@@ -395,6 +457,8 @@ This also incidentally fixes CR-02 (`select_related("category")` eliminates the 
 
 ### IN-01: `ExpenseResult` schema (pre-phase) no longer matches the backend's create/edit response shape — should be deprecated or kept explicitly narrow
 
+> **Disposition: NOT FIXED (info-tier, out of `critical_warning` fix scope).** The WR-01 regression tests added under CR-01 now explicitly document `ExpenseResult` as the deliberately-narrow view (the strip is asserted), which covers the intent; the suggested doc-comment annotation is a non-blocking nicety left for a future pass.
+
 **File:** `frontend/src/api/dto.ts:111-122`
 
 **Issue:** Since `_serialize_expense_result` now always emits the enriched shape (with
@@ -417,6 +481,8 @@ export const ExpenseResult = z.object({ ... });
 
 ### IN-02: `handlers.ts` MSW `POST /api/expenses/` handler returns `tavernaDetail` with status 201 — but `createExpense` parses via `ExpenseResult`, which strips the enriched fields
 
+> **Disposition: RESOLVED BY CR-01 (info-tier, no change needed).** The handler already serves the enriched `tavernaDetail`; with CR-01 fixed (`createExpense` parses via `ExpenseDetail`) the new `expenses.test.ts` exercises this handler and asserts the enriched fields survive — the masked path the review noted is now covered.
+
 **File:** `frontend/src/test/handlers.ts:65`
 
 **Issue:**
@@ -435,6 +501,8 @@ bug. After fixing CR-01, this handler is already correct.
 ---
 
 ### IN-03: `categoryNameResolver` and `categoryResolver` are duplicated between `ExpenseDetailPage.tsx` and `HistoryPage.tsx`
+
+> **Disposition: NOT FIXED (info-tier, out of `critical_warning` fix scope).** The shared-util extraction (`lib/categories.ts`) is a clean follow-up but touches two feature files for no behavioral change; left for a dedicated refactor pass.
 
 **File:** `frontend/src/features/expense-detail/ExpenseDetailPage.tsx:317-322`, `frontend/src/features/history/HistoryPage.tsx:101-104`
 
