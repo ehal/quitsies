@@ -1,0 +1,80 @@
+// handlers.ts — MSW 2.x request handlers returning the REAL DTO shapes (the reconciled Greek-trip
+// fixtures) for every consumed route. The shared `server` is started/reset/closed by the Vitest
+// setup (src/test/setup.ts); individual tests override behavior per-case with `server.use(...)`.
+//
+// Handler URLs use the `*/api/...` wildcard host because the axios client's baseURL is the relative
+// `/api`, which resolves against the jsdom origin — the wildcard matches regardless of that origin.
+// More-specific routes (/.../restore/, /.../receipts/) are registered BEFORE the `:id` route so the
+// first match wins correctly (MSW resolves in registration order).
+
+import { http, HttpResponse } from "msw";
+import { setupServer } from "msw/node";
+
+import * as greek from "./fixtures/greek-trip";
+
+export const handlers = [
+  // --- Auth ---------------------------------------------------------------- //
+  http.get("*/api/auth/user/", () => HttpResponse.json(greek.user)),
+  http.post("*/api/auth/login/", () => HttpResponse.json(greek.jwt)),
+  http.post("*/api/auth/logout/", () => new HttpResponse(null, { status: 200 })),
+  http.post("*/api/auth/token/refresh/", () => HttpResponse.json({ access: "refreshed" })),
+  http.post("*/api/auth/registration/", () => HttpResponse.json(greek.jwt, { status: 201 })),
+
+  // --- Trips / persons / setup --------------------------------------------- //
+  http.post("*/api/trips/setup/", () =>
+    HttpResponse.json(
+      {
+        trip: {
+          id: greek.TRIP_ID,
+          name: greek.trip.name,
+          currency: greek.trip.currency,
+          status: greek.trip.status,
+        },
+        persons: greek.persons.map((p) => ({
+          id: p.id,
+          display_name: p.display_name,
+          user: p.user,
+          settled_by: p.settled_by,
+        })),
+        categories: [
+          { id: greek.CATEGORY_IDS.food, name: "Food", supports_alcohol: true },
+          { id: greek.CATEGORY_IDS.store, name: "Store", supports_alcohol: false },
+          { id: greek.CATEGORY_IDS.excursion, name: "Excursion", supports_alcohol: false },
+        ],
+      },
+      { status: 201 },
+    ),
+  ),
+  http.get("*/api/trips/:id/balances/", () => HttpResponse.json(greek.balances)),
+  http.get("*/api/trips/:id/reports/", () => HttpResponse.json(greek.reports)),
+  http.get("*/api/trips/:id/", () => HttpResponse.json(greek.trip)),
+  http.get("*/api/trips/", () => HttpResponse.json([greek.trip])),
+  http.get("*/api/persons/", () => HttpResponse.json(greek.persons)),
+
+  // --- Expenses (specific sub-routes before the :id route) ----------------- //
+  http.post("*/api/expenses/:id/restore/", () => {
+    const restored = { ...greek.expenseRows.find((e) => e.status === "disabled")!, status: "active" };
+    return HttpResponse.json(restored, { status: 200 });
+  }),
+  http.post("*/api/expenses/:id/receipts/", () => HttpResponse.json(greek.receipt, { status: 201 })),
+  http.get("*/api/expenses/:id/", () => HttpResponse.json(greek.tavernaDetail)),
+  http.put("*/api/expenses/:id/", () => HttpResponse.json(greek.tavernaDetail)),
+  http.delete("*/api/expenses/:id/", () => new HttpResponse(null, { status: 204 })),
+  http.post("*/api/expenses/", () => HttpResponse.json(greek.tavernaDetail, { status: 201 })),
+  http.get("*/api/expenses/", () => HttpResponse.json(greek.historyPage)),
+
+  // --- Settlements --------------------------------------------------------- //
+  http.post("*/api/settlements/:id/restore/", () =>
+    HttpResponse.json(greek.settlements[0], { status: 200 }),
+  ),
+  http.post("*/api/settlements/", () => HttpResponse.json(greek.settlements[0], { status: 201 })),
+  http.get("*/api/settlements/", () => HttpResponse.json(greek.settlementsPage)),
+
+  // --- Receipts (auth-gated serve) ----------------------------------------- //
+  http.get("*/api/receipts/:id/", () =>
+    HttpResponse.json(greek.receipt), // metadata stand-in; the real endpoint streams bytes
+  ),
+];
+
+/** The shared MSW server for the Vitest suite (lifecycle wired in src/test/setup.ts). */
+export const server = setupServer(...handlers);

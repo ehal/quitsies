@@ -8,25 +8,25 @@
 //   4. A refresh FAILURE redirects to /login (asserted via the injected redirect seam — jsdom
 //      cannot perform a real navigation), and an auth-endpoint 401/400 is NEVER refreshed.
 //
-// Uses a file-local MSW server with onUnhandledRequest:"error" so any unmocked call is caught. The
-// client's baseURL is "/api" (relative), which resolves against the jsdom origin — handler URLs use
-// the `*/api/...` wildcard host so they match regardless of that origin.
+// Uses the SHARED MSW server (src/test/handlers.ts) whose lifecycle (listen/reset/close) is owned by
+// the Vitest setup — each test registers precise per-case handlers via `server.use(...)`, which take
+// precedence over the shared default handlers and are cleaned up by setup.ts's afterEach reset
+// (running a SECOND file-local setupServer conflicts with the shared one — handler resolution across
+// two interceptor servers is non-deterministic). The client's baseURL is "/api" (relative), which
+// resolves against the jsdom origin — handler URLs use the `*/api/...` wildcard host so they match
+// regardless of that origin.
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
-import { setupServer } from "msw/node";
 
+import { server } from "../test/handlers";
 import { api, setRedirectToLogin } from "./client";
 
-const server = setupServer();
-
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {
-  server.resetHandlers();
   // Clear any cookie set during a test so cases don't leak CSRF state into each other.
+  // (setup.ts already resets MSW handlers after each test.)
   document.cookie = "csrftoken=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
 });
-afterAll(() => server.close());
 
 describe("client — CSRF header on unsafe methods", () => {
   it("attaches X-CSRFToken on a POST when the csrftoken cookie is set", async () => {
