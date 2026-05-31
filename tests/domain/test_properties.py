@@ -89,6 +89,31 @@ def test_inv2_subsplit_conservation(case: tuple[ExpenseInput, int, int]) -> None
 
 
 # --------------------------------------------------------------------------- #
+# HIST-02 — ExpenseBreakdown surfaces the food/alcohol components EXACTLY:
+#            bd.food_component / bd.alcohol_component equal the resolved integers,
+#            and food + alcohol == total (exact; never a fuzzy/near compare).
+# --------------------------------------------------------------------------- #
+
+
+@_SETTINGS
+@given(case=valid_expense_with_components())
+def test_breakdown_surfaces_components_exactly(case: tuple[ExpenseInput, int, int]) -> None:
+    """HIST-02: ``compute_expense_breakdown`` exposes the engine's food/alcohol split exactly.
+
+    The new ``ExpenseBreakdown.food_component`` / ``alcohol_component`` equal the integers the
+    strategy resolved the expense to (the same values ``split_expense`` computes then discards),
+    and ``food + alcohol == total_minor`` by construction (INV-2). Exact equality only — a fuzzy
+    compare would confess float drift, and the engine is integer minor units throughout.
+    """
+    e, food_component, alcohol_component = case
+    overlay = PayerOverlay(settled_by=())
+    bd = compute_expense_breakdown(e, overlay)
+    assert bd.food_component == food_component  # exact
+    assert bd.alcohol_component == alcohol_component  # exact
+    assert bd.food_component + bd.alcohol_component == e.total_minor  # INV-2, by construction
+
+
+# --------------------------------------------------------------------------- #
 # INV-3 — Σ payments == total and each payment > 0; violation is rejected.
 # --------------------------------------------------------------------------- #
 
