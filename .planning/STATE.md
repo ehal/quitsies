@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T14:46:43.130Z"
+last_updated: "2026-05-31T14:59:32.985Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 28
-  completed_plans: 21
-  percent: 75
+  completed_plans: 22
+  percent: 79
 ---
 
 # Project State
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 5 (Responsive React Web App) — EXECUTING
-Plan: 5 of 12
+Plan: 6 of 12
 Status: Ready to execute
 Last activity: 2026-05-31
 
-Progress: [████████░░] 75%
+Progress: [████████░░] 79%
 
 ## Performance Metrics
 
@@ -72,6 +72,7 @@ Progress: [████████░░] 75%
 | Phase Phase 05 P05-02 | 10min | 3 tasks tasks | 8 files files |
 | Phase Phase 05 PP05-04 | 12min | 3 tasks tasks | 23 files files |
 | Phase Phase 05 PP05-03 | 20min | 3 tasks tasks | 14 files files |
+| Phase Phase 05 P05-05 | 8min | 3 tasks tasks | 10 files files |
 
 ## Accumulated Context
 
@@ -135,6 +136,9 @@ Recent decisions affecting current work:
 - [Phase Phase 05]: 05-03: shared axios client = ONE instance (baseURL /api, withCredentials); request interceptor echoes csrftoken->X-CSRFToken on unsafe methods; response interceptor refreshes ONCE on a protected 401 (single shared promise dedupes concurrent), retries, redirects /login on failure; auth endpoints (login/registration/token-refresh) EXCLUDED from refresh (Pitfall 2). setRedirectToLogin test seam.
 - [Phase Phase 05]: 05-03: typed wrappers parse every response through the zod DTOs at the boundary (real field names: participations ate+drank, alcohol kind volume/item, payments, from_payer/to_payer, password1/2, no note/no register name, trip in body, Idempotency-Key header, receipts via auth-gated /api/receipts/:id/). TripSetupResult is a REDUCED schema (no created_at/trip/status) mirroring setup_trip's 201. Cursor lists return z.infer of Paginated(Row).
 - [Phase Phase 05]: 05-03: MSW harness = ONE shared server (test/handlers.ts) whose lifecycle setup.ts owns (listen/reset/close, onUnhandledRequest bypass); tests override via server.use; client.test.ts uses the shared server (a 2nd file-local setupServer resolved handlers non-deterministically). Handler URLs use the */api/... wildcard host (relative /api resolves against the jsdom origin). Greek-trip fixtures reconciled to the REAL DTOs (+all-settled edges:[], €0.00, legacy negative); Wave 0 complete (nyquist_compliant true).
+- [Phase Phase 05]: 05-05: ProtectedRoute gates the authed tree on GET /api/auth/user/ (useQuery(['me'],retry:false) -> null while loading, Navigate /login on 401, Outlet on 200); SessionProvider shares the same ['me'] key so guard+provider = ONE call. The reactive 401-refresh stays in the axios client.
+- [Phase Phase 05]: 05-05: ActiveTripProvider mounts once at the /trips/:tripId/* layout route and exposes presentation-only {currency, minorUnits=deriveMinorUnits, payerNodes=settled_by===null, switchTrip} via useActiveTrip() (ZERO money math); the layout supplies CONTEXT not chrome, so each screen composes its own AppShell active-nav.
+- [Phase Phase 05]: 05-05: AuthPage is the ONE shell-free screen — mode from route path (/login|/register), Segmented navigates; register body is EXACTLY {email,password1,password2} (NO name); a login 400 is inline «Неверный email или пароль» (isLoginCredentialsError, never a refresh); ?next= honored only if same-origin RELATIVE else /trips. Wave-5..7 screens are <div data-screen> route placeholders.
 
 ### Pending Todos
 
@@ -161,6 +165,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T14:46:22.846Z
-Stopped at: Completed 05-04-PLAN.md (primitive components + AppShell)
+Last session: 2026-05-31T14:59:32.968Z
+Stopped at: Completed 05-05-PLAN.md (app providers + routing + ProtectedRoute + AuthPage)
 Resume file: None

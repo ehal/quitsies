@@ -177,7 +177,7 @@ Plans:
 
 **Wave 4** *(blocked on 05-03 + 05-04)*
 
-- [ ] 05-05-PLAN.md — app providers (QueryClient + Router) + routes.tsx + ProtectedRoute + SessionProvider + ActiveTripProvider (currency/minorUnits/payerNodes) + shell-free AuthPage (login⇄register; invalid-creds inline)
+- [x] 05-05-PLAN.md — app providers (QueryClient + Router) + routes.tsx + ProtectedRoute + SessionProvider + ActiveTripProvider (currency/minorUnits/payerNodes) + shell-free AuthPage (login⇄register; invalid-creds inline)
 
 **Wave 5** *(blocked on 05-05; parallel — disjoint files, all test standalone via MemoryRouter)*
 
@@ -205,7 +205,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
-| 5. Responsive React Web App | 4/12 | In Progress|  |
+| 5. Responsive React Web App | 5/12 | In Progress|  |
 
 ---
 *Roadmap created: 2026-05-30*
