@@ -25,6 +25,7 @@ automatically via ``COERCE_DECIMAL_TO_STRING = True`` (base.py) — never hand-`
 from django.urls import reverse
 from rest_framework import serializers
 
+from apps.trips.models import Category
 from domain.errors import (
     NEGATIVE_TOTAL,
     PAYMENT_AMOUNT_NOT_POSITIVE,
@@ -423,3 +424,27 @@ class ReceiptReadSerializer(serializers.ModelSerializer):
         load-bearing (T-04-09: the storage URL must never leak past the membership gate).
         """
         return reverse("receipt-detail", args=[obj.id])
+
+
+# --------------------------------------------------------------------------- #
+# Category serializer (EXP-01 / EXP-03) — read-only list of a trip's categories.
+# --------------------------------------------------------------------------- #
+class CategorySerializer(serializers.ModelSerializer):
+    """Serialize a trip ``Category`` for the read-only ``GET /api/categories/?trip=`` list.
+
+    EXPLICIT ``fields`` (never ``__all__`` — T-02-19 mass-assignment guard) and ALL fields
+    read-only (IN-03): this drives a ``ReadOnlyModelViewSet`` (list + retrieve only; categories
+    are seeded by ``setup_trip`` and have NO v1 mutation surface), so there is no write path to
+    mass-assign through. The field set ``{id, name, supports_alcohol}`` matches the frontend
+    ``Category`` zod schema (``frontend/src/api/dto.ts``) VERBATIM — the "zero field-name
+    mismatch" contract — so the SPA resolves the real per-trip category ids + names (removing the
+    latent ``SEEDED_CATEGORY_IDS`` cross-trip 400) and ``supports_alcohol`` drives the food/alcohol
+    UI gate. Mirrors ``ExpenseReadSerializer.Meta`` (explicit fields, ``read_only_fields = fields``).
+    """
+
+    class Meta:
+        model = Category
+        # EXPLICIT fields — never "__all__" (T-02-19). Must equal the frontend Category zod schema.
+        fields = ["id", "name", "supports_alcohol"]
+        # Output-only serializer -> every field read-only (IN-03 mass-assignment hardening).
+        read_only_fields = fields

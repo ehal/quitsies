@@ -40,12 +40,13 @@ from rest_framework.views import APIView
 
 from apps.common.mixins import TripScopedQuerysetMixin
 from apps.common.permissions import IsTripMember
-from apps.trips.models import Trip
+from apps.trips.models import Category, Trip
 from domain.errors import DomainValidationError
 
 from .models import Expense, ReceiptPhoto, Settlement
 from .pagination import LedgerCursorPagination
 from .serializers import (
+    CategorySerializer,
     ExpenseReadSerializer,
     ExpenseWriteSerializer,
     ReceiptReadSerializer,
@@ -511,6 +512,51 @@ class TripSetupView(APIView):
         s.is_valid(raise_exception=True)
         result = setup_trip(actor=request.user, **s.validated_data)
         return Response(result, status=http_status.HTTP_201_CREATED)
+
+
+# =========================================================================== #
+# Phase 6 — categories read-only list (EXP-01 / EXP-03). The SPA fetches a trip's
+# REAL category ids + names instead of the hardcoded SEEDED_CATEGORY_IDS={food:1,
+# store:2,exc:3} guess that posts a FOREIGN category id -> 400 on any 2nd+ trip.
+# =========================================================================== #
+class CategoryViewSet(TripScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
+    """``GET /api/categories/?trip=<id>`` — a trip's categories (list + retrieve only).
+
+    A ``ReadOnlyModelViewSet`` (routes ONLY ``list``/``retrieve``; POST/PUT/PATCH/DELETE auto-405)
+    — categories are seeded by ``setup_trip`` and have NO v1 mutation surface. It reuses the
+    established list-IDOR spine (``TripScopedQuerysetMixin`` + ``[IsAuthenticated, IsTripMember]``),
+    exactly like ``ExpenseViewSet``, and resolves the trip from the ``?trip=`` query param like
+    ``listExpenses``/``listPersons``.
+
+    The LIST is scoped to BOTH the ``?trip=`` param AND ``trip__memberships__user`` so a non-member,
+    a missing ``?trip=``, or a foreign trip each get ``[]`` — DRF object perms do NOT cover list
+    endpoints (Pitfall 10), so the membership-scoped queryset is the real list-IDOR guard.
+    ``IsTripMember.has_permission`` returns ``True`` for this flat collection (no ``trip_id`` URL
+    kwarg) — the scoped queryset is what enforces isolation, mirroring ``/api/expenses/``.
+
+    This viewset touches ONLY ``trips.Category`` (no engine import) — the ``single-engine-importer``
+    import-linter contract stays KEPT.
+    """
+
+    queryset = Category.objects.all()  # ACTIVE only (SoftDeleteModel.objects)
+    serializer_class = CategorySerializer
+    permission_classes = [IsAuthenticated, IsTripMember]
+
+    def get_queryset(self):
+        """Scope to the ``?trip=`` param AND membership -> non-member / missing / foreign trip = [].
+
+        A missing ``?trip=`` returns ``[]`` (``none()``) rather than listing every trip's categories
+        — the SPA always names the trip whose categories it wants. The membership filter
+        (``trip__memberships__user``) eliminates a foreign trip named by a non-member, so a stranger
+        never sees another trip's categories (the list-IDOR guarantee). ``Category.objects`` is the
+        ACTIVE-only manager (soft-deleted categories drop out automatically).
+        """
+        trip_id = self.request.query_params.get("trip")
+        if not trip_id:
+            return Category.objects.none()
+        return Category.objects.filter(
+            trip_id=trip_id, trip__memberships__user=self.request.user
+        ).distinct()
 
 
 # =========================================================================== #
