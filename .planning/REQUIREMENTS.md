@@ -79,8 +79,8 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 ### Receipts (RCPT)
 
-- [ ] **RCPT-01**: User can attach an optional receipt photo to an expense
-- [ ] **RCPT-02**: User can view the receipt photo attached to an expense
+- [x] **RCPT-01**: User can attach an optional receipt photo to an expense
+- [x] **RCPT-02**: User can view the receipt photo attached to an expense
 
 ### Delivery (DEL)
 
@@ -157,8 +157,8 @@ Which phases cover which requirements. Populated during roadmap creation.
 | AUDIT-03 | Phase 2 | Complete |
 | RPT-01 | Phase 5 | Complete |
 | RPT-02 | Phase 5 | Complete |
-| RCPT-01 | Phase 4 | Pending |
-| RCPT-02 | Phase 4 | Pending |
+| RCPT-01 | Phase 4 | Complete |
+| RCPT-02 | Phase 4 | Complete |
 | DEL-01 | Phase 2 | Complete |
 
 **Note on cross-cutting requirements:** RPT-01/RPT-02 (reports) and AUDIT-01/AUDIT-02 (soft-delete) require backend endpoints built in Phase 3 and Phase 2/3 respectively, but are mapped to the phase where they become a verifiable user-observable capability. RPT-01/02 backend summaries are exposed in Phase 3 and surfaced to the user in Phase 5; AUDIT-01/02 soft-delete behavior (contributes 0, struck-through, actor+reason) is delivered and verifiable at the Phase 3 API. Each requirement is mapped to exactly one phase to keep coverage unambiguous.

@@ -138,7 +138,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 Plans:
 **Wave 1**
 
-- [ ] 04-01-PLAN.md — Storage seam (settings) + Pillow pin + ReceiptPhoto model/migration + the full receipt test matrix (RED, Nyquist spec)
+- [x] 04-01-PLAN.md — Storage seam (settings) + Pillow pin + ReceiptPhoto model/migration + the full receipt test matrix (RED, Nyquist spec)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -173,7 +173,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
-| 4. Receipt Photo Upload | 0/3 | Planned | - |
+| 4. Receipt Photo Upload | 1/3 | In Progress|  |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
 
 ---
