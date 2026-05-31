@@ -177,6 +177,7 @@ export function AddExpensePage() {
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors },
   } = useForm<AddExpenseFormValues>({
     resolver: zodResolver(addExpenseSchema),
@@ -194,7 +195,12 @@ export function AddExpensePage() {
   const [showToast, setShowToast] = useState(false);
 
   const included = includedMembers(state);
-  const tally = computeTally(state.total, state.payers, minorUnits);
+  // FEAT-1: the bill total is owned by RHF (register("total")), NOT the survey reducer, so the live
+  // tally must read the RHF value — `state.total` is never written during entry and stays "", which
+  // pinned the LiveTally / «Итого по чеку» echo at €0.00 and made it read "over" the moment any payer
+  // amount was typed. Submit already recomputes from `values.total`, so only the live echo was wrong.
+  const totalValue = watch("total");
+  const tally = computeTally(totalValue ?? "", state.payers, minorUnits);
 
   // Pre-format the tally display strings via Intl (display only — the integers come from computeTally).
   // Build the decimal string from the integer minor units with NO float arithmetic (CR-03 — the

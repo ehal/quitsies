@@ -1,6 +1,13 @@
-// Segmented.tsx — segmented control / tabs (`.segmented` + active `button.active`,
-// design-system.css L355-362). Used for the reports by-category / by-person tabs and the
-// alcohol by-volume / by-item switch. Controlled: caller owns `value` + `onChange`.
+// Segmented.tsx — segmented single-select control (`.segmented` + active `button.active`,
+// design-system.css L355-362). Used for the reports by-category / by-person switch, the alcohol
+// by-volume / by-item switch, and the auth login / register toggle. Controlled: caller owns
+// `value` + `onChange`.
+//
+// A11y (INF-5): this is a CLICK-ONLY single-select group, so it uses the radiogroup/radio pattern
+// (role="radiogroup" + role="radio" + aria-checked), NOT tablist/tab. The tabs pattern would
+// announce arrow-key navigation + a linked tabpanel to assistive tech — neither of which this
+// component implements — whereas radio/aria-checked matches click-to-select exactly. The native
+// <button>s remain Tab-focusable and Enter/Space-activatable.
 
 export interface SegmentedOption<V extends string> {
   /** The value this segment selects. */
@@ -31,7 +38,7 @@ export function Segmented<V extends string>({
   return (
     <div
       className={["segmented", className].filter(Boolean).join(" ")}
-      role="tablist"
+      role="radiogroup"
       aria-label={ariaLabel}
     >
       {options.map((opt) => {
@@ -40,8 +47,8 @@ export function Segmented<V extends string>({
           <button
             key={opt.value}
             type="button"
-            role="tab"
-            aria-selected={active}
+            role="radio"
+            aria-checked={active}
             className={active ? "active" : undefined}
             onClick={() => onChange(opt.value)}
           >

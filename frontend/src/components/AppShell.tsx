@@ -84,13 +84,14 @@ const BOTTOM_NAV_ORDER: NavItem[] = ["balances", "history", "add", "reports", "t
 // The side-rail lists the four reading destinations; "add" is the separate `.rail-add` CTA.
 const RAIL_NAV_ORDER: NavItem[] = ["balances", "history", "reports", "trips"];
 
-function defaultHref(item: NavItem): string {
-  switch (item) {
-    case "trips":
-      return "/trips";
-    default:
-      return `/${item}`;
-  }
+// On a shell with NO active trip (the rootless trips-list and form-back create-trip), the
+// trip-scoped destinations (balances/history/add/reports) have no trip id to target — the old
+// `/${item}` produced DEAD routes (/balances, /history, …) that render a blank page. Without a
+// selected trip the only sensible destination is the trip picker, so every nav item resolves to
+// /trips here; the in-trip screens pass their own `tripHrefFor(tripId)` that builds the real
+// /trips/:id/* links. (A catch-all route also redirects any stray path to /trips as a backstop.)
+function defaultHref(_item: NavItem): string {
+  return "/trips";
 }
 
 export function AppShell({

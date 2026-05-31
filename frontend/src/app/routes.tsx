@@ -87,6 +87,11 @@ export const routes = [
           { path: "settle", element: <SettlePage /> },
         ],
       },
+
+      // Catch-all backstop: any unmatched authed path (a stale link, an unbuilt v1 destination
+      // like /account, or a trip-scoped nav item followed with no active trip) redirects to the
+      // trip list instead of rendering a blank no-match page.
+      { path: "*", element: <Navigate to="/trips" replace /> },
     ],
   },
 ];

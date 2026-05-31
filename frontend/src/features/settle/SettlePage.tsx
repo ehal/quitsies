@@ -113,9 +113,13 @@ export function SettlePage() {
     onSuccess: async () => {
       // The new netted edges/positions are server-owned — invalidate so balances (and the history
       // feed, where the transfer row appears) re-fetch. Never subtract the amount locally.
+      // MON-2: HistoryPage merges a SEPARATE ['settlements'] list into the ledger, so the settlements
+      // query must be invalidated too — without it the just-recorded transfer is missing from History
+      // for up to the 30s staleTime. balances + history alone do not cover the settlements tuple.
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.settlements(tripId) }),
       ]);
       // Show «Платёж записан», then close the sheet back to balances on the next tick so the toast
       // is briefly visible before the route changes.

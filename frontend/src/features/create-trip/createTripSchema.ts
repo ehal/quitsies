@@ -9,16 +9,16 @@
 import { z } from "zod";
 
 /**
- * The ISO-4217 currency allowlist — VERBATIM from the server (TripSetupSerializer
- * `_ALLOWED_CURRENCIES`, kept in lockstep with TripSerializer, WR-05). The mockup offered RUB/TRY,
- * but those are NOT on the server allowlist — mirroring the server avoids a client-passes /
- * server-400 mismatch. Codes are upper-case 3-letter.
+ * The ISO-4217 currency allowlist — VERBATIM from the server (apps.common.constants
+ * ALLOWED_CURRENCIES, shared by TripSerializer + TripSetupSerializer, WR-05). The mockup offered
+ * RUB/TRY, but those are NOT on the server allowlist; JPY was also dropped (TRIP-4 — a 0-minor-unit
+ * code the exponent-2 money path can't handle). Mirroring the server avoids a client-passes /
+ * server-400 mismatch. Codes are upper-case 3-letter; all are 2-minor-unit.
  */
 export const ALLOWED_CURRENCIES = [
   "EUR",
   "USD",
   "GBP",
-  "JPY",
   "CHF",
   "SEK",
   "NOK",
@@ -36,7 +36,6 @@ export const CURRENCY_LABELS: Record<CurrencyCode, string> = {
   EUR: "EUR — Евро (€)",
   USD: "USD — Доллар США ($)",
   GBP: "GBP — Фунт (£)",
-  JPY: "JPY — Иена (¥)",
   CHF: "CHF — Швейцарский франк",
   SEK: "SEK — Шведская крона",
   NOK: "NOK — Норвежская крона",

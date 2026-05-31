@@ -249,15 +249,16 @@ describe("ReportsPage — URL-driven tabs", () => {
     const { container } = renderReports("cat");
     await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
 
-    // Click «По людям» → the person panel replaces the category panel.
+    // Click «По людям» → the person panel replaces the category panel. The Segmented control uses
+    // the radiogroup/radio pattern (INF-5), not tablist/tab.
     const user = userEvent.setup();
-    await user.click(screen.getByRole("tab", { name: "По людям" }));
+    await user.click(screen.getByRole("radio", { name: "По людям" }));
 
     await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
     expect(container.querySelector('[data-panel="cat"]')).toBeNull();
 
     // And back to «По категориям».
-    await user.click(screen.getByRole("tab", { name: "По категориям" }));
+    await user.click(screen.getByRole("radio", { name: "По категориям" }));
     await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
   });
 

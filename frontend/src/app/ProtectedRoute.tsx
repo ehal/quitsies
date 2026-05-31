@@ -16,13 +16,15 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
-import { getUser } from "../api/auth";
+import { bootstrapUser } from "../api/auth";
 import { queryKeys } from "../api/queryKeys";
 
 export function ProtectedRoute() {
   const { data, isLoading, isError } = useQuery({
     queryKey: queryKeys.me(),
-    queryFn: getUser,
+    // Refresh-aware bootstrap (AUTH-1): a 401 from the probe tries ONE refresh before failing, so a
+    // valid 7-day refresh cookie keeps a returning user signed in instead of bouncing to /login.
+    queryFn: bootstrapUser,
     retry: false,
   });
 

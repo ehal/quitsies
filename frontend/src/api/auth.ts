@@ -10,6 +10,8 @@
 // Every response that carries a body is zod-parsed at the boundary ("don't trust the wire",
 // T-05-09). The tokens themselves live only in httpOnly cookies — never read/stored in JS.
 
+import type { AxiosError } from "axios";
+
 import { api } from "./client";
 import { Jwt, User } from "./dto";
 import type { JwtT, UserT } from "./dto";
@@ -29,6 +31,29 @@ export async function logout(): Promise<void> {
 export async function getUser(): Promise<UserT> {
   const res = await api.get("/auth/user/");
   return User.parse(res.data);
+}
+
+/**
+ * Refresh-aware bootstrap probe (AUTH-1). The bootstrap (ProtectedRoute / SessionProvider) calls
+ * THIS, not `getUser`, so a cold start where the 15-min access cookie has expired but the 7-day
+ * refresh cookie is still valid does NOT force re-login.
+ *
+ * `/auth/user/` is deliberately excluded from the axios REACTIVE refresh path (excluding it stops
+ * the window.location reload loop — commit 6854655). So we refresh EXPLICITLY here, client-side:
+ * on a 401 from the probe, POST `/auth/token/refresh/` ONCE, then retry the probe. If the refresh
+ * ALSO fails the session is truly gone — rethrow so ProtectedRoute renders a client-side
+ * `<Navigate to="/login">` (NOT a hard `window.location.assign`, so no reload loop is reintroduced).
+ */
+export async function bootstrapUser(): Promise<UserT> {
+  try {
+    return await getUser();
+  } catch (err) {
+    if ((err as AxiosError)?.response?.status === 401) {
+      await refresh(); // throws if the refresh cookie is missing/expired -> truly unauthenticated
+      return await getUser(); // retry the probe with the freshly-minted access cookie
+    }
+    throw err;
+  }
 }
 
 /** POST /api/auth/token/refresh/ — mint a fresh access cookie from the refresh cookie. */

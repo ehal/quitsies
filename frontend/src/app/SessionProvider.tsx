@@ -12,7 +12,7 @@ import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { getUser } from "../api/auth";
+import { bootstrapUser } from "../api/auth";
 import { queryKeys } from "../api/queryKeys";
 import type { UserT } from "../api/dto";
 
@@ -33,7 +33,9 @@ const SessionContext = createContext<SessionValue | null>(null);
 export function SessionProvider({ children }: { children: ReactNode }) {
   const { data, isLoading } = useQuery({
     queryKey: queryKeys.me(),
-    queryFn: getUser,
+    // Same refresh-aware bootstrap as ProtectedRoute (shared ['me'] key dedupes to ONE call) — a
+    // valid refresh cookie recovers the session instead of forcing re-login (AUTH-1).
+    queryFn: bootstrapUser,
     retry: false,
   });
 

@@ -52,10 +52,17 @@ const AUTH_NO_REFRESH_FRAGMENTS = [
   REFRESH_PATH,
 ];
 
-/** True iff this request URL targets an auth endpoint that must be excluded from the refresh path. */
+/**
+ * True iff this request URL targets an auth endpoint that must be excluded from the refresh path.
+ *
+ * Anchored to the END of the path (AUTH-3): a bare `includes` would exclude ANY url merely
+ * CONTAINING an auth fragment (e.g. a hypothetical `/trips/auth/user/x`), over-broadly disabling
+ * refresh. The auth endpoints all sit at the path tail (`/api/auth/user/`, `/api/auth/login/`, …),
+ * so matching `path.endsWith(fragment)` (query string stripped first) is precise.
+ */
 function isAuthEndpoint(url: string | undefined): boolean {
-  const u = url ?? "";
-  return AUTH_NO_REFRESH_FRAGMENTS.some((fragment) => u.includes(fragment));
+  const path = (url ?? "").split("?")[0];
+  return AUTH_NO_REFRESH_FRAGMENTS.some((fragment) => path.endsWith(fragment));
 }
 
 /**
@@ -105,14 +112,22 @@ api.interceptors.response.use(undefined, async (error: AxiosError) => {
   // Only a 401 from a NON-auth route, not already retried, is eligible for refresh.
   if (status === 401 && config && !config.__retried && !isAuthEndpoint(config.url)) {
     config.__retried = true;
-    try {
-      refreshing ??= api.post(REFRESH_PATH).finally(() => {
+    // The redirect-on-failure lives INSIDE the shared refresh promise so it fires EXACTLY ONCE per
+    // refresh cycle (MON-3) — concurrent 401s all await the same promise, so a per-request redirect
+    // would call window.location.assign once per in-flight request (double navigation).
+    refreshing ??= api
+      .post(REFRESH_PATH)
+      .catch((e) => {
+        redirectToLogin(); // refresh failed -> session truly expired (once per cycle)
+        throw e;
+      })
+      .finally(() => {
         refreshing = null;
       });
+    try {
       await refreshing;
       return api(config as AxiosRequestConfig); // retry ONCE with the fresh access cookie
     } catch {
-      redirectToLogin(); // refresh failed -> session truly expired
       return Promise.reject(error);
     }
   }

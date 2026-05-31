@@ -111,16 +111,26 @@ export function createTripReducer(
 
     case "setParticipantPayer": {
       const { index, settledByIndex } = action;
-      // A self-pointer is meaningless (self-settling is null), and the target must be in range.
+      // A self-pointer is meaningless (self-settling is null), the target must be in range, AND the
+      // target must itself be a PAYER NODE (self-settling). FEAT-2: you can only roll up to a real
+      // payer — rolling up to a dependent would build a 2-level chain the single-level server model
+      // rejects (and the live preview can no longer represent it).
       const valid =
         settledByIndex !== null &&
         settledByIndex !== index &&
         settledByIndex >= 0 &&
-        settledByIndex < state.participants.length;
+        settledByIndex < state.participants.length &&
+        state.participants[settledByIndex].settledByIndex === null;
       const next = valid ? settledByIndex : null;
-      const participants = state.participants.map((p, i) =>
-        i === index ? { ...p, settledByIndex: next } : p,
-      );
+      const participants = state.participants.map((p, i) => {
+        if (i === index) return { ...p, settledByIndex: next };
+        // FEAT-2: when THIS row becomes a dependent (next !== null), any OTHER row that pointed AT
+        // it must revert to self-settling — otherwise that dependent is orphaned (it vanishes from
+        // <PayerPreview> and toPayload emits a chained settled_by_index that 400s server-side, with
+        // the offending row no longer visible). Mirrors removeParticipant's dangling-pointer fix.
+        if (next !== null && p.settledByIndex === index) return { ...p, settledByIndex: null };
+        return p;
+      });
       return { ...state, participants };
     }
 
