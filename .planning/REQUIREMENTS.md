@@ -132,9 +132,9 @@ Which phases cover which requirements. Populated during roadmap creation.
 | MEMBER-02 | Phase 3 | Partial — invite-registered-users deferred |
 | MEMBER-03 | Phase 2 | Complete |
 | MEMBER-04 | Phase 2 | Complete |
-| EXP-01 | Phase 3 | Complete |
+| EXP-01 | Phase 3 | Complete — cross-trip category-id defect hardened in Phase 6 via `GET /api/categories/?trip=` |
 | EXP-02 | Phase 5 | Complete |
-| EXP-03 | Phase 3 | Complete |
+| EXP-03 | Phase 3 | Complete — real per-trip category ids + names via the Phase 6 categories endpoint |
 | EXP-04 | Phase 3 | Complete |
 | FOOD-01 | Phase 3 | Complete |
 | FOOD-02 | Phase 3 | Complete |
@@ -151,14 +151,14 @@ Which phases cover which requirements. Populated during roadmap creation.
 | SETTLE-01 | Phase 3 | Complete |
 | SETTLE-02 | Phase 3 | Complete |
 | HIST-01 | Phase 5 | Complete |
-| HIST-02 | Phase 5 | Complete |
+| HIST-02 | Phase 5 | Complete — full breakdown (food/alcohol components + who-ate/drank/paid rows) closed in Phase 6 |
 | AUDIT-01 | Phase 3 | Complete |
 | AUDIT-02 | Phase 3 | Complete |
 | AUDIT-03 | Phase 2 | Complete |
 | RPT-01 | Phase 5 | Complete |
 | RPT-02 | Phase 5 | Complete |
 | RCPT-01 | Phase 4 | Complete |
-| RCPT-02 | Phase 4 | Complete |
+| RCPT-02 | Phase 4 | Complete — receipt reference on the expense-detail response (visible on reload) closed in Phase 6 |
 | DEL-01 | Phase 2 | Complete |
 
 **Note on cross-cutting requirements:** RPT-01/RPT-02 (reports) and AUDIT-01/AUDIT-02 (soft-delete) require backend endpoints built in Phase 3 and Phase 2/3 respectively, but are mapped to the phase where they become a verifiable user-observable capability. RPT-01/02 backend summaries are exposed in Phase 3 and surfaced to the user in Phase 5; AUDIT-01/02 soft-delete behavior (contributes 0, struck-through, actor+reason) is delivered and verifiable at the Phase 3 API. Each requirement is mapped to exactly one phase to keep coverage unambiguous.
@@ -170,6 +170,8 @@ Which phases cover which requirements. Populated during roadmap creation.
 
 Per-phase counts: Phase 1 = 6 | Phase 2 = 12 | Phase 3 = 15 | Phase 4 = 2 | Phase 5 = 5 (total 40).
 
+**Closed/hardened in Phase 6 (no new requirements):** Phase 6 ("Close v1 gaps") added **zero** v1 requirements — the 40-total/40-mapped/0-unmapped coverage above is unchanged. It closed/hardened four already-mapped requirements end-to-end, annotated in the Status column above: **HIST-02** (full who-ate/drank/paid + food/alcohol breakdown on the expense-detail response) and **RCPT-02** (receipt reference on that response, visible on reload) — both flagged PARTIAL by the v1.0 milestone audit and now fully satisfied; plus **EXP-01** and **EXP-03** (the latent cross-trip category-id defect, hardened via the `GET /api/categories/?trip=` endpoint with real per-trip category ids + names). The primary-phase mapping is left as-is so per-phase coverage stays unambiguous; Phase 6 is recorded as the closing/hardening work, not a re-map.
+
 ---
 *Requirements defined: 2026-05-30*
-*Last updated: 2026-05-30 after roadmap creation (traceability populated)*
+*Last updated: 2026-05-31 — Phase 6 traceability reconciliation (HIST-02/RCPT-02 closed, EXP-01/EXP-03 hardened; MEMBER-02 stays Partial; 40-total coverage unchanged)*
