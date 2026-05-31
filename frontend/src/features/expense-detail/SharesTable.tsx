@@ -15,7 +15,7 @@
 // and the UI is correct the moment they land — without ever computing them client-side.
 
 import { Avatar, Money, Skeleton } from "../../components";
-import type { BreakdownT } from "../../api/dto";
+import type { BreakdownT, PersonT } from "../../api/dto";
 
 /** A single amount row keyed by a person/payer id (the server string lives in `amount`). */
 interface AmountRow {
@@ -48,8 +48,8 @@ export type SharesBreakdown = BreakdownT & BreakdownExtras;
 export interface SharesTableProps {
   /** The server-computed breakdown (real DTO shape; optional additive extras when present). */
   breakdown: SharesBreakdown;
-  /** The trip's persons — to resolve ids → display names (presentation only). */
-  persons: { id: number; display_name: string; settled_by: number | null }[];
+  /** The trip's persons — to resolve ids → display names + flag payer nodes (presentation only). */
+  persons: PersonT[];
   /** Trip currency (for <Money>). */
   currency: string;
   /** Data-driven minor units (for <Money>). */

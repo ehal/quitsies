@@ -10,7 +10,7 @@
 // On success: the «Расход скрыт» Toast fires and the affected server-owned views are invalidated —
 // balances, history, reports, and THIS expense detail (so it re-fetches as status:"disabled" and the
 // page flips to the soft-deleted/Restore reading). DELETE returns 204 (no body); nothing is computed
-// here. The Sheet primitive focuses with { preventScroll: true } (never scrollIntoView).
+// here. The Sheet primitive focuses with { preventScroll: true } (never the scroll-on-focus API).
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";

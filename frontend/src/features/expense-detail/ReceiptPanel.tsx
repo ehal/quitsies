@@ -10,7 +10,7 @@
 // On a successful upload the panel invalidates ['expense', tripId, expenseId] so the detail re-fetches
 // with the freshly-attached receipt. The lightbox is a role="dialog" overlay dismissable by Escape,
 // scrim click, or its close button; the trigger thumb is a real <button> (≥44px, focus-ring from CSS)
-// and we NEVER use scrollIntoView / a native file dialog beyond the user-initiated <input type=file>.
+// and we NEVER use the scroll-into-view API / a native dialog beyond the user-initiated <input file>.
 
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -156,13 +156,13 @@ export function ReceiptPanel({ expenseId, tripId, receipt }: ReceiptPanelProps) 
 /**
  * A keyboard-dismissable receipt lightbox. role="dialog"; Escape closes (via an onKeyDown on the
  * focused frame — no global listener), the scrim click closes, and an explicit ✕ button closes.
- * The image is the auth-gated serve URL. We do NOT trap-scroll or use scrollIntoView.
+ * The image is the auth-gated serve URL. We do NOT trap-scroll or use the scroll-into-view API.
  */
 function ReceiptLightbox({ src, onClose }: { src: string; onClose: () => void }) {
   const frameRef = useRef<HTMLDivElement>(null);
 
   // Move focus to the frame on mount so Escape is captured by the frame's onKeyDown (no global
-  // document listener). preventScroll avoids any viewport jump (never scrollIntoView).
+  // document listener). preventScroll avoids any viewport jump (no scroll-on-focus API).
   useEffect(() => {
     frameRef.current?.focus({ preventScroll: true });
   }, []);
