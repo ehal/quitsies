@@ -227,4 +227,16 @@ STORAGES["receipts"] = {
 # file (desirable — they never buffer wholly in RAM).
 DATA_UPLOAD_MAX_MEMORY_SIZE = 11 * 1024 * 1024
 
+# --------------------------------------------------------------------------- #
+# Security headers — defense-in-depth (WR-03).
+# --------------------------------------------------------------------------- #
+# Emit ``X-Content-Type-Options: nosniff`` globally (Django default is False). The receipt serve
+# endpoint (ReceiptDetailView) serves user-uploaded image bytes INLINE, same-origin, to an
+# authenticated session; with the CLAUDE.md cookie-JWT design putting auth cookies on the API
+# origin, a content-sniffing browser rendering an attacker-influenced image inline is a residual
+# stored-content risk. The bytes are already Pillow-re-encoded (polyglots neutralized) and the view
+# sets the header explicitly too, so this is belt-and-braces — but it is a safe global default for
+# the hardened posture this project intends (the prod.py SSL settings already signal that intent).
+SECURE_CONTENT_TYPE_NOSNIFF = True
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
