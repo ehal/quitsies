@@ -4,7 +4,8 @@
 //   POST   /api/expenses/            composite create -> {expense,breakdown,balances} (ExpenseResult)
 //                                    + an Idempotency-Key header (race-safe dedupe; replay => 200)
 //   GET    /api/expenses/?trip=:id   cursor history (active+disabled) -> Paginated(ExpenseRead)
-//   GET    /api/expenses/:id/        detail -> ExpenseResult
+//   GET    /api/expenses/:id/        detail -> ExpenseDetail (the ENRICHED shape — components +
+//                                    participations/payments/alcohol_lines + receipt, Plan 06-02)
 //   PUT    /api/expenses/:id/        composite edit (audited full replace) -> ExpenseResult
 //   DELETE /api/expenses/:id/        soft-delete; body {reason} (required) -> 204
 //   POST   /api/expenses/:id/restore/  body {reason?} -> ExpenseRead
@@ -16,8 +17,8 @@
 import { z } from "zod";
 
 import { api } from "./client";
-import { ExpenseRead, ExpenseResult, Paginated } from "./dto";
-import type { ExpenseReadT, ExpenseResultT } from "./dto";
+import { ExpenseDetail, ExpenseRead, ExpenseResult, Paginated } from "./dto";
+import type { ExpenseDetailT, ExpenseReadT, ExpenseResultT } from "./dto";
 
 /** The cursor page schema for the history feed (Paginated over ExpenseRead). */
 const ExpensePage = Paginated(ExpenseRead);
@@ -80,10 +81,14 @@ export async function listExpenses(tripId: number, cursor?: string): Promise<Exp
   return ExpensePage.parse(res.data);
 }
 
-/** GET /api/expenses/:id/ — the full breakdown detail ({expense, breakdown, balances}). */
-export async function getExpense(id: number): Promise<ExpenseResultT> {
+/**
+ * GET /api/expenses/:id/ — the full ENRICHED detail (Plan 06-02): {expense, breakdown (+ food/
+ * alcohol components), participations, payments, alcohol_lines, receipt, balances}. Parsed through
+ * ExpenseDetail so the enriched fields survive the boundary (ExpenseResult would strip them).
+ */
+export async function getExpense(id: number): Promise<ExpenseDetailT> {
   const res = await api.get(`/expenses/${id}/`);
-  return ExpenseResult.parse(res.data);
+  return ExpenseDetail.parse(res.data);
 }
 
 /** PUT /api/expenses/:id/ — audited full-replace edit; returns the recomputed ExpenseResult. */

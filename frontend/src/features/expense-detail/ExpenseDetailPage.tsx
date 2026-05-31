@@ -37,7 +37,7 @@ import {
   Toast,
 } from "../../components";
 import type { NavItem } from "../../components";
-import type { ExpenseResultT, PersonT } from "../../api/dto";
+import type { ExpenseDetailT, PersonT } from "../../api/dto";
 import { SharesTable } from "./SharesTable";
 import type { SharesBreakdown } from "./SharesTable";
 import { ReceiptPanel } from "./ReceiptPanel";
@@ -164,7 +164,7 @@ function DetailBody({
   onRestore,
   restoring,
 }: {
-  result: ExpenseResultT;
+  result: ExpenseDetailT;
   persons: PersonT[];
   currency: string;
   minorUnits: number;
@@ -181,8 +181,19 @@ function DetailBody({
   const isDisabled = expense.status === "disabled";
   const isZero = headerTotalIsZero(expense.total);
 
-  // The breakdown is the real DTO shape (optionally widened with the additive extras when present).
-  const breakdown = result.breakdown as SharesBreakdown;
+  // Compose the SharesBreakdown SharesTable renders: start from the server breakdown (which already
+  // nests the food_component/alcohol_component strings — ✅ no mapping) and DERIVE the who-ate/drank/
+  // paid extras from the TOP-LEVEL participations/payments rows (the Pitfall-1 reconciliation). ate/
+  // drank come from the STORED participation flags, NEVER inferred from the per-individual shares
+  // (Pitfall 5 — a comped €0 eater has share 0 but ate=true). This is a pure presentation re-shape:
+  // ZERO money math (no reduce/+ over any server amount). The mapping lives here once, so SharesTable
+  // keeps reading ate/drank/paid off its breakdown exactly as before.
+  const breakdown: SharesBreakdown = {
+    ...result.breakdown,
+    ate: result.participations.filter((p) => p.ate).map((p) => p.person),
+    drank: result.participations.filter((p) => p.drank).map((p) => p.person),
+    paid: result.payments.map((p) => ({ id: p.payer, amount: p.amount })),
+  };
 
   const categoryName = resolveCategoryName(expense.category, persons);
 
@@ -263,11 +274,11 @@ function DetailBody({
           )}
         </section>
 
-        {/* receipt — the GET-detail contract carries no receipt id yet (FOLLOW-UP-1), so we pass
-            receipt={null}; the panel itself surfaces a just-uploaded receipt from its mutation
-            state (WR-07), so a successful attach shows the thumbnail instead of snapping back to
-            the empty state. Thread the real receipt here once the backend exposes it. */}
-        <ReceiptPanel expenseId={expenseId} tripId={tripId} receipt={null} />
+        {/* receipt — the GET-detail contract now carries the FULL ReceiptRead (Plan 06-02), so we
+            thread result.receipt straight in (null when none attached). The panel's prop is already
+            ReceiptReadT | null, so it renders the thumbnail from the auth-gated url with zero adapter;
+            its mutation-state fallback (WR-07) is now non-load-bearing on reload. */}
+        <ReceiptPanel expenseId={expenseId} tripId={tripId} receipt={result.receipt ?? null} />
       </div>
 
       {/* the soft-delete sheet (only mountable while active) */}

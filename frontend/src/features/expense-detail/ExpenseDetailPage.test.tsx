@@ -61,14 +61,17 @@ function renderDetail(expenseId: number = greek.EXPENSE_IDS.taverna) {
 
 /**
  * Every distinct money MAGNITUDE the full-shape Taverna fixture should put on screen (per_individual
- * 31.07/31.06, per_payer_charge 62.14/62.12, per_payer_balance 124.26/62.14/62.12, total 186.40).
- * The screen-level guard asserts no rendered money chunk is OUTSIDE this set (the SPA derived nothing).
+ * 31.07/31.06, per_payer_charge 62.14/62.12, per_payer_balance 124.26/62.14/62.12, total 186.40,
+ * the food/alcohol components 132.40/54.00, and the payer's fronted amount 186.40). Every value is a
+ * SERVER string — the screen-level guard asserts no rendered money chunk is OUTSIDE this set (the SPA
+ * derived nothing; it only re-shapes the participations/payments rows, never sums an amount).
  */
 const TAVERNA_MAGNITUDES = [
   "31", "07", "06", // per_individual
   "62", "14", "12", // per_payer_charge / balance
   "124", "26", // Женя's signed balance
-  "186", "40", // total
+  "186", "40", // total + Женя's fronted payment (186.40)
+  "132", "54", "00", // food_component 132.40 + alcohol_component 54.00 (server strings)
 ];
 
 describe("ExpenseDetailPage — full-shape breakdown (HIST-02)", () => {
@@ -161,7 +164,9 @@ describe("ExpenseDetailPage — full-shape breakdown (HIST-02)", () => {
 
 describe("ExpenseDetailPage — €0.00 comped", () => {
   it("renders a calm header for a €0.00 expense (not an error / empty reading)", async () => {
-    // The comped Free-walking-tour: a €0.00 total with empty breakdown sections.
+    // The comped Free-walking-tour: a €0.00 total with empty breakdown sections. The enriched detail
+    // contract (Plan 06-02) always carries the components + participations/payments/alcohol_lines +
+    // receipt, so a €0.00 row sends them as zeros / empty arrays / null (NOT an absent shape).
     server.use(
       http.get("*/api/expenses/:id/", () =>
         HttpResponse.json({
@@ -173,7 +178,17 @@ describe("ExpenseDetailPage — €0.00 comped", () => {
             total: "0.00",
             status: "active",
           },
-          breakdown: { per_individual: [], per_payer_charge: [], per_payer_balance: [] },
+          breakdown: {
+            per_individual: [],
+            per_payer_charge: [],
+            per_payer_balance: [],
+            food_component: "0.00",
+            alcohol_component: "0.00",
+          },
+          participations: [],
+          payments: [],
+          alcohol_lines: [],
+          receipt: null,
           balances: greek.balancesAllSettled,
         }),
       ),
@@ -246,15 +261,27 @@ describe("ExpenseDetailPage — soft-deleted", () => {
   });
 });
 
-describe("ExpenseDetailPage — bare-row graceful degradation (FOLLOW-UP-1)", () => {
-  it("renders without crashing when the breakdown sections are absent/empty", async () => {
-    // The live backend returns only the bare row today — empty breakdown lists. The page must render
-    // the empty/skeleton placeholders for the missing sections, never crash and never fabricate.
+describe("ExpenseDetailPage — empty-breakdown graceful degradation", () => {
+  it("renders without crashing when the enriched breakdown lists are empty", async () => {
+    // The enriched detail contract (Plan 06-02) always carries the components + participations/
+    // payments/alcohol_lines + receipt — but a degenerate expense can have EMPTY breakdown lists.
+    // The page must render the empty/skeleton placeholders for those sections, never crash and never
+    // fabricate a share row.
     server.use(
       http.get("*/api/expenses/:id/", () =>
         HttpResponse.json({
           expense: greek.tavernaDetail.expense,
-          breakdown: { per_individual: [], per_payer_charge: [], per_payer_balance: [] },
+          breakdown: {
+            per_individual: [],
+            per_payer_charge: [],
+            per_payer_balance: [],
+            food_component: "0.00",
+            alcohol_component: "0.00",
+          },
+          participations: [],
+          payments: [],
+          alcohol_lines: [],
+          receipt: null,
           balances: greek.balances,
         }),
       ),
