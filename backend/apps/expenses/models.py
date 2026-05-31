@@ -26,10 +26,16 @@ integer/float — the engine's ``AlcoholLineInput.qty`` is ``Decimal`` (CC-47b).
 """
 
 from django.conf import settings
+from django.core.files.storage import storages
 from django.db import models
 
 from apps.common.models import SoftDeleteModel
 from apps.trips.models import Trip
+
+
+def _receipt_storage():
+    # Callable so the alias re-resolves per access (honors @override_settings in tests — Pitfall 3).
+    return storages["receipts"]
 
 
 class Expense(SoftDeleteModel):
@@ -169,6 +175,45 @@ class Settlement(SoftDeleteModel):
 
     def __str__(self):
         return f"Settlement #{self.pk} {self.from_payer_id}->{self.to_payer_id} {self.amount}"
+
+
+class ReceiptPhoto(SoftDeleteModel):
+    """An optional receipt photo attached to an expense (RCPT-01 / RCPT-02).
+
+    0..N receipts per expense (multi-page bills). Trip-scoped — the trip is DERIVED via
+    ``expense.trip`` (the ``trip`` property below), NOT carried as a column, so the Phase-2
+    ``disable()`` / ``write_audit()`` primitives that call ``_trip_of(obj)`` resolve correctly
+    without change. Soft-deletable (detach = ``disable()`` + a required reason) and audited
+    (upload writes a ``create`` audit entry; detach writes a ``disable`` entry).
+
+    MONEY (CLAUDE.md THE CRITICAL SECTION): Not applicable — receipts carry no money. There is
+    deliberately NO money field here (no ``DecimalField``, no minor-unit conversion).
+    """
+
+    expense = models.ForeignKey(Expense, on_delete=models.PROTECT, related_name="receipts")
+    # Callable storage (re-resolves per access — honors @override_settings(InMemoryStorage) in
+    # tests, Pitfall 3); ``upload_to`` keeps the client filename OUT of the storage key root
+    # (Django sanitizes the name — the filename never becomes the storage path verbatim).
+    file = models.FileField(storage=_receipt_storage, upload_to="%Y/%m/")
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="receipt_photos"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["expense"], name="idx_receiptphoto_expense")]
+
+    @property
+    def trip(self):
+        """Derive the trip via the parent expense (NOT a column).
+
+        Lets ``_trip_of(obj)`` (audit/services.py) and ``write_audit(trip=...)`` / ``disable()``
+        resolve the trip uniformly across trip-children without a dedicated ``trip`` FK.
+        """
+        return self.expense.trip
+
+    def __str__(self):
+        return f"ReceiptPhoto #{self.pk} for expense #{self.expense_id}"
 
 
 class IdempotencyKey(models.Model):
