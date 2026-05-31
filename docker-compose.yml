@@ -15,6 +15,10 @@
 #   docker compose up -d
 #   docker compose exec web python manage.py migrate --check   # expect "no changes"
 #   open http://localhost:8000/api/schema/                     # OpenAPI schema responds
+#   # Receipt media persistence (Phase 4, DEFERRED HUMAN-UAT — named `media` volume below):
+#   #   1. POST a receipt to /api/expenses/<id>/receipts/ (201) and GET /api/receipts/<id>/ (200)
+#   #   2. docker compose down && docker compose up -d
+#   #   3. GET /api/receipts/<id>/ again -> the file STILL serves (survived the restart)
 
 services:
   db:
@@ -56,7 +60,16 @@ services:
         condition: service_healthy
     ports:
       - "8000:8000"
+    volumes:
+      # Receipt photos (Phase 4) live on a named volume so an uploaded receipt SURVIVES a
+      # container restart (the v1 FS-storage durability seam — v2 swaps STORAGES['receipts']
+      # to S3). The in-container MEDIA_ROOT is BASE_DIR/"media"; BASE_DIR resolves to the
+      # Django project root /app/backend (Dockerfile WORKDIR /app/backend), so the mount path
+      # is /app/backend/media. Real up/down persistence is DEFERRED manual Docker UAT (daemon
+      # absent on the dev host) — see the Manual smoke block above.
+      - media:/app/backend/media
     restart: unless-stopped
 
 volumes:
   pgdata:
+  media:

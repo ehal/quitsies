@@ -21,6 +21,8 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     BalancesView,
     ExpenseViewSet,
+    ReceiptDetailView,
+    ReceiptUploadView,
     ReportsView,
     SettlementViewSet,
     TripSetupView,
@@ -38,4 +40,14 @@ urlpatterns = router.urls + [
     path("trips/setup/", TripSetupView.as_view(), name="trip-setup"),
     path("trips/<int:trip_id>/balances/", BalancesView.as_view(), name="trip-balances"),
     path("trips/<int:trip_id>/reports/", ReportsView.as_view(), name="trip-reports"),
+    # Phase 4 — receipts: multipart upload nested under an expense + the auth-gated serve/detail.
+    # ``name="receipt-detail"`` is LOAD-BEARING — ReceiptReadSerializer.get_url does
+    # reverse("receipt-detail", args=[obj.id]); a rename breaks the serializer's url field. The
+    # ``<int:...>`` converter routes are single-namespace and do not collide with the trips router.
+    path(
+        "expenses/<int:expense_id>/receipts/",
+        ReceiptUploadView.as_view(),
+        name="receipt-upload",
+    ),
+    path("receipts/<int:pk>/", ReceiptDetailView.as_view(), name="receipt-detail"),
 ]
