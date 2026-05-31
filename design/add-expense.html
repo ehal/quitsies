@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Новый расход · Greek Islands</title>
+<link rel="stylesheet" href="design-system.css">
+<style>
+  /* ── add-expense.html — screen-specific layout only ───────────── */
+  .app-main { padding-bottom: var(--sp-12); }
+
+  /* numbered survey steps */
+  .step { position: relative; padding-left: 40px; }
+  .step + .step { margin-top: var(--sp-8); }
+  .step > .step-num {
+    position: absolute; left: 0; top: 0;
+    width: 26px; height: 26px; border-radius: 50%;
+    display: grid; place-items: center;
+    font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
+    color: var(--fg-muted); background: var(--surface-sunken);
+    border: 1px solid var(--border);
+  }
+  .step.done > .step-num { color: var(--accent); border-color: var(--accent); background: var(--accent-weak); }
+  .step-head { margin-bottom: var(--sp-3); }
+  .step-q { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+  .step-hint { font-size: 13px; color: var(--fg-subtle); margin-top: 2px; }
+
+  /* category cards */
+  .cat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-2); }
+  .cat {
+    appearance: none; cursor: pointer; text-align: left;
+    background: var(--surface); border: 1.5px solid var(--border);
+    border-radius: var(--r-md); padding: var(--sp-3);
+    min-height: 76px; display: flex; flex-direction: column; gap: var(--sp-2);
+    color: var(--fg-muted);
+    transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+  }
+  .cat svg { width: 22px; height: 22px; }
+  .cat .cat-name { font-size: 14px; font-weight: 600; color: var(--fg); }
+  .cat[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-weak); color: var(--accent); }
+  .cat-add {
+    border-style: dashed; align-items: center; justify-content: center;
+    color: var(--fg-subtle); gap: var(--sp-1); font-size: 12px; font-weight: 600;
+  }
+
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+
+  /* chip rows */
+  .chip-wrap { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+  /* per-person boolean rows (ate / drank) */
+  .person-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) 0; min-height: 48px; }
+  .person-row .nm { flex: 1; font-weight: 500; }
+  .person-row.excluded { opacity: 0.4; }
+
+  /* tiny switch */
+  .sw { appearance: none; cursor: pointer; flex-shrink: 0;
+    width: 44px; height: 26px; border-radius: var(--r-pill);
+    background: var(--border-strong); border: 0; position: relative;
+    transition: background var(--dur-fast) var(--ease-out); }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px;
+    width: 20px; height: 20px; border-radius: 50%; background: var(--surface);
+    box-shadow: var(--e1); transition: transform var(--dur-fast) var(--ease-out); }
+  .sw[aria-checked="true"] { background: var(--accent); }
+  .sw[aria-checked="true"]::after { transform: translateX(18px); }
+
+  /* gate toggle (alcohol yes/no) — bigger segmented */
+  .gate { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+    padding: var(--sp-3) var(--sp-4); background: var(--surface-sunken);
+    border: 1px solid var(--border); border-radius: var(--r-md); }
+  .gate .gate-q { font-weight: 600; }
+
+  .reveal { overflow: hidden; }
+  .reveal[hidden] { display: none; }
+
+  /* alcohol line */
+  .liq-line { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3); background: var(--surface); }
+  .liq-line + .liq-line { margin-top: var(--sp-2); }
+  .liq-top { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+  .liq-top .liq-name { flex: 1; }
+  .liq-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); align-items: end; }
+  .mini-label { font-size: 12px; font-weight: 600; color: var(--fg-subtle); margin-bottom: 4px; display: block; }
+  .input.sm { min-height: 44px; padding: 0 var(--sp-3); font-size: 15px; }
+
+  /* stepper */
+  .stepper { display: flex; align-items: stretch; border: 1px solid var(--border-strong); border-radius: var(--r-sm); overflow: hidden; height: 44px; }
+  .stepper button { appearance: none; border: 0; background: var(--surface); width: 40px; color: var(--fg-muted); cursor: pointer; font-size: 18px; }
+  .stepper button:hover { background: var(--surface-sunken); color: var(--fg); }
+  .stepper input { width: 100%; border: 0; text-align: center; font-size: 16px; font-variant-numeric: tabular-nums; background: var(--surface); }
+  .stepper input:focus { outline: none; }
+  .stepper button:first-child { border-right: 1px solid var(--border); }
+  .stepper button:last-child { border-left: 1px solid var(--border); }
+
+  .link-btn { appearance: none; border: 0; background: transparent; color: var(--accent);
+    font-weight: 600; font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    min-height: 44px; padding: 0 4px; }
+  .link-btn svg { width: 16px; height: 16px; }
+  .x-btn { width: 32px; height: 32px; border-radius: var(--r-sm); border: 0; background: transparent; color: var(--fg-subtle); cursor: pointer; display: grid; place-items: center; flex-shrink: 0; }
+  .x-btn:hover { background: var(--surface-sunken); color: var(--danger); }
+  .x-btn svg { width: 16px; height: 16px; }
+
+  /* trust anchor (server-confirmed equation) */
+  .anchor { background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); }
+  .anchor .eq { font-family: var(--font-mono); font-size: 15px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+  .anchor .eq .op { color: var(--fg-subtle); }
+  .anchor .eq .tot { font-weight: 700; }
+  .anchor .seal { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--credit); margin-top: var(--sp-2); }
+  .anchor .seal svg { width: 14px; height: 14px; }
+
+  /* payer rows */
+  .payer-row { display: flex; align-items: center; gap: var(--sp-2); }
+  .payer-row + .payer-row { margin-top: var(--sp-2); }
+  .payer-row .avatar { width: 32px; height: 32px; font-size: 12px; }
+  .payer-sel { flex: 1; min-width: 0; }
+  .payer-amt { width: 116px; }
+
+  /* live tally */
+  .tally { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+    padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); margin-top: var(--sp-3);
+    font-size: 14px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); }
+  .tally .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .tally.exact { background: var(--credit-weak); border-color: transparent; color: var(--credit); }
+  .tally.exact .dot { background: var(--credit); }
+  .tally.under { background: var(--debit-weak); border-color: transparent; color: var(--debit); }
+  .tally.under .dot { background: var(--debit); }
+  .tally.over { background: var(--danger-weak); border-color: transparent; color: var(--danger); }
+  .tally.over .dot { background: var(--danger); }
+
+  /* sticky submit */
+  .submit-bar {
+    position: sticky; bottom: 0; margin: var(--sp-8) calc(-1 * var(--sp-4)) 0;
+    padding: var(--sp-3) var(--sp-4) max(var(--sp-3), env(safe-area-inset-bottom));
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+  }
+  /* desktop two-column: survey + sticky summary rail */
+  .ae-rail { display: none; }
+  .sum-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); padding: 6px 0; font-size: 14px; }
+  .sum-row > span:first-child { color: var(--fg-muted); }
+  .sum-row b { font-weight: 700; }
+  .sum-row.total > span:first-child { font-weight: 700; color: var(--fg); }
+  #sum-total .money { font-size: 18px; font-weight: 700; }
+  @keyframes ae-spin { to { transform: rotate(360deg); } }
+  .ae-spin { animation: ae-spin 0.8s linear infinite; transform-origin: center; }
+  @media (prefers-reduced-motion: reduce) { .ae-spin { animation: none; } }
+
+  /* focus-visible for custom (non-DS) controls */
+  .cat:focus-visible, .sw:focus-visible, .segmented button:focus-visible,
+  .link-btn:focus-visible, .x-btn:focus-visible, .stepper button:focus-visible,
+  .chip:focus-visible {
+    outline: none; box-shadow: 0 0 0 3px var(--accent-ring);
+  }
+  .segmented button:focus-visible { position: relative; z-index: 1; }
+
+  @media (min-width: 1024px) {
+    .ae-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--sp-8); align-items: start; }
+    .ae-rail { display: flex; flex-direction: column; gap: var(--sp-4); position: sticky; top: var(--sp-10); }
+    .submit-bar { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- desktop sidebar -->
+  <aside class="side-rail">
+    <div class="rail-brand">
+      <span class="rail-glyph"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg></span>
+      <div><div class="nm">Trip Budget</div><div class="sb">кто кому должен</div></div>
+    </div>
+    <a class="rail-trip" href="trips.html" aria-label="Сменить поездку">
+      <span class="avatar sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path d="M3 20h18M7 20c0-5 2-9 5-13M12 7c2 1 4 3 5 6M12 7c-2 1-4 1-6 0M12 7c2-1 3-3 3-5"/></svg></span>
+      <span class="tn"><span class="nm">Greek Islands · 6 дней</span><span class="cur">EUR · 6 участников</span></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
+    </a>
+    <nav class="rail-nav">
+      <a href="balances.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg> Балансы</a>
+      <a href="history.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> История</a>
+      <a href="reports.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg> Отчёты</a>
+      <a href="trips.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Поездки</a>
+      <a class="rail-add active" href="add-expense.html" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg> Добавить расход</a>
+    </nav>
+    <div class="rail-foot">
+      <a class="rail-acct" href="#"><span class="avatar payer sm">Ж</span><span><span class="nm" style="display:block">Женя</span><span class="sb">REDACTED-EMAIL</span></span></a>
+    </div>
+  </aside>
+
+  <!-- ── canonical header, back chevron + screen title ────────── -->
+  <header class="app-header">
+    <button class="icon-btn" aria-label="Назад" onclick="history.back()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="trip-switch">
+      <span class="trip-name">Новый расход</span>
+      <span class="trip-cur">EUR</span>
+    </div>
+    <button class="icon-btn" aria-label="Отменить" onclick="history.back()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </header>
+
+  <main class="app-main">
+    <div class="page-head">
+      <div>
+        <h1>Новый расход</h1>
+        <div class="ph-sub">Запишите расход — доли и кто-кому-должен посчитает сервер</div>
+      </div>
+    </div>
+    <form id="exp" novalidate>
+     <div class="ae-layout">
+      <div class="ae-main">
+
+      <!-- ─ A · Category + date + total ──────────────────────────── -->
+      <section class="step done" data-step="A">
+        <span class="step-num">1</span>
+        <div class="step-head">
+          <div class="step-q">Что за расход?</div>
+          <div class="step-hint">Категория задаёт, какие шаги появятся ниже.</div>
+        </div>
+
+        <div class="cat-grid" id="cats" role="group" aria-label="Категория">
+          <button type="button" class="cat" data-cat="food" aria-pressed="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 2v7a3 3 0 0 0 3 3v10M6 2v6M9 2v6M9 2v7a3 3 0 0 1-3 3M17 2c-1.5 0-3 2-3 6 0 3 1 4 3 4v10"/></svg>
+            <span class="cat-name">Еда</span>
+          </button>
+          <button type="button" class="cat" data-cat="store" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 8h14l-1 12H6zM8 8V6a4 4 0 0 1 8 0v2"/></svg>
+            <span class="cat-name">Магазин</span>
+          </button>
+          <button type="button" class="cat" data-cat="exc" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 17l4-9 5 2 4-6 5 4M3 17v3h18"/></svg>
+            <span class="cat-name">Экскурсия</span>
+          </button>
+          <button type="button" class="cat cat-add" disabled aria-disabled="true" title="Скоро">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg>
+            Своя
+          </button>
+        </div>
+
+        <div class="two-col" style="margin-top:var(--sp-4)">
+          <div class="field" style="margin-bottom:0">
+            <label class="label" for="f-date">Дата</label>
+            <input class="input" type="date" id="f-date" value="2026-05-19">
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <label class="label" for="f-total">Сумма по чеку</label>
+            <input class="input money-input" type="text" inputmode="decimal" id="f-total" value="186.40" aria-describedby="total-cur">
+          </div>
+        </div>
+        <div class="step-hint" id="total-cur">€ · итого по счёту из таверны</div>
+      </section>
+
+      <!-- ─ B · Participants ─────────────────────────────────────── -->
+      <section class="step done" data-step="B">
+        <span class="step-num">2</span>
+        <div class="step-head">
+          <div class="step-q">Кто участвует?</div>
+          <div class="step-hint">Все включены. Снимите того, кого расход не касается — он платит €0.</div>
+        </div>
+        <div class="chip-wrap" id="parts" role="group" aria-label="Участники"></div>
+      </section>
+
+      <!-- ─ C · Кто ел (Food only) ───────────────────────────────── -->
+      <section class="step done reveal" data-step="C" data-foodonly>
+        <span class="step-num">3</span>
+        <div class="step-head">
+          <div class="step-q">Кто ел?</div>
+          <div class="step-hint">По умолчанию ели все участники.</div>
+        </div>
+        <div class="card flat" style="border:1px solid var(--border); padding:0 var(--sp-4)">
+          <div id="ate-list"></div>
+        </div>
+      </section>
+
+      <!-- ─ D · Алкоголь gate (Food only) ────────────────────────── -->
+      <section class="step reveal" data-step="D" data-foodonly>
+        <span class="step-num">4</span>
+        <div class="gate">
+          <div>
+            <div class="gate-q">Алкоголь в счёте?</div>
+            <div class="step-hint">Делится отдельно — только между пившими.</div>
+          </div>
+          <div class="segmented" role="group" aria-label="Алкоголь в счёте">
+            <button type="button" id="alc-no">Нет</button>
+            <button type="button" id="alc-yes" class="active">Да</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─ E · Кто пил (alcohol only) ───────────────────────────── -->
+      <section class="step done reveal" data-step="E" data-alconly>
+        <span class="step-num">5</span>
+        <div class="step-head">
+          <div class="step-q">Кто пил?</div>
+          <div class="step-hint">Независимо от того, кто ел — отдельный слой.</div>
+        </div>
+        <div class="card flat" style="border:1px solid var(--border); padding:0 var(--sp-4)">
+          <div id="drank-list"></div>
+        </div>
+      </section>
+
+      <!-- ─ F · Алкогольные позиции (alcohol only) ───────────────── -->
+      <section class="step done reveal" data-step="F" data-alconly>
+        <span class="step-num">6</span>
+        <div class="step-head">
+          <div class="step-q">Алкогольные позиции</div>
+          <div class="step-hint">По объёму (цена × литры) или поштучно (цена × количество).</div>
+        </div>
+        <div id="liq-list"></div>
+        <button type="button" class="link-btn" id="add-liq">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg>
+          Добавить позицию
+        </button>
+
+        <div class="anchor" style="margin-top:var(--sp-3)">
+          <div class="eq">
+            <span>Еда <span class="money"><span class="cur">€</span>132<span class="minor">.40</span></span></span>
+            <span class="op">+</span>
+            <span>Алкоголь <span class="money"><span class="cur">€</span>54<span class="minor">.00</span></span></span>
+            <span class="op">=</span>
+            <span class="tot money"><span class="cur">€</span>186<span class="minor">.40</span></span>
+          </div>
+          <div class="seal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg>
+            подтверждено сервером
+          </div>
+        </div>
+      </section>
+
+      <!-- ─ G · Кто платил ───────────────────────────────────────── -->
+      <section class="step done" data-step="G">
+        <span class="step-num" id="num-payer">7</span>
+        <div class="step-head">
+          <div class="step-q">Кто платил?</div>
+          <div class="step-hint">По умолчанию — один плательщик на весь счёт. Можно разбить.</div>
+        </div>
+        <div id="payer-list"></div>
+        <button type="button" class="link-btn" id="add-payer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg>
+          Добавить плательщика
+        </button>
+
+        <!-- inline validation example: deliberately mismatched second demo state lives in JS -->
+        <div class="tally exact" id="tally" role="status" aria-live="polite">
+          <span class="dot"></span>
+          <span id="tally-text">оплачено €186.40 из €186.40 · осталось €0.00</span>
+        </div>
+        <div class="field-error" id="payer-err" hidden style="margin-top:var(--sp-2)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" width="14" height="14"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+          <span>Сумма плательщиков не сходится с итогом. Поправьте суммы — введённое сохранено.</span>
+        </div>
+      </section>
+
+      </div><!-- /.ae-main -->
+
+      <aside class="ae-rail" aria-label="Сводка расхода">
+        <div class="card card-pad">
+          <div class="t-kicker" style="margin-bottom:var(--sp-3)">Сводка</div>
+          <div class="sum-row"><span>Категория</span><b id="sum-cat">Еда</b></div>
+          <div class="sum-row"><span>Дата</span><b id="sum-date">19.05.2026</b></div>
+          <div class="sum-row"><span>Участников</span><b id="sum-parts">6 из 6</b></div>
+          <div class="sum-row" id="sum-split-food"><span>Еда</span><span class="money"><span class="cur">€</span>132<span class="minor">.40</span></span></div>
+          <div class="sum-row" id="sum-split-alc"><span>Алкоголь</span><span class="money"><span class="cur">€</span>54<span class="minor">.00</span></span></div>
+          <hr class="divider" style="margin:var(--sp-3) 0">
+          <div class="sum-row total"><span>Итого по чеку</span><span id="sum-total"></span></div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block btn-lg">Добавить расход</button>
+        <p class="hint" style="text-align:center;margin-top:var(--sp-1)">Клиент не считает деньги — суммы подтверждает сервер</p>
+      </aside>
+     </div><!-- /.ae-layout -->
+
+      <!-- ─ H · Sticky submit (мобайл) ───────────────────────────── -->
+      <div class="submit-bar">
+        <button type="submit" class="btn btn-primary btn-block">Добавить расход</button>
+      </div>
+    </form>
+  </main>
+
+  <!-- ── canonical bottom nav, Add active ─────────────────────── -->
+  <nav class="bottom-nav">
+    <a href="balances.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg>
+      <span>Баланс</span>
+    </a>
+    <a href="history.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>История</span>
+    </a>
+    <a href="add-expense.html" class="active" aria-current="page">
+      <span class="fab-plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg></span>
+    </a>
+    <a href="reports.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg>
+      <span>Отчёты</span>
+    </a>
+    <a href="trips.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>Поездки</span>
+    </a>
+  </nav>
+</div>
+
+<script>
+(function () {
+  // ── members (verbatim from SPEC) ──────────────────────────────
+  var MEMBERS = [
+    { id: 'zhenya', name: 'Женя',    initials: 'Ж',  payer: true  },
+    { id: 'galya',  name: 'Галя',    initials: 'Га', payer: false },
+    { id: 'tolya',  name: 'Толя',    initials: 'То', payer: true  },
+    { id: 'vika',   name: 'Вика',    initials: 'Ви', payer: false },
+    { id: 'tim',    name: 'Тимофей', initials: 'Ти', payer: true  },
+    { id: 'yulya',  name: 'Юля',     initials: 'Ю',  payer: false }
+  ];
+  var TOTAL = 186.40; // server-confirmed receipt total
+
+  // state — all pre-selected, Dinner-at-Taverna prefill
+  var included = {}, ate = {}, drank = {};
+  MEMBERS.forEach(function (m) { included[m.id] = true; ate[m.id] = true; drank[m.id] = true; });
+
+  function el(html) { var t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstChild; }
+  function money(v) {
+    var n = (isFinite(v) ? v : 0);
+    var s = n.toFixed(2).split('.');
+    return '<span class="money"><span class="cur">€</span>' + s[0] + '<span class="minor">.' + s[1] + '</span></span>';
+  }
+  function plain(v) { return '€' + (isFinite(v) ? v : 0).toFixed(2); }
+
+  // ── desktop summary rail (echoes entered facts; no money math) ─
+  var CATNAMES = { food: 'Еда', store: 'Магазин', exc: 'Экскурсия' };
+  function fmtDate(v) { var p = (v || '').split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : (v || '—'); }
+  function renderSummary() {
+    var sc = document.getElementById('sum-cat'); if (sc) sc.textContent = CATNAMES[category] || '—';
+    var sd = document.getElementById('sum-date'); if (sd) sd.textContent = fmtDate(document.getElementById('f-date').value);
+    var inc = MEMBERS.filter(function (m) { return included[m.id]; }).length;
+    var sp = document.getElementById('sum-parts'); if (sp) sp.textContent = inc + ' из ' + MEMBERS.length;
+    var tv = parseFloat(document.getElementById('f-total').value);
+    var st = document.getElementById('sum-total'); if (st) st.innerHTML = money(isFinite(tv) ? tv : 0);
+    var showSplit = (category === 'food' && alcohol); // split is a server-confirmed anchor, only in the alcohol branch
+    ['sum-split-food', 'sum-split-alc'].forEach(function (id) { var e = document.getElementById(id); if (e) e.hidden = !showSplit; });
+  }
+
+  // ── B · participant chips ─────────────────────────────────────
+  var partsEl = document.getElementById('parts');
+  MEMBERS.forEach(function (m) {
+    var chip = el(
+      '<button type="button" class="chip is-on" data-id="' + m.id + '">' +
+        '<span class="avatar' + (m.payer ? ' payer' : '') + '">' + m.initials + '</span>' +
+        '<span class="nm">' + m.name + '</span>' +
+        '<svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" width="16" height="16"><path d="M5 12l4 4L19 7"/></svg>' +
+      '</button>'
+    );
+    chip.addEventListener('click', function () {
+      included[m.id] = !included[m.id];
+      chip.classList.toggle('is-on', included[m.id]);
+      chip.classList.toggle('is-off', !included[m.id]);
+      renderAte(); renderDrank(); renderPayers(); renderSummary();
+    });
+    partsEl.appendChild(chip);
+  });
+
+  // ── tiny switch factory (ate / drank) ─────────────────────────
+  function personRows(listEl, stateMap) {
+    listEl.innerHTML = '';
+    MEMBERS.forEach(function (m) {
+      var on = !!stateMap[m.id];
+      var inc = included[m.id];
+      var row = el(
+        '<div class="person-row' + (inc ? '' : ' excluded') + '">' +
+          '<span class="avatar' + (m.payer ? ' payer' : '') + '" style="width:32px;height:32px;font-size:12px">' + m.initials + '</span>' +
+          '<span class="nm">' + m.name + '</span>' +
+          (inc
+            ? '<button type="button" class="sw" role="switch" aria-checked="' + on + '" aria-label="' + m.name + '"></button>'
+            : '<span class="t-caption">не участвует</span>') +
+        '</div>'
+      );
+      if (inc) {
+        var sw = row.querySelector('.sw');
+        sw.addEventListener('click', function () {
+          stateMap[m.id] = !stateMap[m.id];
+          sw.setAttribute('aria-checked', String(stateMap[m.id]));
+        });
+      }
+      listEl.appendChild(row);
+    });
+  }
+  function renderAte()   { personRows(document.getElementById('ate-list'), ate); }
+  function renderDrank() { personRows(document.getElementById('drank-list'), drank); }
+
+  // ── A · category cards → reveal Food-only / gate ──────────────
+  var category = 'food';
+  var foodSteps = Array.prototype.slice.call(document.querySelectorAll('[data-foodonly]'));
+  document.querySelectorAll('#cats .cat[data-cat]').forEach(function (c) {
+    c.addEventListener('click', function () {
+      document.querySelectorAll('#cats .cat').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+      c.setAttribute('aria-pressed', 'true');
+      category = c.getAttribute('data-cat');
+      applyCategory();
+    });
+  });
+  function applyCategory() {
+    var isFood = category === 'food';
+    foodSteps.forEach(function (s) { s.hidden = !isFood; });
+    if (!isFood) { setAlcohol(false); }
+    applyAlcohol();
+    renumber();
+    renderSummary();
+  }
+
+  // ── D · alcohol gate → reveal E + F ───────────────────────────
+  var alcohol = true; // Taverna prefill: alcohol €54
+  var alcSteps = Array.prototype.slice.call(document.querySelectorAll('[data-alconly]'));
+  document.getElementById('alc-yes').addEventListener('click', function () { setAlcohol(true); });
+  document.getElementById('alc-no').addEventListener('click', function () { setAlcohol(false); });
+  function setAlcohol(v) {
+    alcohol = v;
+    document.getElementById('alc-yes').classList.toggle('active', v);
+    document.getElementById('alc-no').classList.toggle('active', !v);
+    applyAlcohol();
+    renumber();
+    renderSummary();
+  }
+  function applyAlcohol() {
+    var show = (category === 'food') && alcohol;
+    alcSteps.forEach(function (s) { s.hidden = !show; });
+  }
+
+  // ── renumber visible steps so survey reads 1..N ───────────────
+  function renumber() {
+    var n = 0;
+    document.querySelectorAll('.step').forEach(function (s) {
+      if (s.hidden) return;
+      n++;
+      var b = s.querySelector('.step-num');
+      if (b) b.textContent = n;
+    });
+  }
+
+  // ── F · alcohol lines repeater ────────────────────────────────
+  var liqList = document.getElementById('liq-list');
+  var liqSeq = 0;
+  function addLiq(name, mode, price, qty) {
+    var id = 'liq' + (++liqSeq);
+    var byVol = mode === 'vol';
+    var line = el(
+      '<div class="liq-line" data-id="' + id + '">' +
+        '<div class="liq-top">' +
+          '<input class="input sm liq-name" type="text" value="' + (name || '') + '" placeholder="Напр. Ouzo, графин">' +
+          '<div class="segmented" role="group" aria-label="Способ">' +
+            '<button type="button" class="m-vol' + (byVol ? ' active' : '') + '">По объёму</button>' +
+            '<button type="button" class="m-item' + (byVol ? '' : ' active') + '">Поштучно</button>' +
+          '</div>' +
+          '<button type="button" class="x-btn" aria-label="Удалить позицию"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 6L6 18M6 6l12 12"/></svg></button>' +
+        '</div>' +
+        '<div class="liq-grid">' +
+          '<div><span class="mini-label">Цена, €</span><input class="input sm money-input liq-price" type="text" inputmode="decimal" min="0" value="' + price + '"></div>' +
+          '<div class="q-vol"' + (byVol ? '' : ' hidden') + '><span class="mini-label">Литры</span><input class="input sm money-input liq-litres" type="text" inputmode="decimal" min="0" value="' + qty + '"></div>' +
+          '<div class="q-item"' + (byVol ? ' hidden' : '') + '><span class="mini-label">Количество</span>' +
+            '<div class="stepper"><button type="button" class="dec">−</button><input class="liq-count" type="text" inputmode="numeric" value="' + qty + '"><button type="button" class="inc">+</button></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+    // mode toggle
+    line.querySelector('.m-vol').addEventListener('click', function () { setMode(line, true); });
+    line.querySelector('.m-item').addEventListener('click', function () { setMode(line, false); });
+    line.querySelector('.x-btn').addEventListener('click', function () {
+      if (liqList.children.length > 1) line.remove();
+    });
+    // stepper
+    var cnt = line.querySelector('.liq-count');
+    line.querySelector('.dec').addEventListener('click', function () { cnt.value = Math.max(0, (parseInt(cnt.value, 10) || 0) - 1); });
+    line.querySelector('.inc').addEventListener('click', function () { cnt.value = (parseInt(cnt.value, 10) || 0) + 1; });
+    // clamp >= 0
+    line.querySelectorAll('input[min="0"]').forEach(function (i) {
+      i.addEventListener('blur', function () { var v = parseFloat(i.value); if (isFinite(v) && v < 0) i.value = '0'; });
+    });
+    liqList.appendChild(line);
+  }
+  function setMode(line, byVol) {
+    line.querySelector('.m-vol').classList.toggle('active', byVol);
+    line.querySelector('.m-item').classList.toggle('active', !byVol);
+    line.querySelector('.q-vol').hidden = !byVol;
+    line.querySelector('.q-item').hidden = byVol;
+  }
+  document.getElementById('add-liq').addEventListener('click', function () { addLiq('', 'vol', '0', '0'); });
+  // Taverna prefill: a carafe of ouzo by volume + 4 beers by item
+  addLiq('Графин узо', 'vol', '18.00', '1.0');
+  addLiq('Mythos, 0.5', 'item', '6.00', '6');
+
+  // ── G · payers repeater + live tally ──────────────────────────
+  var payerList = document.getElementById('payer-list');
+  function payerOptions(selectedId) {
+    return MEMBERS.filter(function (m) { return included[m.id]; }).map(function (m) {
+      return '<option value="' + m.id + '"' + (m.id === selectedId ? ' selected' : '') + '>' + m.name + (m.payer ? ' (плательщик)' : '') + '</option>';
+    }).join('');
+  }
+  function addPayerRow(selId, amount) {
+    var row = el(
+      '<div class="payer-row">' +
+        '<span class="avatar"></span>' +
+        '<select class="select payer-sel">' + payerOptions(selId) + '</select>' +
+        '<input class="input money-input payer-amt" type="text" inputmode="decimal" min="0" value="' + amount + '" aria-label="Сумма плательщика">' +
+        '<button type="button" class="x-btn" aria-label="Убрать плательщика"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 6L6 18M6 6l12 12"/></svg></button>' +
+      '</div>'
+    );
+    function syncAvatar() {
+      var m = MEMBERS.filter(function (x) { return x.id === row.querySelector('.payer-sel').value; })[0];
+      var av = row.querySelector('.avatar');
+      if (m) { av.textContent = m.initials; av.className = 'avatar' + (m.payer ? ' payer' : ''); }
+    }
+    row.querySelector('.payer-sel').addEventListener('change', syncAvatar);
+    row.querySelector('.payer-amt').addEventListener('input', updateTally);
+    row.querySelector('.payer-amt').addEventListener('blur', function (e) {
+      var v = parseFloat(e.target.value); if (isFinite(v) && v < 0) { e.target.value = '0'; updateTally(); }
+    });
+    row.querySelector('.x-btn').addEventListener('click', function () {
+      if (payerList.children.length > 1) { row.remove(); updateTally(); }
+    });
+    payerList.appendChild(row);
+    syncAvatar();
+  }
+  function renderPayers() {
+    // refresh selects' option lists when participants change, preserve chosen + amount
+    Array.prototype.slice.call(payerList.querySelectorAll('.payer-sel')).forEach(function (sel) {
+      var cur = sel.value;
+      sel.innerHTML = payerOptions(cur);
+      if (!included[cur]) {
+        var first = MEMBERS.filter(function (m) { return included[m.id]; })[0];
+        if (first) sel.value = first.id;
+      } else { sel.value = cur; }
+      sel.dispatchEvent(new Event('change'));
+    });
+    updateTally();
+  }
+
+  function updateTally() {
+    // display-only sum of entered payer amounts (no real money math beyond a literal sum)
+    var sum = 0;
+    Array.prototype.slice.call(payerList.querySelectorAll('.payer-amt')).forEach(function (i) {
+      var v = parseFloat(i.value); if (isFinite(v)) sum += v;
+    });
+    var remaining = +(TOTAL - sum).toFixed(2);
+    var t = document.getElementById('tally');
+    var txt = document.getElementById('tally-text');
+    var err = document.getElementById('payer-err');
+    t.classList.remove('exact', 'under', 'over');
+    if (Math.abs(remaining) < 0.005) {
+      t.classList.add('exact');
+      txt.textContent = 'оплачено ' + plain(sum) + ' из ' + plain(TOTAL) + ' · осталось €0.00';
+      err.hidden = true;
+      payerList.querySelectorAll('.payer-amt').forEach(function (i) { i.classList.remove('input-error'); });
+    } else if (remaining > 0) {
+      t.classList.add('under');
+      txt.textContent = 'оплачено ' + plain(sum) + ' из ' + plain(TOTAL) + ' · осталось ' + plain(remaining);
+      err.hidden = true;
+    } else {
+      t.classList.add('over');
+      txt.textContent = 'оплачено ' + plain(sum) + ' из ' + plain(TOTAL) + ' · превышение ' + plain(Math.abs(remaining));
+      err.hidden = false;
+      payerList.querySelectorAll('.payer-amt').forEach(function (i) { i.classList.add('input-error'); });
+    }
+  }
+
+  document.getElementById('add-payer').addEventListener('click', function () {
+    // new split rows start at 0 so the tally flags the remaining amount (inline validation surfaces)
+    addPayerRow(null, '0.00');
+  });
+  // Taverna prefill: single payer = Женя pays full total
+  addPayerRow('zhenya', TOTAL.toFixed(2));
+
+  // ── submit: re-validate, keep input on mismatch ───────────────
+  function safeScrollTo(elm) {
+    if (!elm) return;
+    var r = elm.getBoundingClientRect();
+    var top = (window.pageYOffset || document.documentElement.scrollTop) + r.top - 88;
+    try { window.scrollTo({ top: top, behavior: 'smooth' }); } catch (_) { window.scrollTo(0, top); }
+  }
+  document.getElementById('exp').addEventListener('submit', function (e) {
+    e.preventDefault();
+    updateTally();
+    var sum = 0;
+    Array.prototype.slice.call(payerList.querySelectorAll('.payer-amt')).forEach(function (i) {
+      var v = parseFloat(i.value); if (isFinite(v)) sum += v;
+    });
+    var submitBtns = Array.prototype.slice.call(document.querySelectorAll('#exp button[type="submit"]'));
+    if (Math.abs(TOTAL - sum) >= 0.005) {
+      // failure surfaced at the payer step; all typed input preserved, nothing submitted
+      document.getElementById('payer-err').hidden = false;
+      safeScrollTo(document.querySelector('[data-step="G"]'));
+      return;
+    }
+    // pending → success (no optimistic amounts — the server confirms the split)
+    submitBtns.forEach(function (b) {
+      b.disabled = true;
+      b.innerHTML = '<svg class="ae-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" width="16" height="16" style="vertical-align:-3px;margin-right:8px"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg>Сохраняю…';
+    });
+    setTimeout(function () {
+      submitBtns.forEach(function (b) {
+        b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" width="16" height="16" style="vertical-align:-2px;margin-right:8px"><path d="M5 12l4 4L19 7"/></svg>Сохранено';
+      });
+    }, 750);
+  });
+
+  // ── live summary on total/date edits ─────────────────────────
+  document.getElementById('f-date').addEventListener('input', renderSummary);
+  document.getElementById('f-total').addEventListener('input', renderSummary);
+
+  // ── initial paint ─────────────────────────────────────────────
+  renderAte(); renderDrank(); applyCategory(); renderSummary();
+})();
+</script>
+</body>
+</html>

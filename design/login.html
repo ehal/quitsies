@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Вход — Trip Budget Planner</title>
+<link rel="stylesheet" href="design-system.css">
+<style>
+  /* login.html — unauthenticated auth surface. No side-rail / no bottom-nav.
+     Mobile: single centered column (brand on top, form below).
+     Desktop ≥1024: confident two-pane split — warm brand panel | auth card.
+     Composes design-system.css; no token/component redefinition. */
+
+  .auth {
+    min-height: 100vh; min-height: 100dvh;
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  /* ---------- LEFT / TOP : warm brand + value panel ---------- */
+  .auth-brand {
+    display: flex; flex-direction: column;
+    padding: var(--sp-8) var(--sp-4) var(--sp-6);
+    /* flat warm surface — no gradient/glow; warmth comes from the coral
+       brand mark, kicker and spot illustration, not a background wash */
+    background: var(--bg);
+  }
+  .brand-mark { display: flex; align-items: center; gap: var(--sp-3); justify-content: center; }
+  .brand-mark .mk {
+    width: 44px; height: 44px; border-radius: var(--r-md); flex-shrink: 0;
+    background: var(--accent); display: grid; place-items: center; box-shadow: var(--e1);
+  }
+  .brand-mark .mk svg { width: 24px; height: 24px; stroke: var(--on-accent); stroke-width: 1.9; fill: none; }
+  .brand-mark .wm { font-family: var(--font-display); font-weight: 800; font-size: 20px; letter-spacing: -0.02em; line-height: 1.05; }
+  .brand-mark .wm .sb { display: block; font-size: 12px; font-weight: 600; color: var(--fg-subtle); letter-spacing: 0; }
+
+  /* the value prop + spot-illustration block — hidden on small mobile to keep density,
+     visible from larger phones up; full personality on desktop */
+  .brand-pitch { display: none; }
+  .brand-pitch .pitch-kicker { margin-bottom: var(--sp-3); }
+  .brand-pitch h1 {
+    font-family: var(--font-display); font-weight: 800; letter-spacing: -0.03em;
+    font-size: 30px; line-height: 1.12; max-width: 16ch;
+  }
+  .brand-pitch p { color: var(--fg-muted); font-size: 15px; line-height: 1.55; max-width: 34ch; margin-top: var(--sp-3); }
+
+  /* ONE original warm flat spot-illustration: accent + 2 neutrals, single line weight */
+  .spot { width: 100%; max-width: 320px; height: auto; display: block; }
+
+  /* ---------- RIGHT / BOTTOM : auth card ---------- */
+  .auth-panel {
+    display: flex; flex-direction: column; justify-content: center;
+    padding: var(--sp-2) var(--sp-4) var(--sp-10);
+  }
+  .auth-card { width: 100%; max-width: 408px; margin-inline: auto; }
+  .auth-card .card-pad { padding: var(--sp-6); }
+  .auth-head { margin-bottom: var(--sp-5); }
+  .auth-head h2 { font-family: var(--font-display); font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+  .auth-head p { color: var(--fg-muted); font-size: 14px; margin-top: 4px; }
+
+  .seg-row { display: flex; margin-bottom: var(--sp-5); }
+  .seg-row .segmented { width: 100%; }
+  .seg-row .segmented button { flex: 1; }
+
+  .auth-banner { margin-bottom: var(--sp-4); }
+  .auth-banner svg { width: 18px; height: 18px; flex-shrink: 0; margin-top: 1px; }
+  .auth-banner[hidden] { display: none; }
+
+  /* password field with reveal control */
+  .input-wrap { position: relative; }
+  .input-wrap .input { padding-right: 52px; }
+  .reveal-btn {
+    position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
+    width: 44px; height: 44px; border: 0; background: transparent;
+    color: var(--fg-subtle); cursor: pointer;
+    display: grid; place-items: center; border-radius: var(--r-sm);
+    transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+  }
+  .reveal-btn:hover { color: var(--fg-muted); background: var(--surface-sunken); }
+  .reveal-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
+  .reveal-btn svg { width: 20px; height: 20px; }
+  .reveal-btn .eye-off { display: none; }
+  .reveal-btn.is-shown .eye-on { display: none; }
+  .reveal-btn.is-shown .eye-off { display: block; }
+
+  .register-only[hidden] { display: none; }
+
+  .submit-row { margin-top: var(--sp-6); }
+
+  .auth-foot {
+    margin-top: var(--sp-4);
+    color: var(--fg-subtle); font-size: 13px; line-height: 1.6;
+  }
+  .auth-foot a { color: var(--fg-muted); text-decoration: none; border-bottom: 1px solid var(--border-strong); }
+  .auth-foot a:hover { color: var(--fg); }
+
+  .demo-hint {
+    margin-top: var(--sp-5);
+    color: var(--fg-subtle); font-size: 12px; line-height: 1.5;
+  }
+  .demo-hint code {
+    font-family: var(--font-mono); font-size: 12px;
+    background: var(--surface-sunken); border: 1px solid var(--border);
+    padding: 1px 6px; border-radius: 6px; color: var(--fg-muted);
+  }
+
+  /* larger phones / tablets: let the pitch + spot show, still one column */
+  @media (min-width: 600px) {
+    .auth-brand { padding-top: var(--sp-10); align-items: center; text-align: center; }
+    .brand-pitch { display: flex; flex-direction: column; align-items: center; margin-top: var(--sp-6); }
+    .brand-pitch h1, .brand-pitch p { text-align: center; }
+    .brand-pitch .spot { margin-top: var(--sp-6); }
+  }
+
+  /* ---------- DESKTOP ≥1024: two-pane split ---------- */
+  @media (min-width: 1024px) {
+    .auth { grid-template-columns: 1.05fr 1fr; }
+
+    .auth-brand {
+      text-align: left; align-items: flex-start;
+      justify-content: space-between;
+      padding: var(--sp-12) var(--sp-12) var(--sp-10);
+      border-right: 1px solid var(--border);
+      /* flat calm surface (matches the desktop side-rail) — no gradient wash */
+      background: var(--surface-sunken);
+    }
+    .brand-mark { justify-content: flex-start; }
+
+    .brand-pitch {
+      display: flex; flex-direction: column; align-items: flex-start;
+      margin-top: 0; flex: 1; justify-content: center; max-width: 460px;
+    }
+    .brand-pitch h1, .brand-pitch p { text-align: left; }
+    .brand-pitch h1 { font-size: 38px; }
+    .brand-pitch .spot { margin-top: var(--sp-8); max-width: 360px; }
+
+    .brand-foot { font-size: 13px; color: var(--fg-subtle); }
+
+    .auth-panel { padding: var(--sp-12); }
+    .auth-card { max-width: 420px; }
+  }
+
+  @media (min-width: 1440px) {
+    .auth { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="auth">
+
+  <!-- ============ LEFT / TOP : warm brand panel ============ -->
+  <section class="auth-brand">
+
+    <div class="brand-mark">
+      <span class="mk" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg>
+      </span>
+      <span class="wm">Trip Budget<span class="sb">кто кому должен</span></span>
+    </div>
+
+    <div class="brand-pitch">
+      <div class="t-kicker pitch-kicker">Бюджет поездки</div>
+      <h1>Кто кому должен — точно и без споров</h1>
+      <p>Скиньте расходы в одну поездку, а мы сведём балансы между всеми участниками до копейки.</p>
+
+      <!-- Original warm flat spot-illustration: two travellers settling up over a
+           pinned destination. Accent coral + two warm neutrals, single 1.75 line weight. -->
+      <svg class="spot" viewBox="0 0 320 220" fill="none" role="img"
+           aria-label="Двое участников рассчитываются по поездке">
+        <!-- ground / horizon -->
+        <path d="M28 178h264" stroke="var(--border-strong)" stroke-width="1.75" stroke-linecap="round"/>
+        <!-- soft hill behind -->
+        <path d="M40 178c22-34 58-44 90-30s52 8 78-14 44-18 60 6"
+              stroke="var(--border-strong)" stroke-width="1.75" stroke-linecap="round" opacity="0.55"/>
+
+        <!-- map pin (destination) -->
+        <path d="M232 58a24 24 0 1 0-48 0c0 17 24 38 24 38s24-21 24-38z"
+              fill="var(--accent-weak)" stroke="var(--accent)" stroke-width="1.75" stroke-linejoin="round"/>
+        <circle cx="208" cy="56" r="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.75"/>
+
+        <!-- left traveller -->
+        <circle cx="92" cy="80" r="15" fill="var(--surface)" stroke="var(--fg-muted)" stroke-width="1.75"/>
+        <path d="M70 168v-34a22 22 0 0 1 44 0v34" fill="var(--surface)" stroke="var(--fg-muted)" stroke-width="1.75" stroke-linecap="round"/>
+        <!-- left traveller's wheeled bag -->
+        <rect x="42" y="120" width="26" height="40" rx="5" fill="var(--surface-sunken)" stroke="var(--fg-muted)" stroke-width="1.75"/>
+        <path d="M55 120v-9" stroke="var(--fg-muted)" stroke-width="1.75" stroke-linecap="round"/>
+        <circle cx="50" cy="166" r="3.5" fill="var(--surface)" stroke="var(--fg-muted)" stroke-width="1.75"/>
+        <circle cx="61" cy="166" r="3.5" fill="var(--surface)" stroke="var(--fg-muted)" stroke-width="1.75"/>
+
+        <!-- right traveller -->
+        <circle cx="206" cy="92" r="15" fill="var(--surface)" stroke="var(--fg-muted)" stroke-width="1.75"/>
+        <path d="M184 168v-30a22 22 0 0 1 44 0v30" fill="var(--surface)" stroke="var(--fg-muted)" stroke-width="1.75" stroke-linecap="round"/>
+
+        <!-- the settle-up: a coin passing between them, accent -->
+        <circle cx="150" cy="118" r="17" fill="var(--accent)" stroke="none"/>
+        <path d="M150 110v16M146 114h6a3 3 0 0 1 0 6h-4a3 3 0 0 0 0 6h6"
+              stroke="var(--on-accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- motion / hand-off arrow -->
+        <path d="M120 118h-9M120 118l-4-4M120 118l-4 4" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M180 118h9M180 118l4-4M180 118l4 4" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+
+    <div class="brand-foot">Greek Islands · 6 дней · 6 участников</div>
+  </section>
+
+  <!-- ============ RIGHT / BOTTOM : auth card ============ -->
+  <section class="auth-panel">
+    <div class="auth-card card">
+      <div class="card-pad">
+
+        <div class="auth-head">
+          <h2 id="authTitle">С возвращением</h2>
+          <p id="authSubtitle">Войдите, чтобы вернуться к балансам поездки.</p>
+        </div>
+
+        <div class="seg-row">
+          <div class="segmented" role="tablist" aria-label="Вход или регистрация">
+            <button type="button" id="tabLogin" class="active" role="tab" aria-selected="true">Войти</button>
+            <button type="button" id="tabRegister" role="tab" aria-selected="false">Регистрация</button>
+          </div>
+        </div>
+
+        <div class="banner error auth-banner" id="errBanner" role="alert" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg>
+          <span id="errText">Неверная почта или пароль</span>
+        </div>
+
+        <form id="authForm" novalidate>
+
+          <div class="field register-only" id="nameField" hidden>
+            <label class="label" for="name">Имя</label>
+            <input class="input" type="text" id="name" name="name" autocomplete="name" placeholder="Женя">
+          </div>
+
+          <div class="field">
+            <label class="label" for="email">Почта</label>
+            <input class="input" type="email" id="email" name="email" autocomplete="email"
+                   inputmode="email" placeholder="you@example.com" value="REDACTED-EMAIL">
+          </div>
+
+          <div class="field" style="margin-bottom: 0;">
+            <label class="label" for="password">Пароль</label>
+            <div class="input-wrap">
+              <input class="input" type="password" id="password" name="password"
+                     autocomplete="current-password" placeholder="Введите пароль" value="opensesame">
+              <button type="button" class="reveal-btn" id="revealBtn" aria-label="Показать пароль" aria-pressed="false">
+                <svg class="eye-on" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3l18 18"/><path d="M10.6 6.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9"/><path d="M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4.3-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="submit-row">
+            <button type="submit" class="btn btn-primary btn-block" id="submitBtn">Войти</button>
+          </div>
+
+        </form>
+
+        <p class="auth-foot register-only" id="registerFoot" hidden>
+          Регистрируясь, вы соглашаетесь с <a href="#">условиями</a> и <a href="#">политикой данных</a>.
+        </p>
+
+        <p class="demo-hint">Демо: пароль <code>opensesame</code>, чтобы войти. Любой другой пароль покажет ошибку входа.</p>
+
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+(function () {
+  var tabLogin     = document.getElementById('tabLogin');
+  var tabRegister  = document.getElementById('tabRegister');
+  var submitBtn    = document.getElementById('submitBtn');
+  var nameField    = document.getElementById('nameField');
+  var nameInput    = document.getElementById('name');
+  var registerFoot = document.getElementById('registerFoot');
+  var errBanner    = document.getElementById('errBanner');
+  var errText      = document.getElementById('errText');
+  var form         = document.getElementById('authForm');
+  var email        = document.getElementById('email');
+  var password     = document.getElementById('password');
+  var revealBtn    = document.getElementById('revealBtn');
+  var authTitle    = document.getElementById('authTitle');
+  var authSubtitle = document.getElementById('authSubtitle');
+
+  var mode = 'login'; // 'login' | 'register'
+
+  function clearError() {
+    errBanner.hidden = true;
+    email.classList.remove('input-error');
+    password.classList.remove('input-error');
+    if (nameInput) nameInput.classList.remove('input-error');
+  }
+
+  function setMode(next) {
+    mode = next;
+    var isReg = mode === 'register';
+
+    tabLogin.classList.toggle('active', !isReg);
+    tabLogin.setAttribute('aria-selected', String(!isReg));
+    tabRegister.classList.toggle('active', isReg);
+    tabRegister.setAttribute('aria-selected', String(isReg));
+
+    nameField.hidden = !isReg;
+    registerFoot.hidden = !isReg;
+
+    authTitle.textContent = isReg ? 'Создайте аккаунт' : 'С возвращением';
+    authSubtitle.textContent = isReg
+      ? 'Зарегистрируйтесь, чтобы делить расходы поездки.'
+      : 'Войдите, чтобы вернуться к балансам поездки.';
+
+    submitBtn.textContent = isReg ? 'Создать аккаунт' : 'Войти';
+    password.setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
+
+    clearError();
+  }
+
+  tabLogin.addEventListener('click', function () { setMode('login'); });
+  tabRegister.addEventListener('click', function () { setMode('register'); });
+
+  // password visibility toggle
+  revealBtn.addEventListener('click', function () {
+    var shown = password.type === 'text';
+    password.type = shown ? 'password' : 'text';
+    revealBtn.classList.toggle('is-shown', !shown);
+    revealBtn.setAttribute('aria-pressed', String(!shown));
+    revealBtn.setAttribute('aria-label', shown ? 'Показать пароль' : 'Скрыть пароль');
+  });
+
+  // clear error state as the user corrects input — typed values are preserved
+  email.addEventListener('input', clearError);
+  password.addEventListener('input', clearError);
+  if (nameInput) nameInput.addEventListener('input', clearError);
+
+  function showError(message, fields) {
+    errText.textContent = message;
+    errBanner.hidden = false;
+    (fields || []).forEach(function (f) { if (f) f.classList.add('input-error'); });
+  }
+
+  // fake submit — the server is the only authority. Client does no real auth.
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    clearError();
+
+    var emailVal = email.value.trim();
+
+    // lightweight client-side shape validation (not auth)
+    if (!emailVal || emailVal.indexOf('@') === -1) {
+      showError('Введите корректный адрес почты', [email]);
+      email.focus();
+      return;
+    }
+    if (mode === 'register' && !nameInput.value.trim()) {
+      showError('Укажите имя для регистрации', [nameInput]);
+      nameInput.focus();
+      return;
+    }
+    if (!password.value) {
+      showError('Введите пароль', [password]);
+      password.focus();
+      return;
+    }
+
+    // simulated server check; sample creds "work" for login.
+    var ok = mode === 'login' && password.value === 'opensesame';
+
+    if (mode === 'register') {
+      // register flow: pretend the server created the account + session
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Создаём…';
+      setTimeout(function () { window.location.href = 'balances.html'; }, 500);
+      return;
+    }
+
+    if (ok) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Входим…';
+      // server would set the session and redirect:
+      setTimeout(function () { window.location.href = 'balances.html'; }, 500);
+      return;
+    }
+
+    // invalid-credentials inline error — typed input is kept.
+    showError('Неверная почта или пароль', [email, password]);
+    password.focus();
+    password.select();
+  });
+})();
+</script>
+</body>
+</html>

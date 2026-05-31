@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Балансы · Greek Islands</title>
+<link rel="stylesheet" href="design-system.css">
+<style>
+  /* balances.html — screen-specific layout only (composes design-system.css) */
+
+  /* review affordance (state switcher) — clearly meta, not product chrome */
+  .demo-band {
+    display: flex; align-items: center; gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-4);
+    background: var(--surface-sunken);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  .demo-band .t-kicker { flex-shrink: 0; margin-right: var(--sp-1); }
+  .demo-band button {
+    appearance: none; border: 1px solid var(--border-strong);
+    background: var(--surface); color: var(--fg-muted);
+    font: 700 12px/1 var(--font-body);
+    padding: 8px 12px; border-radius: var(--r-sm); cursor: pointer;
+    min-height: 32px; white-space: nowrap;
+  }
+  .demo-band button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+
+  .state { display: none; }
+  .state.show { display: block; }
+
+  /* --- the answer card (net position + per-payer) --- */
+  .bal-answer { overflow: hidden; }
+  .hero { text-align: center; padding: var(--sp-8) var(--sp-4) var(--sp-6); }
+  .hero .hero-kicker { margin-bottom: var(--sp-3); }
+  .hero .money.lg { display: inline-flex; align-items: baseline; justify-content: center; }
+  .hero .hero-label { margin-top: var(--sp-3); color: var(--fg-muted); font-size: 15px; font-weight: 600; }
+  .hero .hero-sub { margin-top: var(--sp-1); font-size: 13px; color: var(--fg-subtle); }
+
+  .payer-net { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--border); }
+  .payer-net .pn { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-5) var(--sp-2); text-align: center; }
+  .payer-net .pn + .pn { border-left: 1px solid var(--border); }
+  .payer-net .pn .pn-name { font-size: 13px; color: var(--fg-muted); font-weight: 600; }
+  .payer-net .pn .money { font-size: 15px; }
+  .net-foot {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    padding: var(--sp-3) var(--sp-4); font-size: 12px; font-weight: 600; color: var(--credit);
+    background: var(--credit-weak); border-top: 1px solid var(--border);
+  }
+  .net-foot svg { width: 14px; height: 14px; }
+
+  /* --- edge list --- */
+  .edge-card .edge-row { padding: var(--sp-4); }
+  .edge-card .edge-row + .edge-row { border-top: 1px solid var(--border); }
+  .edge-top { display: flex; align-items: center; gap: var(--sp-3); }
+  .edge-top .pair { display: flex; align-items: center; gap: var(--sp-2); }
+  .edge-top .pair svg { width: 18px; height: 18px; color: var(--accent); flex-shrink: 0; }
+  .edge-top .edge-amt { margin-left: auto; }
+  .edge-top .edge-amt .money { font-size: 18px; }
+  .edge-bottom { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-3); }
+  .edge-bottom .edge-claim { font-size: 14px; color: var(--fg-muted); }
+  .edge-bottom .edge-claim b { color: var(--fg); font-weight: 700; }
+
+  /* --- all-settled celebrated state --- */
+  .settled-hero { text-align: center; padding: var(--sp-12) var(--sp-6) var(--sp-8); }
+  .settled-hero .settled-art { margin: 0 auto var(--sp-6); width: 128px; height: 128px; display: block; }
+  .settled-hero h2 { font-family: var(--font-display); font-size: 26px; font-weight: 800; letter-spacing: -0.025em; margin-bottom: var(--sp-2); }
+  .settled-hero p { color: var(--fg-muted); max-width: 28ch; margin: 0 auto; font-size: 15px; line-height: 1.5; }
+  .settled-chips { display: flex; align-items: center; justify-content: center; margin-top: var(--sp-6); }
+  .settled-chips .avatar { margin-left: -10px; box-shadow: 0 0 0 3px var(--surface); }
+  .settled-chips .avatar:first-child { margin-left: 0; }
+
+  /* --- skeletons --- */
+  .sk-hero { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-8) var(--sp-4) var(--sp-6); }
+  .sk-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4); }
+  .sk-row + .sk-row { border-top: 1px solid var(--border); }
+
+  /* ============ DESKTOP ============ */
+  @media (min-width: 1024px) {
+    .demo-band { background: transparent; border: 0; padding: 0; }
+    .demo-band .t-kicker { display: none; }
+
+    /* answer card becomes a horizontal panel: net number | per-payer */
+    .bal-answer { border-radius: var(--r-lg); box-shadow: var(--e1); }
+    .bal-answer .answer-grid { display: grid; grid-template-columns: minmax(260px, 360px) 1fr; align-items: stretch; }
+    .hero { text-align: left; padding: var(--sp-8); border-right: 1px solid var(--border); display: flex; flex-direction: column; justify-content: center; }
+    .hero .money.lg { justify-content: flex-start; }
+    .hero .hero-kicker { margin-bottom: var(--sp-2); }
+    .payer-net { border-top: 0; grid-template-columns: repeat(3, 1fr); }
+    .payer-net .pn { justify-content: center; padding: var(--sp-6) var(--sp-3); }
+    .net-foot { grid-column: 1 / -1; }
+
+    /* edges as generous single-row cards */
+    .edge-card .edge-row { display: flex; align-items: center; gap: var(--sp-5); padding: var(--sp-5) var(--sp-6); }
+    .edge-top { gap: var(--sp-4); flex: 0 0 auto; }
+    .edge-top .edge-amt { margin-left: var(--sp-4); }
+    .edge-bottom { margin-top: 0; margin-left: auto; gap: var(--sp-5); flex: 1; justify-content: flex-end; }
+    .edge-bottom .edge-claim { font-size: 15px; flex: 1; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- desktop sidebar -->
+  <aside class="side-rail">
+    <div class="rail-brand">
+      <span class="rail-glyph"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg></span>
+      <div><div class="nm">Trip Budget</div><div class="sb">кто кому должен</div></div>
+    </div>
+    <a class="rail-trip" href="trips.html" aria-label="Сменить поездку">
+      <span class="avatar sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path d="M3 20h18M7 20c0-5 2-9 5-13M12 7c2 1 4 3 5 6M12 7c-2 1-4 1-6 0M12 7c2-1 3-3 3-5"/></svg></span>
+      <span class="tn"><span class="nm">Greek Islands · 6 дней</span><span class="cur">EUR · 6 участников</span></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
+    </a>
+    <nav class="rail-nav">
+      <a href="balances.html" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg> Балансы</a>
+      <a href="history.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> История</a>
+      <a href="reports.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg> Отчёты</a>
+      <a href="trips.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Поездки</a>
+      <a class="rail-add" href="add-expense.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg> Добавить расход</a>
+    </nav>
+    <div class="rail-foot">
+      <a class="rail-acct" href="#"><span class="avatar payer sm">Ж</span><span><span class="nm" style="display:block">Женя</span><span class="sb">REDACTED-EMAIL</span></span></a>
+    </div>
+  </aside>
+
+  <!-- mobile top bar -->
+  <header class="app-header">
+    <button class="icon-btn" aria-label="Сменить поездку">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="trip-switch">
+      <span class="trip-name">Greek Islands · 6 дней</span>
+      <span class="trip-cur">EUR</span>
+    </div>
+    <button class="icon-btn" aria-label="Настройки поездки">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </header>
+
+  <main class="app-main">
+
+    <!-- desktop title + state switcher -->
+    <div class="page-head">
+      <div>
+        <h1>Балансы</h1>
+        <div class="ph-sub">Кто кому должен по поездке Greek Islands</div>
+      </div>
+      <div class="demo-band" role="tablist" aria-label="Состояния (демо)">
+        <button data-state="normal" class="on">Обычное</button>
+        <button data-state="settled">Всё закрыто</button>
+        <button data-state="loading">Загрузка</button>
+        <button data-state="error">Ошибка 403</button>
+      </div>
+    </div>
+
+    <!-- mobile state switcher -->
+    <div class="demo-band demo-band--mobile" role="tablist" aria-label="Состояния (демо)">
+      <span class="t-kicker">Состояния</span>
+      <button data-state="normal" class="on">Обычное</button>
+      <button data-state="settled">Всё закрыто</button>
+      <button data-state="loading">Загрузка</button>
+      <button data-state="error">Ошибка 403</button>
+    </div>
+
+    <!-- ============ NORMAL ============ -->
+    <section class="state show" id="state-normal">
+      <div class="dash-2col">
+
+        <div class="card bal-answer">
+          <div class="answer-grid">
+            <div class="hero">
+              <div class="t-kicker hero-kicker">Ваш баланс</div>
+              <div class="money lg credit" aria-label="вам должны 142 евро 50 центов">
+                <span class="cur">+€</span>142<span class="minor">.50</span>
+              </div>
+              <div class="hero-label">вам должны итого</div>
+              <div class="hero-sub">по поездке всё сходится в ноль</div>
+            </div>
+            <div class="payer-net">
+              <div class="pn">
+                <span class="avatar payer">Ж</span>
+                <span class="pn-name">Женя · вы</span>
+                <span class="money credit"><span class="cur">+€</span>142<span class="minor">.50</span></span>
+              </div>
+              <div class="pn">
+                <span class="avatar payer">То</span>
+                <span class="pn-name">Толя</span>
+                <span class="money debit"><span class="cur">−€</span>118<span class="minor">.00</span></span>
+              </div>
+              <div class="pn">
+                <span class="avatar payer">Ти</span>
+                <span class="pn-name">Тимофей</span>
+                <span class="money debit"><span class="cur">−€</span>24<span class="minor">.50</span></span>
+              </div>
+            </div>
+            <div class="net-foot">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 6L9 17l-5-5"/></svg>
+              Сумма позиций сходится в ноль
+            </div>
+          </div>
+        </div>
+
+        <section>
+          <div class="section-label">
+            <h2 class="t-heading">Кто кому должен</h2>
+            <span class="t-caption">3 перевода</span>
+          </div>
+
+          <div class="card edge-card">
+            <!-- edge 1: Толя -> Женя 100.00 -->
+            <div class="edge-row">
+              <div class="edge-top">
+                <div class="pair">
+                  <span class="avatar">То</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                  <span class="avatar payer">Ж</span>
+                </div>
+                <div class="edge-amt"><span class="money"><span class="cur">€</span>100<span class="minor">.00</span></span></div>
+              </div>
+              <div class="edge-bottom">
+                <span class="edge-claim"><b>Толя</b> должен <b>Жене</b></span>
+                <a class="btn btn-sm btn-secondary" href="settle-up.html?from=tolya&to=zhenya&amt=100.00">Записать оплату</a>
+              </div>
+            </div>
+            <!-- edge 2: Тимофей -> Женя 42.50 -->
+            <div class="edge-row">
+              <div class="edge-top">
+                <div class="pair">
+                  <span class="avatar">Ти</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                  <span class="avatar payer">Ж</span>
+                </div>
+                <div class="edge-amt"><span class="money"><span class="cur">€</span>42<span class="minor">.50</span></span></div>
+              </div>
+              <div class="edge-bottom">
+                <span class="edge-claim"><b>Тимофей</b> должен <b>Жене</b></span>
+                <a class="btn btn-sm btn-secondary" href="settle-up.html?from=timofey&to=zhenya&amt=42.50">Записать оплату</a>
+              </div>
+            </div>
+            <!-- edge 3: Толя -> Тимофей 18.00 -->
+            <div class="edge-row">
+              <div class="edge-top">
+                <div class="pair">
+                  <span class="avatar">То</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                  <span class="avatar payer">Ти</span>
+                </div>
+                <div class="edge-amt"><span class="money"><span class="cur">€</span>18<span class="minor">.00</span></span></div>
+              </div>
+              <div class="edge-bottom">
+                <span class="edge-claim"><b>Толя</b> должен <b>Тимофею</b></span>
+                <a class="btn btn-sm btn-secondary" href="settle-up.html?from=tolya&to=timofey&amt=18.00">Записать оплату</a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </section>
+
+    <!-- ============ ALL-SETTLED ============ -->
+    <section class="state" id="state-settled">
+      <div class="card" style="max-width:520px;margin-inline:auto">
+        <div class="settled-hero">
+          <svg class="settled-art" viewBox="0 0 132 132" fill="none" stroke="currentColor" aria-hidden="true">
+            <circle cx="66" cy="66" r="52" stroke="var(--credit)" stroke-opacity="0.26"/>
+            <circle cx="66" cy="66" r="38" fill="var(--credit-weak)" stroke="none"/>
+            <path d="M48 67l12 12 26-28" stroke="var(--credit)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M66 14v6M66 112v6M14 66h6M112 66h6M29 29l4 4M103 103l-4-4M103 29l-4 4M29 103l4-4" stroke="var(--credit)" stroke-opacity="0.30" stroke-linecap="round"/>
+          </svg>
+          <h2>Никто никому не должен</h2>
+          <p>Все переводы по этой поездке закрыты. Баланс ровный.</p>
+          <div class="settled-chips" aria-label="Участники, рассчитавшиеся между собой">
+            <span class="avatar payer">Ж</span>
+            <span class="avatar payer">То</span>
+            <span class="avatar payer">Ти</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ LOADING ============ -->
+    <section class="state" id="state-loading" aria-busy="true">
+      <div class="dash-2col">
+        <div class="card bal-answer">
+          <div class="sk-hero">
+            <div class="skeleton" style="width:96px;height:11px"></div>
+            <div class="skeleton" style="width:200px;height:46px;border-radius:12px"></div>
+            <div class="skeleton" style="width:120px;height:13px"></div>
+          </div>
+          <div class="payer-net">
+            <div class="pn"><div class="skeleton" style="width:38px;height:38px;border-radius:50%"></div><div class="skeleton" style="width:44px;height:12px"></div><div class="skeleton" style="width:56px;height:14px"></div></div>
+            <div class="pn"><div class="skeleton" style="width:38px;height:38px;border-radius:50%"></div><div class="skeleton" style="width:44px;height:12px"></div><div class="skeleton" style="width:56px;height:14px"></div></div>
+            <div class="pn"><div class="skeleton" style="width:38px;height:38px;border-radius:50%"></div><div class="skeleton" style="width:44px;height:12px"></div><div class="skeleton" style="width:56px;height:14px"></div></div>
+          </div>
+        </div>
+        <section>
+          <div class="skeleton" style="width:160px;height:18px;margin-bottom:var(--sp-3)"></div>
+          <div class="card">
+            <div class="sk-row"><div class="skeleton" style="width:38px;height:38px;border-radius:50%"></div><div class="skeleton" style="width:18px;height:18px;border-radius:50%"></div><div class="skeleton" style="width:38px;height:38px;border-radius:50%"></div><div class="skeleton" style="width:72px;height:16px;margin-left:auto"></div></div>
+            <div class="sk-row"><div class="skeleton" style="width:38px;height:38px;border-radius:50%"></div><div class="skeleton" style="width:18px;height:18px;border-radius:50%"></div><div class="skeleton" style="width:38px;height:38px;border-radius:50%"></div><div class="skeleton" style="width:72px;height:16px;margin-left:auto"></div></div>
+            <div class="sk-row"><div class="skeleton" style="width:38px;height:38px;border-radius:50%"></div><div class="skeleton" style="width:18px;height:18px;border-radius:50%"></div><div class="skeleton" style="width:38px;height:38px;border-radius:50%"></div><div class="skeleton" style="width:72px;height:16px;margin-left:auto"></div></div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ============ ERROR 403 ============ -->
+    <section class="state" id="state-error">
+      <div class="page-narrow" style="padding-top:var(--sp-6)">
+        <div class="banner error">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:20px;height:20px"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+          <div>
+            <div style="font-weight:700;margin-bottom:2px">У вас нет доступа к этой поездке</div>
+            <div style="opacity:0.85">Похоже, вас удалили из участников или ссылка устарела.</div>
+          </div>
+        </div>
+        <div style="padding-top:var(--sp-6)">
+          <a class="btn btn-secondary btn-block" href="trips.html">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path d="M15 18l-6-6 6-6"/></svg>
+            К списку поездок
+          </a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- mobile bottom tabs -->
+  <nav class="bottom-nav">
+    <a href="balances.html" class="active">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg>
+      <span>Балансы</span>
+    </a>
+    <a href="history.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>История</span>
+    </a>
+    <a href="add-expense.html">
+      <span class="fab-plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg></span>
+    </a>
+    <a href="reports.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg>
+      <span>Отчёты</span>
+    </a>
+    <a href="trips.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>Поездки</span>
+    </a>
+  </nav>
+
+</div>
+
+<style>
+  /* show the right switcher per breakpoint */
+  .page-head .demo-band { display: flex; }
+  .demo-band--mobile { display: flex; }
+  @media (min-width: 1024px) { .demo-band--mobile { display: none; } }
+  @media (max-width: 1023px) { .page-head .demo-band { display: none; } }
+</style>
+
+<script>
+  (function () {
+    var states = {
+      normal: document.getElementById('state-normal'),
+      settled: document.getElementById('state-settled'),
+      loading: document.getElementById('state-loading'),
+      error: document.getElementById('state-error')
+    };
+    function show(name) {
+      Object.keys(states).forEach(function (k) { states[k].classList.toggle('show', k === name); });
+      document.querySelectorAll('.demo-band button').forEach(function (b) {
+        b.classList.toggle('on', b.dataset.state === name);
+      });
+    }
+    document.querySelectorAll('.demo-band').forEach(function (band) {
+      band.addEventListener('click', function (e) {
+        var btn = e.target.closest('button[data-state]');
+        if (btn) show(btn.dataset.state);
+      });
+    });
+    var q = new URLSearchParams(location.search).get('state');
+    if (q && states[q]) show(q);
+  })();
+</script>
+</body>
+</html>

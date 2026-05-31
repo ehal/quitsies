@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Записать оплату · Greek Islands</title>
+<link rel="stylesheet" href="design-system.css">
+<style>
+  /* settle-up.html — screen-specific layout only (composes design-system.css) */
+
+  /* review affordance (state switcher) — clearly meta, not product chrome */
+  .demo-band {
+    display: flex; align-items: center; gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-4);
+    background: var(--surface-sunken);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    /* stay clickable above the fixed sheet scrim (z-40) so the review
+       state switcher works even while a sheet/dialog state is shown */
+    position: relative; z-index: 60;
+  }
+  .demo-band .t-kicker { flex-shrink: 0; margin-right: var(--sp-1); }
+  .demo-band button {
+    appearance: none; border: 1px solid var(--border-strong);
+    background: var(--surface); color: var(--fg-muted);
+    font: 700 12px/1 var(--font-body);
+    padding: 8px 12px; border-radius: var(--r-sm); cursor: pointer;
+    min-height: 32px; white-space: nowrap;
+  }
+  .demo-band button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+
+  /* ---- faint Balances backdrop (context behind the sheet) ---- */
+  .backdrop { transition: filter var(--dur-base) var(--ease-out); }
+  .backdrop.dimmed { filter: saturate(0.9); }
+  .backdrop .net-line { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-1) 0; }
+
+  /* explicit debtor -> creditor edge in the backdrop */
+  .b-edge { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
+  .b-edge + .b-edge { border-top: 1px solid var(--border); }
+  .b-edge .pair { display: flex; align-items: center; gap: var(--sp-2); }
+  .b-edge .pair svg { width: 18px; height: 18px; color: var(--accent); flex-shrink: 0; }
+  .b-edge .claim { font-size: 13px; color: var(--fg-muted); margin-left: var(--sp-1); }
+  .b-edge .claim b { color: var(--fg); font-weight: 700; }
+  .b-edge .b-amt { margin-left: auto; }
+  .b-edge.is-target { background: var(--accent-weak); }
+
+  /* ============ THE SETTLE SHEET / DIALOG ============ */
+  .settle-sheet .sheet-body {
+    padding: 0 var(--sp-5) max(var(--sp-5), env(safe-area-inset-bottom));
+  }
+  .settle-sheet .sheet-head { padding: var(--sp-1) var(--sp-5) var(--sp-4); text-align: center; }
+  .settle-sheet .sheet-title { font-family: var(--font-display); font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  .settle-sheet .sheet-explain { color: var(--fg-muted); font-size: 14px; line-height: 1.45; margin-top: 6px; max-width: 36ch; margin-inline: auto; }
+
+  /* "claim, not a transfer" reassurance band */
+  .ledger-note {
+    display: flex; align-items: flex-start; gap: var(--sp-2);
+    background: var(--accent-weak); color: var(--accent-hover);
+    border-radius: var(--r-sm); padding: var(--sp-3) var(--sp-3);
+    font-size: 13px; font-weight: 600; line-height: 1.4;
+    margin-bottom: var(--sp-4);
+  }
+  .ledger-note svg { width: 17px; height: 17px; flex-shrink: 0; margin-top: 1px; }
+
+  /* direction visual: avatar -> arrow + label -> avatar */
+  .flow {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: var(--sp-2);
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    padding: var(--sp-4) var(--sp-3);
+    margin-bottom: var(--sp-4);
+  }
+  .flow .node { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+  .flow .node .avatar { width: 48px; height: 48px; font-size: 17px; }
+  .flow .node .nm { font-size: 14px; font-weight: 700; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .flow .node .role { font-size: 11px; line-height: 1.2; color: var(--fg-subtle); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+  .flow .arrow-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--accent); }
+  .flow .arrow-wrap svg { width: 28px; height: 28px; transition: transform var(--dur-base) var(--ease-out); }
+  .flow .arrow-wrap .arrow-lbl { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
+
+  /* two payer pickers side by side, each labelled */
+  .pickers { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); margin-bottom: var(--sp-4); }
+  .pickers .sub { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-subtle); margin-bottom: 6px; }
+
+  /* amount block — large, calm, no glow */
+  .amount-field { margin-bottom: var(--sp-4); }
+  .amount-field .input.money-input { font-size: 24px; font-weight: 700; min-height: 58px; }
+
+  .sheet-actions { display: grid; grid-template-columns: 1fr; gap: var(--sp-2); margin-top: var(--sp-2); }
+
+  .behind-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-4); }
+
+  /* fade-out helper for cancel */
+  .sheet-scrim.closing { animation: scrim-out var(--dur-base) var(--ease-inout) forwards; }
+  .sheet.closing { animation: sheet-down var(--dur-base) var(--ease-inout) forwards; }
+  @keyframes scrim-out { to { opacity: 0; } }
+  @keyframes sheet-down { to { transform: translate(-50%, 100%); } }
+  @media (min-width: 1024px) {
+    .sheet.closing { animation: dialog-out var(--dur-base) var(--ease-inout) forwards; }
+    @keyframes dialog-out { to { opacity: 0; transform: translate(-50%, calc(-50% + 8px)); } }
+  }
+
+  /* sheet error banner (network on submit) */
+  .sheet-err { margin-bottom: var(--sp-4); }
+  .sheet-err[hidden] { display: none; }
+
+  /* "sheet closed" resting message after cancel */
+  .reopen-rest { text-align: center; padding: var(--sp-12) var(--sp-6); }
+  .reopen-rest svg { width: 30px; height: 30px; color: var(--fg-subtle); margin-bottom: var(--sp-3); }
+  .reopen-rest p { color: var(--fg-muted); font-size: 15px; margin-bottom: var(--sp-5); }
+  .reopen-rest .btn { display: inline-flex; }
+
+  /* state visibility for the OVERLAY (sheet vs error vs loading vs blocked) */
+  .ov { display: none; }
+  .ov.show { display: block; }
+
+  /* loading sheet skeleton rows */
+  .sk-flow { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--sp-2); padding: var(--sp-4) var(--sp-3); background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-md); margin-bottom: var(--sp-4); }
+  .sk-flow .sk-node { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+
+  /* ============ DESKTOP ============ */
+  @media (min-width: 1024px) {
+    .demo-band { background: transparent; border: 0; padding: 0; }
+    .demo-band .t-kicker { display: none; }
+
+    .backdrop.dimmed { filter: saturate(0.92) opacity(0.82); }
+    .b-edge { padding: var(--sp-4) var(--sp-5); gap: var(--sp-4); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ===== desktop sidebar (Балансы active) ===== -->
+  <aside class="side-rail">
+    <div class="rail-brand">
+      <span class="rail-glyph"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg></span>
+      <div><div class="nm">Trip Budget</div><div class="sb">кто кому должен</div></div>
+    </div>
+    <a class="rail-trip" href="trips.html" aria-label="Сменить поездку">
+      <span class="avatar sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path d="M3 20h18M7 20c0-5 2-9 5-13M12 7c2 1 4 3 5 6M12 7c-2 1-4 1-6 0M12 7c2-1 3-3 3-5"/></svg></span>
+      <span class="tn"><span class="nm">Greek Islands · 6 дней</span><span class="cur">EUR · 6 участников</span></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
+    </a>
+    <nav class="rail-nav">
+      <a href="balances.html" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg> Балансы</a>
+      <a href="history.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> История</a>
+      <a href="reports.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg> Отчёты</a>
+      <a href="trips.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Поездки</a>
+      <a class="rail-add" href="add-expense.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg> Добавить расход</a>
+    </nav>
+    <div class="rail-foot">
+      <a class="rail-acct" href="#"><span class="avatar payer sm">Ж</span><span><span class="nm" style="display:block">Женя</span><span class="sb">REDACTED-EMAIL</span></span></a>
+    </div>
+  </aside>
+
+  <!-- ===== mobile top bar ===== -->
+  <header class="app-header">
+    <a class="icon-btn" href="balances.html" aria-label="Назад к балансам">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <div class="trip-switch">
+      <span class="trip-name">Greek Islands · 6 дней</span>
+      <span class="trip-cur">EUR</span>
+    </div>
+    <button class="icon-btn" aria-label="Настройки поездки">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </header>
+
+  <!-- ===== content: Balances backdrop (real context, uses desktop width) ===== -->
+  <main class="app-main backdrop dimmed" id="backdrop">
+
+    <!-- desktop title + state switcher -->
+    <div class="page-head">
+      <div>
+        <h1>Записать оплату</h1>
+        <div class="ph-sub">Фиксируем перевод, сделанный вне приложения — это запись в реестре, не платёж</div>
+      </div>
+      <div class="demo-band" role="tablist" aria-label="Состояния (демо)">
+        <button data-state="form" class="on">Форма</button>
+        <button data-state="loading">Загрузка</button>
+        <button data-state="closed">Закрыто</button>
+        <button data-state="error">Ошибка сети</button>
+        <button data-state="expired">Сессия истекла</button>
+      </div>
+    </div>
+
+    <!-- mobile state switcher -->
+    <div class="demo-band demo-band--mobile" role="tablist" aria-label="Состояния (демо)">
+      <span class="t-kicker">Состояния</span>
+      <button data-state="form" class="on">Форма</button>
+      <button data-state="loading">Загрузка</button>
+      <button data-state="closed">Закрыто</button>
+      <button data-state="error">Ошибка сети</button>
+      <button data-state="expired">Сессия истекла</button>
+    </div>
+
+    <div class="page-read">
+      <div class="behind-head">
+        <h2 class="t-heading">Балансы</h2>
+        <span class="t-caption">3 перевода · 3 плательщика</span>
+      </div>
+
+      <!-- edge list: explicit debtor -> creditor with label -->
+      <div class="card" style="margin-bottom:var(--sp-6);">
+        <div class="b-edge is-target" id="bedge-target">
+          <div class="pair">
+            <span class="avatar">То</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            <span class="avatar payer">Ж</span>
+          </div>
+          <span class="claim"><b>Толя</b> должен <b>Жене</b></span>
+          <span class="b-amt money"><span class="cur">€</span>100<span class="minor">.00</span></span>
+        </div>
+        <div class="b-edge">
+          <div class="pair">
+            <span class="avatar">Ти</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            <span class="avatar payer">Ж</span>
+          </div>
+          <span class="claim"><b>Тимофей</b> должен <b>Жене</b></span>
+          <span class="b-amt money"><span class="cur">€</span>42<span class="minor">.50</span></span>
+        </div>
+        <div class="b-edge">
+          <div class="pair">
+            <span class="avatar">То</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            <span class="avatar payer">Ти</span>
+          </div>
+          <span class="claim"><b>Толя</b> должен <b>Тимофею</b></span>
+          <span class="b-amt money"><span class="cur">€</span>18<span class="minor">.00</span></span>
+        </div>
+      </div>
+
+      <!-- per-payer net (server-confirmed, explicit owe/owed) -->
+      <div class="card card-pad stack">
+        <div class="net-line">
+          <span class="t-body" style="font-weight:600">Женя</span>
+          <span class="cluster">
+            <span class="status credit"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>вам должны</span>
+            <span class="money credit"><span class="cur">+€</span>142<span class="minor">.50</span></span>
+          </span>
+        </div>
+        <hr class="divider">
+        <div class="net-line">
+          <span class="t-body" style="font-weight:600">Тимофей</span>
+          <span class="cluster">
+            <span class="status debit">должен</span>
+            <span class="money debit"><span class="cur">−€</span>24<span class="minor">.50</span></span>
+          </span>
+        </div>
+        <hr class="divider">
+        <div class="net-line">
+          <span class="t-body" style="font-weight:600">Толя</span>
+          <span class="cluster">
+            <span class="status debit">должен</span>
+            <span class="money debit"><span class="cur">−€</span>118<span class="minor">.00</span></span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ===== mobile bottom tabs (Балансы active) ===== -->
+  <nav class="bottom-nav">
+    <a href="balances.html" class="active">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg>
+      <span>Балансы</span>
+    </a>
+    <a href="history.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>История</span>
+    </a>
+    <a href="add-expense.html">
+      <span class="fab-plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg></span>
+    </a>
+    <a href="reports.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg>
+      <span>Отчёты</span>
+    </a>
+    <a href="trips.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>Поездки</span>
+    </a>
+  </nav>
+
+</div>
+
+<!-- ===== settle-up overlay: scrim + sheet/dialog ===== -->
+<div class="sheet-scrim" id="scrim"></div>
+
+<!-- FORM (default) -->
+<div class="sheet settle-sheet ov show" id="ov-form" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="sheet-grip"></div>
+
+  <div class="sheet-head">
+    <h2 class="sheet-title" id="sheetTitle">Записать оплату</h2>
+    <p class="sheet-explain">Деньги уже переведены вне приложения. Мы только фиксируем факт в реестре — это не перевод и не списание.</p>
+  </div>
+
+  <form class="sheet-body" id="settleForm" novalidate>
+
+    <div class="ledger-note">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
+      <span>Это запись в реестре долгов, а не платёж. Деньги внутри приложения не двигаются.</span>
+    </div>
+
+    <!-- direction visual: debtor -> creditor -->
+    <div class="flow" id="flow">
+      <div class="node">
+        <span class="avatar payer" id="fromAv">То</span>
+        <span class="nm" id="fromNm">Толя</span>
+        <span class="role">платит</span>
+      </div>
+      <div class="arrow-wrap" id="arrowWrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        <span class="arrow-lbl">отдаёт</span>
+      </div>
+      <div class="node">
+        <span class="avatar payer" id="toAv">Ж</span>
+        <span class="nm" id="toNm">Женя</span>
+        <span class="role">получает</span>
+      </div>
+    </div>
+
+    <!-- payer pickers (single from -> single to) -->
+    <div class="pickers">
+      <div>
+        <div class="sub">Кто платит</div>
+        <select class="select" id="fromSel" aria-label="Кто платит">
+          <option value="Женя">Женя</option>
+          <option value="Толя" selected>Толя</option>
+          <option value="Тимофей">Тимофей</option>
+        </select>
+      </div>
+      <div>
+        <div class="sub">Кому</div>
+        <select class="select" id="toSel" aria-label="Кому">
+          <option value="Женя" selected>Женя</option>
+          <option value="Толя">Толя</option>
+          <option value="Тимофей">Тимофей</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- amount -->
+    <div class="field amount-field">
+      <label class="label" for="amt">Сумма</label>
+      <div class="input-affix">
+        <span class="affix">€</span>
+        <input class="input money-input" id="amt" inputmode="decimal" value="100.00" autocomplete="off" aria-describedby="amtErr">
+      </div>
+      <span class="field-error" id="amtErr" style="display:none;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" width="14" height="14"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+        Укажите сумму больше нуля
+      </span>
+    </div>
+
+    <!-- date (optional) -->
+    <div class="field">
+      <label class="label" for="dt">Дата перевода <span class="t-subtle" style="font-weight:600;">— необязательно</span></label>
+      <input class="input" type="date" id="dt" value="2026-05-28">
+    </div>
+
+    <!-- note (optional) -->
+    <div class="field">
+      <label class="label" for="note">Заметка <span class="t-subtle" style="font-weight:600;">— необязательно</span></label>
+      <input class="input" id="note" maxlength="80" placeholder="Например: перевёл на карту" autocomplete="off">
+      <span class="hint">Видна всем участникам в истории.</span>
+    </div>
+
+    <!-- submit-time network error (hidden until triggered) -->
+    <div class="banner error sheet-err" id="submitErr" hidden role="alert">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:20px;height:20px"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+      <div>
+        <div style="font-weight:700;margin-bottom:2px">Не удалось сохранить запись</div>
+        <div style="opacity:0.85">Проверьте соединение и попробуйте ещё раз.</div>
+      </div>
+    </div>
+
+    <div class="sheet-actions">
+      <button type="submit" class="btn btn-primary btn-block">Записать оплату</button>
+      <button type="button" class="btn btn-ghost btn-block" id="cancelBtn">Отмена</button>
+    </div>
+  </form>
+</div>
+
+<!-- LOADING -->
+<div class="sheet settle-sheet ov" id="ov-loading" aria-busy="true" aria-hidden="true">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <div class="skeleton" style="width:160px;height:20px;margin:0 auto 8px"></div>
+    <div class="skeleton" style="width:240px;height:13px;margin:0 auto"></div>
+  </div>
+  <div class="sheet-body">
+    <div class="sk-flow">
+      <div class="sk-node"><div class="skeleton" style="width:48px;height:48px;border-radius:50%"></div><div class="skeleton" style="width:44px;height:12px"></div></div>
+      <div class="skeleton" style="width:28px;height:28px;border-radius:50%"></div>
+      <div class="sk-node"><div class="skeleton" style="width:48px;height:48px;border-radius:50%"></div><div class="skeleton" style="width:44px;height:12px"></div></div>
+    </div>
+    <div class="skeleton" style="width:100%;height:48px;border-radius:8px;margin-bottom:16px"></div>
+    <div class="skeleton" style="width:100%;height:58px;border-radius:8px;margin-bottom:16px"></div>
+    <div class="skeleton" style="width:100%;height:48px;border-radius:8px;margin-bottom:24px"></div>
+    <div class="skeleton" style="width:100%;height:48px;border-radius:8px"></div>
+  </div>
+</div>
+
+<!-- CLOSED (after cancel — calm resting state, re-openable) -->
+<div class="sheet settle-sheet ov" id="ov-closed" role="dialog" aria-modal="false" aria-hidden="true">
+  <div class="sheet-grip"></div>
+  <div class="reopen-rest">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    <p>Запись отменена — ничего не сохранено.</p>
+    <button type="button" class="btn btn-secondary" id="reopenBtn">Открыть снова</button>
+  </div>
+</div>
+
+<!-- ERROR (network — sheet can't load) -->
+<div class="sheet settle-sheet ov" id="ov-error" role="alertdialog" aria-modal="true" aria-hidden="true">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <h2 class="sheet-title">Нет соединения</h2>
+  </div>
+  <div class="sheet-body">
+    <div class="banner error" style="margin-bottom:var(--sp-5)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:20px;height:20px"><path d="M1 1l22 22M16.7 11.7A5 5 0 0 0 9 9M5 12.5a8 8 0 0 1 3-2M2 8.8a12 12 0 0 1 4-2.6M12 20h.01"/></svg>
+      <div>
+        <div style="font-weight:700;margin-bottom:2px">Не получилось загрузить форму</div>
+        <div style="opacity:0.85">Сервер не ответил. Записать оплату можно после восстановления связи.</div>
+      </div>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-primary btn-block" id="retryBtn">Повторить</button>
+      <a class="btn btn-ghost btn-block" href="balances.html">К балансам</a>
+    </div>
+  </div>
+</div>
+
+<!-- SESSION EXPIRED -->
+<div class="sheet settle-sheet ov" id="ov-expired" role="alertdialog" aria-modal="true" aria-hidden="true">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head">
+    <h2 class="sheet-title">Сессия истекла</h2>
+  </div>
+  <div class="sheet-body">
+    <div class="banner info" style="margin-bottom:var(--sp-5)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:20px;height:20px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <div>
+        <div style="font-weight:700;margin-bottom:2px">Нужно войти заново</div>
+        <div style="opacity:0.85">Вы давно не заходили. Войдите снова, чтобы записать оплату — черновик не сохранён.</div>
+      </div>
+    </div>
+    <div class="sheet-actions">
+      <a class="btn btn-primary btn-block" href="login.html">Войти заново</a>
+    </div>
+  </div>
+</div>
+
+<style>
+  /* show the right switcher per breakpoint */
+  .page-head .demo-band { display: flex; }
+  .demo-band--mobile { display: flex; }
+  @media (min-width: 1024px) { .demo-band--mobile { display: none; } }
+  @media (max-width: 1023px) { .page-head .demo-band { display: none; } }
+</style>
+
+<script>
+(function () {
+  // initials for avatars
+  var INITIAL = { "Женя": "Ж", "Толя": "То", "Тимофей": "Ти" };
+
+  var scrim   = document.getElementById('scrim');
+  var backdrop= document.getElementById('backdrop');
+  var fromSel = document.getElementById('fromSel');
+  var toSel   = document.getElementById('toSel');
+  var fromAv  = document.getElementById('fromAv');
+  var toAv    = document.getElementById('toAv');
+  var fromNm  = document.getElementById('fromNm');
+  var toNm    = document.getElementById('toNm');
+  var arrowSvg= document.querySelector('#arrowWrap svg');
+  var amt     = document.getElementById('amt');
+  var amtErr  = document.getElementById('amtErr');
+  var form    = document.getElementById('settleForm');
+  var cancel  = document.getElementById('cancelBtn');
+  var reopen  = document.getElementById('reopenBtn');
+  var retry   = document.getElementById('retryBtn');
+  var submitErr = document.getElementById('submitErr');
+
+  // overlay state surfaces
+  var OVS = {
+    form:    document.getElementById('ov-form'),
+    loading: document.getElementById('ov-loading'),
+    closed:  document.getElementById('ov-closed'),
+    error:   document.getElementById('ov-error'),
+    expired: document.getElementById('ov-expired')
+  };
+
+  function showState(name) {
+    if (!OVS[name]) return;
+    Object.keys(OVS).forEach(function (k) {
+      var on = (k === name);
+      OVS[k].classList.toggle('show', on);
+      OVS[k].setAttribute('aria-hidden', on ? 'false' : 'true');
+      // reset any closing animation residue
+      OVS[k].classList.remove('closing');
+    });
+    scrim.classList.remove('closing');
+    scrim.style.display = '';
+    backdrop.classList.add('dimmed');
+    // sync demo-band buttons
+    document.querySelectorAll('.demo-band button').forEach(function (b) {
+      b.classList.toggle('on', b.dataset.state === name);
+    });
+  }
+
+  // --- demo state switcher ---
+  document.querySelectorAll('.demo-band').forEach(function (band) {
+    band.addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-state]');
+      if (btn) showState(btn.dataset.state);
+    });
+  });
+
+  // --- swap payers -> update direction visual ---
+  function syncFlow() {
+    var f = fromSel.value, t = toSel.value;
+    fromNm.textContent = f; fromAv.textContent = INITIAL[f];
+    toNm.textContent   = t; toAv.textContent   = INITIAL[t];
+    // small directional nudge so the change is felt, not just read
+    arrowSvg.style.transform = 'translateX(3px)';
+    setTimeout(function () { arrowSvg.style.transform = 'translateX(0)'; }, 160);
+  }
+
+  // keep the two pickers from selecting the same person (single from -> single to)
+  function guardSame(changed, other) {
+    if (changed.value === other.value) {
+      var opts = other.options;
+      for (var i = 0; i < opts.length; i++) {
+        if (opts[i].value !== changed.value) { other.value = opts[i].value; break; }
+      }
+    }
+  }
+
+  fromSel.addEventListener('change', function () { guardSame(fromSel, toSel); syncFlow(); });
+  toSel.addEventListener('change',   function () { guardSame(toSel, fromSel); syncFlow(); });
+
+  // --- amount validation (presentation only; server does the math) ---
+  function parsedAmount() {
+    var n = parseFloat(String(amt.value).replace(/[^0-9.,]/g, '').replace(',', '.'));
+    return isNaN(n) ? 0 : n;
+  }
+
+  // --- close (cancel) fades sheet + scrim, lands on the "closed" rest state ---
+  function closeSheet() {
+    var current = OVS.form;
+    scrim.classList.add('closing');
+    current.classList.add('closing');
+    setTimeout(function () {
+      current.classList.remove('show', 'closing');
+      current.setAttribute('aria-hidden', 'true');
+      scrim.classList.remove('closing');
+      showState('closed');
+    }, 200);
+  }
+  cancel.addEventListener('click', closeSheet);
+  // scrim dismiss only applies to the editable form; error/expired/loading
+  // keep their own explicit actions and shouldn't fall through to "closed"
+  scrim.addEventListener('click', function () {
+    if (OVS.form.classList.contains('show')) closeSheet();
+  });
+
+  reopen.addEventListener('click', function () { showState('form'); amt.focus(); });
+  retry.addEventListener('click', function () {
+    showState('loading');
+    setTimeout(function () { showState('form'); }, 900);
+  });
+
+  // --- submit -> success toast, sheet closes ---
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    submitErr.hidden = true;
+    if (parsedAmount() <= 0) {
+      amt.classList.add('input-error');
+      amtErr.style.display = 'flex';
+      amt.focus();
+      return;
+    }
+    amt.classList.remove('input-error');
+    amtErr.style.display = 'none';
+
+    // server confirms the ledger claim; client shows only a static, server-tallied result
+    var toast = document.createElement('div');
+    toast.className = 'toast success';
+    toast.innerHTML =
+      '<span class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" width="16" height="16"><path d="M20 6L9 17l-5-5"/></svg></span>' +
+      'Платёж записан';
+    document.body.appendChild(toast);
+
+    // dismiss the sheet to the closed rest state
+    scrim.classList.add('closing');
+    OVS.form.classList.add('closing');
+    setTimeout(function () {
+      OVS.form.classList.remove('show', 'closing');
+      OVS.form.setAttribute('aria-hidden', 'true');
+      scrim.classList.remove('closing');
+      showState('closed');
+    }, 200);
+    setTimeout(function () { toast.remove(); }, 2600);
+  });
+
+  amt.addEventListener('input', function () {
+    if (parsedAmount() > 0) { amt.classList.remove('input-error'); amtErr.style.display = 'none'; }
+  });
+
+  // deep-link: allow ?state= and the balances edge prefill (?from=&to=&amt=)
+  var params = new URLSearchParams(location.search);
+  var st = params.get('state');
+  // prefill from a balances edge
+  var NAMES = { tolya: 'Толя', zhenya: 'Женя', timofey: 'Тимофей' };
+  var pf = NAMES[params.get('from')], pt = NAMES[params.get('to')], pa = params.get('amt');
+  if (pf) fromSel.value = pf;
+  if (pt) toSel.value = pt;
+  if (pf || pt) { guardSame(fromSel, toSel); syncFlow(); }
+  if (pa && /^[0-9.]+$/.test(pa)) amt.value = parseFloat(pa).toFixed(2);
+
+  if (st && OVS[st]) showState(st);
+})();
+</script>
+</body>
+</html>

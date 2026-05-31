@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Новая поездка — Trip Budget Planner</title>
+<link rel="stylesheet" href="design-system.css">
+<style>
+  /* create-trip — guided setup + live payer-grouping preview.
+     Layout-only; composes design-system.css. No token/component overrides. */
+
+  /* ---- guided sections ---- */
+  .step-sec { scroll-margin-top: 96px; }
+  .step-sec + .step-sec { margin-top: var(--sp-8); }
+  .step-head { display: flex; align-items: baseline; gap: var(--sp-2); margin-bottom: var(--sp-1); }
+  .step-head .idx { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--accent); }
+  .step-head h2 { font-family: var(--font-display); font-size: 21px; font-weight: 700; letter-spacing: -0.015em; }
+  .step-note { color: var(--fg-muted); font-size: 14px; margin-bottom: var(--sp-4); line-height: 1.5; }
+
+  /* date range as two coupled fields */
+  .daterange { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: var(--sp-2); }
+  .daterange .to { color: var(--fg-subtle); padding-bottom: 13px; }
+  .daterange .field { margin-bottom: 0; min-width: 0; }
+  .daterange .field .input { min-width: 0; }
+  .nights { font-size: 13px; color: var(--fg-muted); margin-top: var(--sp-2); display: flex; align-items: center; gap: 6px; }
+  .nights svg { width: 15px; height: 15px; color: var(--fg-subtle); }
+
+  /* currency: select with prefix glyph */
+  .cur-row { display: flex; align-items: center; gap: var(--sp-3); }
+  .cur-glyph {
+    width: 48px; height: 48px; flex-shrink: 0; border-radius: var(--r-sm);
+    display: grid; place-items: center;
+    font-family: var(--font-display); font-size: 22px; font-weight: 700;
+    background: var(--accent-weak); color: var(--accent-hover);
+  }
+
+  /* ---- people editor (flat survey rows; preview shows the grouping) ---- */
+  .people { display: flex; flex-direction: column; gap: var(--sp-3); }
+  .prow {
+    display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+    padding: var(--sp-3) var(--sp-4); min-height: 60px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--r-md); box-shadow: var(--e1);
+    transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+  }
+  .prow:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+  .prow .pname {
+    flex: 1; min-width: 120px; min-height: 44px; border: 0; background: transparent;
+    font-family: var(--font-body); font-size: 16px; font-weight: 600; color: var(--fg);
+    padding: 0;
+  }
+  .prow .pname:focus { outline: none; }
+  .prow .pname::placeholder { color: var(--fg-subtle); font-weight: 400; }
+  .prow .kind { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--fg-subtle); text-transform: uppercase; }
+  .prow .settled-wrap { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .prow .settled-wrap .lab { font-size: 12px; font-weight: 700; color: var(--fg-muted); }
+  .prow .settled {
+    flex-shrink: 0; min-height: 44px; max-width: 168px;
+    font-size: 14px; font-weight: 600; color: var(--fg);
+    padding-left: var(--sp-3); padding-right: var(--sp-8);
+    background-position: right var(--sp-2) center;
+  }
+  .prow .rm {
+    width: 44px; height: 44px; flex-shrink: 0; border: 0; background: transparent;
+    color: var(--fg-subtle); border-radius: var(--r-sm); cursor: pointer;
+    display: grid; place-items: center;
+    transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  }
+  .prow .rm:hover, .prow .rm:focus-visible { background: var(--danger-weak); color: var(--danger); }
+  .prow .rm:focus-visible { outline: none; }
+  .prow .rm svg { width: 18px; height: 18px; }
+  .prow .payer-flag { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--accent-hover); text-transform: uppercase; }
+
+  /* add-person buttons */
+  .add-row {
+    display: flex; align-items: center; gap: var(--sp-2); width: 100%;
+    min-height: 52px; padding: 0 var(--sp-4);
+    border: 1.5px dashed var(--border-strong); border-radius: var(--r-md);
+    background: transparent; color: var(--accent-hover);
+    font-family: var(--font-body); font-size: 15px; font-weight: 700; cursor: pointer;
+    transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+  }
+  .add-row:hover { border-color: var(--accent); background: var(--accent-weak); }
+  .add-row:focus-visible { outline: none; border-color: var(--accent); background: var(--accent-weak); box-shadow: 0 0 0 3px var(--accent-ring); }
+  .add-row svg { width: 19px; height: 19px; flex-shrink: 0; }
+  .add-row .sub { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--fg-subtle); }
+
+  /* ---- live preview (right rail on desktop, collapsible card on mobile) ---- */
+  .preview-card { overflow: hidden; }
+  .preview-head {
+    display: flex; align-items: center; gap: var(--sp-3);
+    width: 100%; padding: var(--sp-4); background: transparent; border: 0;
+    font-family: var(--font-body); text-align: left; cursor: pointer; color: inherit;
+  }
+  .preview-head:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-ring); border-radius: var(--r-md); }
+  .preview-head .pv-title { font-family: var(--font-display); font-weight: 700; font-size: 16px; letter-spacing: -0.01em; }
+  .preview-head .pv-sub { font-size: 13px; color: var(--fg-subtle); margin-top: 1px; }
+  .preview-head .chev { margin-left: auto; color: var(--fg-subtle); transition: transform var(--dur-base) var(--ease-out); }
+  .preview-head .chev svg { width: 20px; height: 20px; display: block; }
+  .preview-card.collapsed .chev { transform: rotate(-90deg); }
+  .preview-body { border-top: 1px solid var(--border); padding: var(--sp-2) var(--sp-4) var(--sp-4); }
+  .preview-card.collapsed .preview-body { display: none; }
+
+  /* payer node group inside preview */
+  .pv-group { padding: var(--sp-3) 0; }
+  .pv-group + .pv-group { border-top: 1px solid var(--border); }
+  .pv-payer { display: flex; align-items: center; gap: var(--sp-3); }
+  .pv-payer .pv-meta { min-width: 0; }
+  .pv-payer .pv-name { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+  .pv-payer .pv-role { font-size: 12px; color: var(--accent-hover); font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
+  .pv-deps { margin: var(--sp-2) 0 0; padding-left: 19px; position: relative; }
+  .pv-dep {
+    display: flex; align-items: center; gap: var(--sp-2);
+    padding: 6px 0 6px var(--sp-5); position: relative; min-height: 40px;
+  }
+  .pv-dep::before {
+    content: ""; position: absolute; left: 0; top: -6px; height: 27px; width: 14px;
+    border-left: 1.5px solid var(--border-strong);
+    border-bottom: 1.5px solid var(--border-strong);
+    border-bottom-left-radius: 8px;
+  }
+  .pv-dep .pv-arrow { color: var(--accent); display: grid; place-items: center; flex-shrink: 0; }
+  .pv-dep .pv-arrow svg { width: 15px; height: 15px; display: block; }
+  .pv-dep .pv-dname { font-size: 14px; font-weight: 600; color: var(--fg-muted); }
+  .pv-dep .pv-via { font-size: 12px; color: var(--fg-subtle); margin-left: 4px; }
+  .pv-foot {
+    display: flex; align-items: center; gap: 6px; margin-top: var(--sp-3);
+    font-size: 12px; font-weight: 600; color: var(--fg-muted);
+    background: var(--surface-sunken); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3);
+  }
+  .pv-foot svg { width: 14px; height: 14px; color: var(--fg-subtle); flex-shrink: 0; }
+
+  /* state switcher (review affordance — meta, not product chrome) */
+  .demo-band {
+    display: flex; align-items: center; gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-4);
+    background: var(--surface-sunken);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto; margin: 0 calc(-1 * var(--sp-4)) var(--sp-6);
+  }
+  .demo-band .t-kicker { flex-shrink: 0; margin-right: var(--sp-1); }
+  .demo-band button {
+    appearance: none; border: 1px solid var(--border-strong);
+    background: var(--surface); color: var(--fg-muted);
+    font: 700 12px/1 var(--font-body);
+    padding: 8px 12px; border-radius: var(--r-sm); cursor: pointer;
+    min-height: 32px; white-space: nowrap;
+  }
+  .demo-band button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
+  .demo-band button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+
+  .state { display: none; }
+  .state.show { display: block; }
+
+  /* sticky create footer (mobile) */
+  .ct-footer {
+    position: sticky; bottom: 0; z-index: 18;
+    margin: var(--sp-8) calc(-1 * var(--sp-4)) 0;
+    padding: var(--sp-4);
+    padding-bottom: max(var(--sp-4), env(safe-area-inset-bottom));
+    background: color-mix(in oklab, var(--bg) 92%, transparent);
+    backdrop-filter: blur(8px);
+    border-top: 1px solid var(--border);
+  }
+  .ct-footer .summary { font-size: 13px; color: var(--fg-muted); margin-bottom: var(--sp-3); text-align: center; }
+  .ct-footer .summary b { color: var(--fg); font-weight: 700; }
+
+  /* ============ DESKTOP ============ */
+  @media (min-width: 1024px) {
+    .demo-band { background: transparent; border: 0; padding: 0; margin: 0; }
+    .demo-band .t-kicker { display: none; }
+
+    /* two-column: guided form (left) + sticky live preview (right) */
+    .setup-aside .preview-col { position: sticky; top: var(--sp-10); }
+    .preview-card.collapsed .preview-body { display: block; } /* never collapsed on desktop */
+    .preview-card .preview-head { cursor: default; }
+    .preview-card .chev { display: none; }
+
+    /* footer un-sticks and sits in the form column */
+    .ct-footer {
+      position: static; margin: var(--sp-8) 0 0; padding: var(--sp-5) 0 0;
+      background: transparent; backdrop-filter: none;
+      border-top: 1px solid var(--border);
+    }
+    .ct-footer .summary { text-align: left; }
+    .ct-footer-grid { display: flex; align-items: center; gap: var(--sp-4); }
+    .ct-footer-grid .summary { margin-bottom: 0; flex: 1; }
+    .ct-footer-grid .btn { width: auto; }
+
+    .prow .pname { min-width: 140px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- desktop sidebar (canonical; Поездки active) -->
+  <aside class="side-rail">
+    <div class="rail-brand">
+      <span class="rail-glyph"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg></span>
+      <div><div class="nm">Trip Budget</div><div class="sb">кто кому должен</div></div>
+    </div>
+    <a class="rail-trip" href="trips.html" aria-label="Сменить поездку">
+      <span class="avatar sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path d="M3 20h18M7 20c0-5 2-9 5-13M12 7c2 1 4 3 5 6M12 7c-2 1-4 1-6 0M12 7c2-1 3-3 3-5"/></svg></span>
+      <span class="tn"><span class="nm">Greek Islands · 6 дней</span><span class="cur">EUR · 6 участников</span></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
+    </a>
+    <nav class="rail-nav">
+      <a href="balances.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg> Балансы</a>
+      <a href="history.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> История</a>
+      <a href="reports.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg> Отчёты</a>
+      <a href="trips.html" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Поездки</a>
+      <a class="rail-add" href="add-expense.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg> Добавить расход</a>
+    </nav>
+    <div class="rail-foot">
+      <a class="rail-acct" href="#"><span class="avatar payer sm">Ж</span><span><span class="nm" style="display:block">Женя</span><span class="sb">REDACTED-EMAIL</span></span></a>
+    </div>
+  </aside>
+
+  <!-- mobile top bar: back chevron + title (modal-like flow) -->
+  <header class="app-header">
+    <button class="icon-btn" aria-label="Назад" onclick="history.back()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="trip-switch">
+      <span class="trip-name">Новая поездка</span>
+    </div>
+    <button class="icon-btn" aria-label="Закрыть" onclick="history.back()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </header>
+
+  <main class="app-main">
+
+    <!-- desktop title + state switcher -->
+    <div class="page-head">
+      <div>
+        <h1>Новая поездка</h1>
+        <div class="ph-sub">Название, валюта и кто едет — справа сразу видно, как сложатся плательщики</div>
+      </div>
+      <div class="demo-band" role="tablist" aria-label="Состояния (демо)">
+        <button data-state="normal" class="on">Обычное</button>
+        <button data-state="loading">Загрузка</button>
+        <button data-state="empty">Пусто</button>
+        <button data-state="error">Ошибка сети</button>
+      </div>
+    </div>
+
+    <!-- mobile state switcher -->
+    <div class="demo-band demo-band--mobile" role="tablist" aria-label="Состояния (демо)">
+      <span class="t-kicker">Состояния</span>
+      <button data-state="normal" class="on">Обычное</button>
+      <button data-state="loading">Загрузка</button>
+      <button data-state="empty">Пусто</button>
+      <button data-state="error">Ошибка сети</button>
+    </div>
+
+    <!-- ============ NORMAL ============ -->
+    <section class="state show" id="state-normal">
+      <div class="dash-2col aside setup-aside">
+
+        <!-- LEFT: the guided form -->
+        <div class="setup-form">
+
+          <!-- STEP 1 — name + dates -->
+          <section class="step-sec" id="sec-name">
+            <div class="step-head"><span class="idx">01</span><h2>Как называется поездка?</h2></div>
+            <p class="step-note">Можно поменять позже в настройках.</p>
+
+            <div class="field">
+              <label class="label" for="trip-name">Название</label>
+              <input class="input" id="trip-name" type="text" value="Greek Islands · 6 дней" autocomplete="off" placeholder="Например, Греция весной">
+              <span class="field-error" id="name-err" hidden>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+                Введите название поездки
+              </span>
+            </div>
+
+            <div class="daterange">
+              <div class="field">
+                <label class="label" for="d-from">Начало</label>
+                <input class="input" id="d-from" type="date" value="2026-06-08">
+              </div>
+              <span class="to" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              </span>
+              <div class="field">
+                <label class="label" for="d-to">Конец</label>
+                <input class="input" id="d-to" type="date" value="2026-06-14">
+              </div>
+            </div>
+            <div class="nights" id="nights">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+              <span>6 ночей · 7 дней</span>
+            </div>
+          </section>
+
+          <!-- STEP 2 — currency -->
+          <section class="step-sec" id="sec-cur">
+            <div class="step-head"><span class="idx">02</span><h2>Основная валюта</h2></div>
+            <p class="step-note">В ней считаются все балансы и итоги поездки.</p>
+
+            <div class="cur-row">
+              <span class="cur-glyph" id="cur-glyph">€</span>
+              <select class="select" id="cur-select" aria-label="Валюта поездки">
+                <option value="EUR" data-sym="€" selected>EUR — Евро (€)</option>
+                <option value="USD" data-sym="$">USD — Доллар США ($)</option>
+                <option value="GBP" data-sym="£">GBP — Фунт (£)</option>
+                <option value="CHF" data-sym="₣">CHF — Швейцарский франк</option>
+                <option value="RUB" data-sym="₽">RUB — Рубль (₽)</option>
+                <option value="TRY" data-sym="₺">TRY — Турецкая лира (₺)</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- STEP 3 — people (the heart) -->
+          <section class="step-sec" id="sec-people">
+            <div class="step-head"><span class="idx">03</span><h2>Кто едет</h2></div>
+            <p class="step-note">У каждого свой кошелёк. Если кто-то платит за другого — выберите его в «оплата через», и человек встанет под своим плательщиком справа.</p>
+
+            <div class="banner info" role="note" style="margin-bottom:var(--sp-4)">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+              <span>Перенастройка плательщиков позже повлияет только на будущие расходы — уже записанное не пересчитается.</span>
+            </div>
+
+            <div class="people" id="people"><!-- rows injected by JS --></div>
+
+            <div class="stack-2" style="margin-top:var(--sp-4)">
+              <button class="add-row" id="add-managed" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg>
+                Добавить человека
+                <span class="sub">без аккаунта</span>
+              </button>
+              <button class="add-row" id="add-invite" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+                Пригласить по e-mail
+                <span class="sub">сам ведёт расходы</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- create footer -->
+          <div class="ct-footer">
+            <div class="ct-footer-grid">
+              <p class="summary"><b id="sum-people">6</b> участников · <b id="sum-payers">3</b> плательщика · <b id="sum-cur">EUR</b></p>
+              <button class="btn btn-primary btn-block" id="create-btn" type="button">Создать поездку</button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- RIGHT: live preview rail -->
+        <div class="preview-col">
+          <div class="card preview-card" id="preview-card">
+            <button class="preview-head" id="preview-toggle" type="button" aria-expanded="true" aria-controls="preview-body">
+              <div>
+                <div class="pv-title">Как сложатся плательщики</div>
+                <div class="pv-sub"><span id="pv-people-n">6</span> человек · <span id="pv-payers-n">3</span> кошелька</div>
+              </div>
+              <span class="chev" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M6 9l6 6 6-6"/></svg>
+              </span>
+            </button>
+            <div class="preview-body" id="preview-body">
+              <div id="preview-groups"><!-- payer nodes injected by JS --></div>
+              <div class="pv-foot">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg>
+                <span>Балансы сводятся к <b id="pv-payers-foot">3</b> плательщикам</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ============ LOADING ============ -->
+    <section class="state" id="state-loading" aria-busy="true">
+      <div class="dash-2col aside setup-aside">
+        <div class="setup-form">
+          <div class="skeleton" style="width:220px;height:24px;margin-bottom:var(--sp-4)"></div>
+          <div class="skeleton" style="width:100%;height:48px;border-radius:var(--r-sm);margin-bottom:var(--sp-6)"></div>
+          <div class="skeleton" style="width:160px;height:24px;margin-bottom:var(--sp-4)"></div>
+          <div class="skeleton" style="width:100%;height:48px;border-radius:var(--r-sm);margin-bottom:var(--sp-6)"></div>
+          <div class="skeleton" style="width:130px;height:24px;margin-bottom:var(--sp-4)"></div>
+          <div class="stack-3">
+            <div class="skeleton" style="width:100%;height:60px;border-radius:var(--r-md)"></div>
+            <div class="skeleton" style="width:100%;height:60px;border-radius:var(--r-md)"></div>
+            <div class="skeleton" style="width:100%;height:60px;border-radius:var(--r-md)"></div>
+          </div>
+        </div>
+        <div class="preview-col">
+          <div class="card card-pad">
+            <div class="skeleton" style="width:60%;height:16px;margin-bottom:var(--sp-4)"></div>
+            <div class="stack-4">
+              <div class="skeleton" style="width:100%;height:40px;border-radius:var(--r-sm)"></div>
+              <div class="skeleton" style="width:100%;height:40px;border-radius:var(--r-sm)"></div>
+              <div class="skeleton" style="width:100%;height:40px;border-radius:var(--r-sm)"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ EMPTY (no people yet) ============ -->
+    <section class="state" id="state-empty">
+      <div class="page-narrow">
+        <div class="card card-pad-lg" style="text-align:center">
+          <svg viewBox="0 0 132 132" fill="none" stroke="currentColor" aria-hidden="true" style="width:120px;height:120px;margin:0 auto var(--sp-5);display:block">
+            <circle cx="66" cy="66" r="52" stroke="var(--accent)" stroke-opacity="0.22"/>
+            <circle cx="66" cy="66" r="38" fill="var(--accent-weak)" stroke="none"/>
+            <circle cx="56" cy="60" r="9" stroke="var(--accent)" stroke-width="2.4"/>
+            <path d="M42 86c2-8 7-12 14-12s12 4 14 12" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M82 56v12M88 62H76" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round"/>
+          </svg>
+          <h3 class="t-title" style="margin-bottom:var(--sp-2)">Пока никто не добавлен</h3>
+          <p class="t-muted" style="max-width:34ch;margin:0 auto var(--sp-5);line-height:1.5">Добавьте хотя бы одного человека, чтобы создать поездку. Плательщиков можно настроить сразу или позже.</p>
+          <button class="btn btn-primary" type="button" id="empty-add">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg>
+            Добавить человека
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ ERROR (network/5xx) ============ -->
+    <section class="state" id="state-error">
+      <div class="page-narrow">
+        <div class="banner error">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:20px;height:20px"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+          <div>
+            <div style="font-weight:700;margin-bottom:2px">Не удалось создать поездку</div>
+            <div style="opacity:0.85">Сервер не ответил. Черновик сохранён — проверьте связь и попробуйте ещё раз.</div>
+          </div>
+        </div>
+        <div class="cluster" style="margin-top:var(--sp-6);gap:var(--sp-3)">
+          <button class="btn btn-primary" type="button" id="retry-btn">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5"/></svg>
+            Повторить
+          </button>
+          <a class="btn btn-secondary" href="trips.html">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"><path d="M15 18l-6-6 6-6"/></svg>
+            К списку поездок
+          </a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- mobile bottom tabs (Поездки active) -->
+  <nav class="bottom-nav">
+    <a href="balances.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg><span>Балансы</span></a>
+    <a href="history.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>История</span></a>
+    <a href="add-expense.html"><span class="fab-plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg></span></a>
+    <a href="reports.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg><span>Отчёты</span></a>
+    <a href="trips.html" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Поездки</span></a>
+  </nav>
+
+</div>
+
+<style>
+  /* show the right state switcher per breakpoint */
+  .page-head .demo-band { display: flex; }
+  .demo-band--mobile { display: flex; }
+  @media (min-width: 1024px) { .demo-band--mobile { display: none; } }
+  @media (max-width: 1023px) { .page-head .demo-band { display: none; } }
+</style>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---------- state switcher (demo) ---------- */
+  var states = {
+    normal: document.getElementById("state-normal"),
+    loading: document.getElementById("state-loading"),
+    empty: document.getElementById("state-empty"),
+    error: document.getElementById("state-error")
+  };
+  function showState(name) {
+    Object.keys(states).forEach(function (k) { states[k].classList.toggle("show", k === name); });
+    document.querySelectorAll(".demo-band button").forEach(function (b) {
+      b.classList.toggle("on", b.dataset.state === name);
+    });
+  }
+  document.querySelectorAll(".demo-band").forEach(function (band) {
+    band.addEventListener("click", function (e) {
+      var btn = e.target.closest("button[data-state]");
+      if (btn) showState(btn.dataset.state);
+    });
+  });
+
+  /* ---------- initials helper (Ж, Га, То, …) ---------- */
+  function initials(name) {
+    var n = (name || "").trim();
+    if (!n) return "?";
+    return n.length <= 2 ? n : n.slice(0, 2);
+  }
+
+  /* ---------- seed: 6 Greek-trip people + payer overlay (spec verbatim) ---------- */
+  var people = [
+    { id: "p1", name: "Женя",    via: "self", invite: false },
+    { id: "p2", name: "Галя",    via: "p1",   invite: false },
+    { id: "p3", name: "Толя",    via: "self", invite: false },
+    { id: "p4", name: "Вика",    via: "p3",   invite: false },
+    { id: "p5", name: "Тимофей", via: "self", invite: true  },
+    { id: "p6", name: "Юля",     via: "p5",   invite: false }
+  ];
+  var seq = 7;
+
+  var peopleEl = document.getElementById("people");
+  var previewEl = document.getElementById("preview-groups");
+
+  function payers() { return people.filter(function (p) { return p.via === "self"; }); }
+  function nameOf(id) { var p = people.find(function (x) { return x.id === id; }); return p ? (p.name.trim() || "—") : "—"; }
+
+  /* ---------- editor rows (flat survey) ---------- */
+  function render() {
+    peopleEl.innerHTML = "";
+    people.forEach(function (person) { peopleEl.appendChild(personRow(person)); });
+    renderPreview();
+    updateSummary();
+  }
+
+  function personRow(person) {
+    var isPayer = person.via === "self";
+
+    var row = document.createElement("div");
+    row.className = "prow";
+    row.dataset.id = person.id;
+
+    var av = document.createElement("span");
+    av.className = "avatar" + (isPayer ? " payer" : "");
+    av.textContent = initials(person.name);
+
+    var name = document.createElement("input");
+    name.className = "pname";
+    name.type = "text";
+    name.value = person.name;
+    name.placeholder = "Имя";
+    name.setAttribute("aria-label", "Имя участника");
+    name.addEventListener("input", function () {
+      person.name = name.value;
+      av.textContent = initials(name.value);
+      refreshSelectLabels();
+      renderPreview();
+    });
+
+    var settledWrap = document.createElement("div");
+    settledWrap.className = "settled-wrap";
+    var lab = document.createElement("span");
+    lab.className = "lab";
+    lab.textContent = "оплата через";
+    var sel = document.createElement("select");
+    sel.className = "select settled";
+    sel.setAttribute("aria-label", "Оплата через — за кого считается этот человек");
+    fillSelect(sel, person);
+    sel.value = person.via;
+    sel.addEventListener("change", function () {
+      person.via = sel.value;
+      render(); // re-group live (both editor avatar ring + preview)
+    });
+    settledWrap.appendChild(lab);
+    settledWrap.appendChild(sel);
+
+    var rm = document.createElement("button");
+    rm.className = "rm";
+    rm.type = "button";
+    rm.setAttribute("aria-label", "Убрать участника");
+    rm.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>';
+    rm.addEventListener("click", function () { removePerson(person.id); });
+
+    row.appendChild(av);
+    row.appendChild(name);
+    settledWrap.appendChild(rm);
+    row.appendChild(settledWrap);
+
+    return row;
+  }
+
+  /* options: "сам платит" + every OTHER current payer */
+  function fillSelect(sel, person) {
+    sel.innerHTML = "";
+    var optSelf = document.createElement("option");
+    optSelf.value = "self";
+    optSelf.textContent = "сам платит";
+    sel.appendChild(optSelf);
+
+    payers().forEach(function (payer) {
+      if (payer.id === person.id) return;
+      var o = document.createElement("option");
+      o.value = payer.id;
+      o.textContent = "→ " + (payer.name.trim() || "—");
+      sel.appendChild(o);
+    });
+  }
+
+  function refreshSelectLabels() {
+    peopleEl.querySelectorAll(".settled").forEach(function (sel) {
+      var row = sel.closest(".prow");
+      var person = people.find(function (p) { return p.id === row.dataset.id; });
+      if (!person) return;
+      var keep = sel.value;
+      fillSelect(sel, person);
+      sel.value = keep;
+    });
+  }
+
+  /* ---------- live preview: payer nodes with nested dependents ---------- */
+  function renderPreview() {
+    var ps = payers();
+    previewEl.innerHTML = "";
+
+    ps.forEach(function (payer) {
+      var deps = people.filter(function (p) { return p.via === payer.id; });
+
+      var group = document.createElement("div");
+      group.className = "pv-group";
+
+      var payerEl = document.createElement("div");
+      payerEl.className = "pv-payer";
+      var pav = document.createElement("span");
+      pav.className = "avatar payer";
+      pav.textContent = initials(payer.name);
+      var meta = document.createElement("div");
+      meta.className = "pv-meta";
+      meta.innerHTML = '<div class="pv-name">' + esc(payer.name.trim() || "Без имени") + '</div>' +
+                       '<div class="pv-role">Плательщик · свой кошелёк</div>';
+      payerEl.appendChild(pav);
+      payerEl.appendChild(meta);
+      group.appendChild(payerEl);
+
+      if (deps.length) {
+        var depsWrap = document.createElement("div");
+        depsWrap.className = "pv-deps";
+        deps.forEach(function (d) {
+          var dep = document.createElement("div");
+          dep.className = "pv-dep";
+          var dav = document.createElement("span");
+          dav.className = "avatar sm";
+          dav.textContent = initials(d.name);
+          var arrow = document.createElement("span");
+          arrow.className = "pv-arrow";
+          arrow.setAttribute("aria-hidden", "true");
+          arrow.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+          var dn = document.createElement("span");
+          dn.className = "pv-dname";
+          dn.textContent = (d.name.trim() || "Без имени");
+          var via = document.createElement("span");
+          via.className = "pv-via";
+          via.textContent = "оплата через " + (payer.name.trim() || "—");
+          dep.appendChild(dav);
+          dep.appendChild(arrow);
+          dep.appendChild(dn);
+          dep.appendChild(via);
+          depsWrap.appendChild(dep);
+        });
+        group.appendChild(depsWrap);
+      }
+
+      previewEl.appendChild(group);
+    });
+
+    document.getElementById("pv-people-n").textContent = people.length;
+    document.getElementById("pv-payers-n").textContent = ps.length;
+    document.getElementById("pv-payers-foot").textContent = ps.length;
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+
+  /* ---------- mutations ---------- */
+  function removePerson(id) {
+    // promote any dependents of a removed payer to "self"
+    people.forEach(function (p) { if (p.via === id) p.via = "self"; });
+    people = people.filter(function (p) { return p.id !== id; });
+    render();
+  }
+
+  function addPerson(invite) {
+    var id = "p" + (seq++);
+    people.push({ id: id, name: "", via: "self", invite: !!invite });
+    render();
+    var field = peopleEl.querySelector('.prow[data-id="' + id + '"] .pname');
+    if (field) field.focus();
+  }
+
+  function updateSummary() {
+    document.getElementById("sum-people").textContent = people.length;
+    document.getElementById("sum-payers").textContent = payers().length;
+  }
+
+  document.getElementById("add-managed").addEventListener("click", function () { addPerson(false); });
+  document.getElementById("add-invite").addEventListener("click", function () { addPerson(true); });
+  document.getElementById("empty-add").addEventListener("click", function () {
+    showState("normal");
+    addPerson(false);
+  });
+
+  /* ---------- preview collapse (mobile only) ---------- */
+  var pvCard = document.getElementById("preview-card");
+  document.getElementById("preview-toggle").addEventListener("click", function () {
+    var collapsed = pvCard.classList.toggle("collapsed");
+    this.setAttribute("aria-expanded", String(!collapsed));
+  });
+
+  /* ---------- currency glyph + summary ---------- */
+  var curSel = document.getElementById("cur-select");
+  curSel.addEventListener("change", function () {
+    var opt = curSel.options[curSel.selectedIndex];
+    document.getElementById("cur-glyph").textContent = opt.getAttribute("data-sym");
+    document.getElementById("sum-cur").textContent = curSel.value;
+  });
+
+  /* ---------- nights (display only — no money math) ---------- */
+  var from = document.getElementById("d-from"), to = document.getElementById("d-to");
+  var nightsEl = document.querySelector("#nights span");
+  function recalcNights() {
+    var a = new Date(from.value), b = new Date(to.value);
+    if (isNaN(a) || isNaN(b) || b < a) { nightsEl.textContent = "выберите даты"; return; }
+    var n = Math.round((b - a) / 86400000);
+    nightsEl.textContent = n + " " + plural(n, "ночь", "ночи", "ночей") + " · " + (n + 1) + " " + plural(n + 1, "день", "дня", "дней");
+  }
+  function plural(n, one, few, many) {
+    var m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
+    return many;
+  }
+  from.addEventListener("change", recalcNights);
+  to.addEventListener("change", recalcNights);
+
+  /* ---------- create: validate name + at least one named person ---------- */
+  var nameInput = document.getElementById("trip-name");
+  var nameErr = document.getElementById("name-err");
+  document.getElementById("create-btn").addEventListener("click", function () {
+    var name = nameInput.value.trim();
+    var named = people.filter(function (p) { return p.name.trim(); });
+    if (!name) {
+      nameInput.classList.add("input-error");
+      nameErr.hidden = false;
+      nameInput.focus();
+      return;
+    }
+    if (!named.length) {
+      showState("empty");
+      return;
+    }
+    this.disabled = true;
+    this.textContent = "Создаём…";
+    // server would persist here; client does NO money math.
+  });
+  nameInput.addEventListener("input", function () {
+    this.classList.remove("input-error");
+    nameErr.hidden = true;
+  });
+  document.getElementById("retry-btn").addEventListener("click", function () { showState("normal"); });
+
+  /* ---------- boot ---------- */
+  render();
+  recalcNights();
+
+  var q = new URLSearchParams(location.search).get("state");
+  if (q && states[q]) showState(q);
+})();
+</script>
+</body>
+</html>

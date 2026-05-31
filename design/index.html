@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trip Budget Planner — обзор</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+  :root{
+    --bg:oklch(98.5% 0.004 75); --surface:oklch(100% 0 0); --sunken:oklch(97% 0.005 75);
+    --fg:oklch(23% 0.012 50); --muted:oklch(48% 0.012 56); --subtle:oklch(60% 0.010 60);
+    --border:oklch(91% 0.006 70); --border-strong:oklch(84% 0.008 68);
+    --accent:oklch(64% 0.170 34); --accent-hover:oklch(57% 0.165 33); --accent-weak:oklch(96.5% 0.024 42);
+    --credit:oklch(46% 0.082 172); --debit:oklch(56% 0.130 52);
+    --font:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+    --font-mono:ui-monospace,"SF Mono",Menlo,monospace;
+    --e1:0 1px 2px oklch(28% .02 50 / .05),0 1px 3px oklch(28% .02 50 / .06);
+    --e2:0 4px 14px -3px oklch(28% .02 50 / .10),0 2px 6px -2px oklch(28% .02 50 / .06);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:var(--font);color:var(--fg);background:var(--bg);-webkit-font-smoothing:antialiased;line-height:1.5}
+  .wrap{max-width:1120px;margin:0 auto;padding:56px 24px 96px}
+  .masthead{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:32px;margin-bottom:40px}
+  .brand{display:flex;align-items:center;gap:14px}
+  .glyph{width:50px;height:50px;border-radius:13px;background:var(--accent);display:grid;place-items:center;box-shadow:var(--e2)}
+  .glyph svg{width:27px;height:27px;stroke:#fff;stroke-width:1.9;fill:none}
+  h1{font-family:var(--font);font-size:30px;font-weight:800;letter-spacing:-.03em;line-height:1.05}
+  .sub{color:var(--muted);font-size:15px;margin-top:3px;font-weight:500}
+  .meta{text-align:right;font-size:13px;color:var(--subtle);line-height:1.7}
+  .meta b{color:var(--fg);font-weight:700}
+  .lead{font-size:22px;line-height:1.45;letter-spacing:-.01em;max-width:62ch;margin-bottom:8px;font-weight:500}
+  .lead .hl{color:var(--accent);font-weight:700}
+  .section-k{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--subtle);margin:48px 0 16px}
+  /* system strip */
+  .system{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-bottom:8px}
+  .panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px;box-shadow:var(--e1)}
+  .panel h3{font-size:13px;color:var(--muted);font-weight:700;margin-bottom:14px}
+  .swatches{display:flex;gap:8px;margin-bottom:12px}
+  .sw{flex:1;height:46px;border-radius:9px;border:1px solid oklch(0 0 0 / .06)}
+  .sw-row{display:flex;justify-content:space-between;font-size:11px;color:var(--subtle);font-family:var(--font-mono)}
+  .typerow{display:flex;align-items:baseline;gap:12px;padding:8px 0;border-bottom:1px solid var(--border)}
+  .typerow:last-child{border-bottom:0}
+  .typerow .lbl{font-size:11px;color:var(--subtle);width:64px;font-family:var(--font-mono)}
+  .money-demo{font-variant-numeric:tabular-nums lining-nums;font-size:34px;font-weight:800;letter-spacing:-.03em}
+  .money-demo .cur,.money-demo .minor{color:var(--subtle);font-size:.55em;font-weight:700}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 16px 0 6px;border-radius:999px;border:1.5px solid var(--border-strong);font-size:14px;font-weight:600;color:var(--muted);background:var(--surface)}
+  .chip.on{border-color:var(--accent);background:var(--accent-weak);color:var(--fg)}
+  .chip .av{width:28px;height:28px;border-radius:50%;background:var(--sunken);border:1px solid var(--border);display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--fg)}
+  /* screen grid */
+  .screens{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+  a.screen{display:block;text-decoration:none;color:inherit;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px;box-shadow:var(--e1);transition:transform .18s cubic-bezier(.16,1,.3,1),box-shadow .18s,border-color .18s}
+  a.screen:hover{transform:translateY(-2px);box-shadow:var(--e2);border-color:var(--border-strong)}
+  .screen .num{font-family:var(--font-mono);font-size:12px;color:var(--accent);font-weight:700}
+  .screen h4{font-size:19px;font-weight:700;margin:6px 0 6px;letter-spacing:-.02em}
+  .screen p{font-size:13.5px;color:var(--muted);line-height:1.5}
+  .screen .states{margin-top:14px;display:flex;gap:6px;flex-wrap:wrap}
+  .state-tag{font-size:11px;font-weight:600;color:var(--subtle);background:var(--sunken);border:1px solid var(--border);border-radius:6px;padding:2px 8px}
+  .screen .open{margin-top:16px;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--accent)}
+  .screen .open svg{width:15px;height:15px;stroke:currentColor;stroke-width:2;fill:none}
+  .files{margin-top:48px;font-size:13px;color:var(--subtle)}
+  .files code{font-family:var(--font-mono);background:var(--sunken);padding:2px 6px;border-radius:5px;color:var(--muted)}
+  footer{margin-top:64px;padding-top:24px;border-top:1px solid var(--border);font-size:13px;color:var(--subtle);display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+  @media (max-width:560px){.wrap{padding:32px 16px 64px}h1{font-size:24px}.lead{font-size:18px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="masthead">
+    <div class="brand">
+      <div class="glyph">
+        <svg viewBox="0 0 24 24"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg>
+      </div>
+      <div>
+        <h1>Trip Budget Planner</h1>
+        <div class="sub">Кто кому должен — точно и без споров</div>
+      </div>
+    </div>
+    <div class="meta">
+      <div><b>Light theme</b> · v2</div>
+      <div>Accent · <b>sunset coral</b> oklch(64% .17 34)</div>
+      <div>Sample · <b>Greek Islands</b>, EUR</div>
+    </div>
+  </div>
+
+  <p class="lead">A money/ledger product with <span class="hl">travel warmth</span> — Apple-HIG clarity governs the ledger, Airbnb-style warmth lives in the auth, empty states and entry flow. One warm-coral accent, a warm-neutral gray ramp, Plus Jakarta Sans, tabular money. Mobile-first, with a real desktop sidebar layout. The common case — everyone present, one person paid — is <span class="hl">1–2 taps</span>.</p>
+
+  <div class="section-k">Система</div>
+  <div class="system">
+    <div class="panel">
+      <h3>Палитра — тёплый нейтральный + один акцент</h3>
+      <div class="swatches">
+        <div class="sw" style="background:oklch(98.5% .004 75)"></div>
+        <div class="sw" style="background:oklch(91% .006 70)"></div>
+        <div class="sw" style="background:oklch(48% .012 56)"></div>
+        <div class="sw" style="background:oklch(23% .012 50)"></div>
+        <div class="sw" style="background:oklch(64% .17 34)"></div>
+      </div>
+      <div class="sw-row"><span>paper</span><span>ink</span><span>coral</span></div>
+    </div>
+    <div class="panel">
+      <h3>Шрифт — один humanist-санс, иерархия весом</h3>
+      <div class="typerow"><span class="lbl">Display</span><span style="font-size:24px;font-weight:800;letter-spacing:-.025em">Greek Islands</span></div>
+      <div class="typerow"><span class="lbl">Body</span><span style="font-size:15px;font-weight:400">Dinner at Taverna</span></div>
+      <div class="typerow"><span class="lbl">Money</span><span class="money-demo"><span class="cur">€</span>142<span class="minor">.50</span></span></div>
+    </div>
+    <div class="panel">
+      <h3>Чипы участников — единственный pill</h3>
+      <div class="chips">
+        <span class="chip on"><span class="av">Ж</span>Женя</span>
+        <span class="chip on"><span class="av">То</span>Толя</span>
+        <span class="chip"><span class="av">Ю</span>Юля</span>
+      </div>
+      <p style="font-size:12px;color:var(--subtle);margin-top:12px;line-height:1.5">Кнопки, карточки и поля — радиус 8–12px, спокойно и по-документному.</p>
+    </div>
+  </div>
+
+  <div class="section-k">Экраны — 10 поверхностей, mobile-first → десктоп</div>
+  <div class="screens" id="screens"></div>
+
+  <div class="files">
+    Токены: <code>tokens.json</code> (W3C DTCG, primitive→semantic) · Общий CSS: <code>design-system.css</code> · Бриф для авторов: <code>SPEC.md</code>
+  </div>
+
+  <footer>
+    <span>Trip Budget Planner · design system v2 · light theme</span>
+    <span>EUR · поездка на 6 человек по Греческим островам · 3 плательщика</span>
+  </footer>
+
+</div>
+
+<script>
+  const screens = [
+    {n:"01", f:"login.html", t:"Вход / Регистрация", d:"Email + пароль, минимально и уверенно. Переключение вход/регистрация; inline-ошибка неверных данных.", s:["normal","error"]},
+    {n:"02", f:"trips.html", t:"Мои поездки", d:"Карточки поездок с вашей чистой позицией. Главное действие «Создать поездку». Дружелюбное пустое состояние.", s:["normal","empty","loading"]},
+    {n:"03", f:"create-trip.html", t:"Создание + настройка", d:"Имя, валюта, затем гайд: добавить людей, задать «рассчитывается через → человек/сам», сгруппировать под плательщиками.", s:["guided"]},
+    {n:"04", f:"balances.html", t:"Балансы — кто кому должен", d:"Главный экран. Чистая позиция по плательщикам + список попарных переводов с «Записать оплату».", s:["normal","all-settled","loading","error 403"]},
+    {n:"05", f:"add-expense.html", t:"Добавление расхода", d:"Геройский поток — ветвящаяся анкета. Категория→участники→ел/пил→строки алкоголя→плательщики→отправка.", s:["branching","validation"]},
+    {n:"06", f:"expense-detail.html", t:"Показать расчёт", d:"Экран доверия: кто ел/пил/платил, еда vs алкоголь, доли, свод к плательщику, сверка. Состояния чека.", s:["normal","receipt"]},
+    {n:"07", f:"history.html", t:"История — лента", d:"Хронологическая лента по дням. Удалённые строки зачёркнуты с «Восстановить». Переводы выделены.", s:["normal","empty"]},
+    {n:"08", f:"reports.html", t:"Отчёты", d:"По категориям (график + таблица) и по людям/плательщикам. Две вкладки, один экран, с пустыми состояниями.", s:["category","person","empty"]},
+    {n:"09", f:"settle-up.html", t:"Запись платежа", d:"«X заплатил Y, сумма Z» как запись в ленте. Один плательщик→один, предзаполнено из ребра балансов.", s:["sheet"]},
+    {n:"10", f:"states.html", t:"Системные состояния", d:"Скелетоны загрузки, ошибка (сеть/5xx), 403 нет доступа, сессия истекла→вход, тосты успеха — все различимы.", s:["loading","error","403","toast"]},
+  ];
+  document.getElementById('screens').innerHTML = screens.map(s => `
+    <a class="screen" href="${s.f}">
+      <div class="num">${s.n}</div>
+      <h4>${s.t}</h4>
+      <p>${s.d}</p>
+      <div class="states">${s.s.map(x=>`<span class="state-tag">${x}</span>`).join('')}</div>
+      <div class="open">Открыть экран <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+    </a>`).join('');
+</script>
+</body>
+</html>

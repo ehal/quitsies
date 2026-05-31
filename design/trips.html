@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мои поездки · Trip Budget Planner</title>
+<link rel="stylesheet" href="design-system.css">
+<style>
+  /* trips.html — screen-specific layout only (composes design-system.css) */
+
+  /* review affordance (state switcher) — clearly meta, not product chrome */
+  .demo-band {
+    display: flex; align-items: center; gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-4);
+    background: var(--surface-sunken);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  .demo-band .t-kicker { flex-shrink: 0; margin-right: var(--sp-1); }
+  .demo-band button {
+    appearance: none; border: 1px solid var(--border-strong);
+    background: var(--surface); color: var(--fg-muted);
+    font: 700 12px/1 var(--font-body);
+    padding: 8px 12px; border-radius: var(--r-sm); cursor: pointer;
+    min-height: 32px; white-space: nowrap;
+  }
+  .demo-band button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+
+  .state { display: none; }
+  .state.show { display: block; }
+
+  /* mobile head: kicker + display title (desktop uses .page-head) */
+  .trips-head { margin-bottom: var(--sp-5); }
+  .trips-head .t-display { line-height: 1.05; }
+
+  /* responsive trip grid */
+  .trip-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--sp-4);
+  }
+
+  /* trip cards are the primary interactive element — give them a real
+     keyboard focus ring (design-system only defines :focus-visible for .btn) */
+  .trip-card:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); border-color: var(--accent); }
+
+  /* trip card internals */
+  .trip-card { height: 100%; }
+  .trip-card .tc-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
+  .trip-card .tc-name { font-family: var(--font-display); font-size: 19px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.2; }
+  .trip-card .tc-meta { display: flex; align-items: center; gap: var(--sp-2); margin-top: 6px; color: var(--fg-subtle); font-size: 13px; flex-wrap: wrap; }
+  .trip-card .tc-meta .dot { width: 3px; height: 3px; border-radius: 50%; background: var(--fg-subtle); flex-shrink: 0; }
+  .trip-card .tc-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); }
+  .trip-card .tc-amt { font-size: 18px; font-weight: 700; }
+  .trip-card .tc-amt .cur, .trip-card .tc-amt .minor { font-size: 14px; }
+
+  /* tiny stacked avatar cluster on each card */
+  .ava-stack { display: flex; flex-shrink: 0; }
+  .ava-stack .avatar { width: 28px; height: 28px; font-size: 11px; margin-left: -8px; box-shadow: 0 0 0 2px var(--surface); }
+  .ava-stack .avatar:first-child { margin-left: 0; }
+  .ava-stack .more { width: 28px; height: 28px; margin-left: -8px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--fg-subtle); background: var(--surface-sunken); border: 1px solid var(--border); box-shadow: 0 0 0 2px var(--surface); }
+
+  /* skeleton card shaping */
+  .sk-card .sk-top { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-3); }
+  .sk-line { height: 12px; border-radius: 6px; }
+  .sk-foot { display: flex; justify-content: space-between; align-items: center; margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); }
+
+  /* empty-state warmth */
+  .empty .empty-art { color: var(--accent); }
+  .empty .empty-art .warm { fill: var(--accent-weak); stroke: none; }
+
+  /* mobile floating primary action (kept reachable, ≥44px) */
+  .create-fab {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: 96px; z-index: 22; box-shadow: var(--e3);
+    width: calc(100% - 32px); max-width: 408px;
+  }
+  .create-fab svg { width: 18px; height: 18px; }
+
+  /* clear the floating create bar so the last card isn't hidden behind it
+     (.app already reserves 88px for the bottom-nav; the FAB sits above that) */
+  @media (max-width: 1023px) {
+    .app-main { padding-bottom: 76px; }
+  }
+
+  [hidden] { display: none !important; }
+
+  /* ============ DESKTOP ============ */
+  @media (min-width: 1024px) {
+    .demo-band { background: transparent; border: 0; padding: 0; }
+    .demo-band .t-kicker { display: none; }
+
+    /* page-head primary action */
+    .page-head .btn-primary svg { width: 18px; height: 18px; }
+    .page-head .head-actions { display: flex; align-items: center; gap: var(--sp-4); }
+
+    /* the mobile head + the floating FAB are not needed on desktop */
+    .trips-head { display: none; }
+    .create-fab { display: none !important; }
+
+    /* real 2–3 across grid */
+    .trip-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--sp-5); }
+
+    .trip-card .tc-name { font-size: 20px; }
+
+    /* empty state sits centered, not full-bleed */
+    .empty-wrap { max-width: 560px; margin-inline: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- desktop sidebar -->
+  <aside class="side-rail">
+    <div class="rail-brand">
+      <span class="rail-glyph"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg></span>
+      <div><div class="nm">Trip Budget</div><div class="sb">кто кому должен</div></div>
+    </div>
+    <a class="rail-trip" href="trips.html" aria-label="Сменить поездку">
+      <span class="avatar sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path d="M3 20h18M7 20c0-5 2-9 5-13M12 7c2 1 4 3 5 6M12 7c-2 1-4 1-6 0M12 7c2-1 3-3 3-5"/></svg></span>
+      <span class="tn"><span class="nm">Greek Islands · 6 дней</span><span class="cur">EUR · 6 участников</span></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
+    </a>
+    <nav class="rail-nav">
+      <a href="balances.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg> Балансы</a>
+      <a href="history.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> История</a>
+      <a href="reports.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg> Отчёты</a>
+      <a href="trips.html" class="active" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Поездки</a>
+      <a class="rail-add" href="add-expense.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg> Добавить расход</a>
+    </nav>
+    <div class="rail-foot">
+      <a class="rail-acct" href="#"><span class="avatar payer sm">Ж</span><span><span class="nm" style="display:block">Женя</span><span class="sb">REDACTED-EMAIL</span></span></a>
+    </div>
+  </aside>
+
+  <!-- mobile top bar: generic wordmark (above single-trip context) -->
+  <header class="app-header">
+    <div class="trip-switch">
+      <span class="trip-name">Мои поездки</span>
+    </div>
+    <button class="icon-btn" aria-label="Профиль и настройки">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+    </button>
+  </header>
+
+  <main class="app-main">
+
+    <!-- desktop title + primary action + state switcher -->
+    <div class="page-head">
+      <div>
+        <h1>Мои поездки</h1>
+        <div class="ph-sub">Все ваши поездки и ваш баланс по каждой</div>
+      </div>
+      <div class="head-actions">
+        <div class="demo-band" role="tablist" aria-label="Состояния (демо)">
+          <button data-state="normal" class="on">Список</button>
+          <button data-state="loading">Загрузка</button>
+          <button data-state="empty">Пусто</button>
+          <button data-state="error">Ошибка</button>
+        </div>
+        <button class="btn btn-primary" data-create>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg>
+          Создать поездку
+        </button>
+      </div>
+    </div>
+
+    <!-- mobile state switcher -->
+    <div class="demo-band demo-band--mobile" role="tablist" aria-label="Состояния (демо)">
+      <span class="t-kicker">Состояния</span>
+      <button data-state="normal" class="on">Список</button>
+      <button data-state="loading">Загрузка</button>
+      <button data-state="empty">Пусто</button>
+      <button data-state="error">Ошибка</button>
+    </div>
+
+    <!-- mobile head (hidden on desktop, page-head covers it) -->
+    <div class="trips-head">
+      <p class="t-kicker" style="margin-bottom:6px">Trip Budget Planner</p>
+      <h1 class="t-display">Мои&nbsp;поездки</h1>
+    </div>
+
+    <!-- ============ NORMAL ============ -->
+    <section class="state show" id="state-normal">
+      <div class="trip-grid">
+
+        <a class="card card-pad card-link trip-card" href="balances.html" aria-label="Greek Islands, 6 дней, вам должны 142 евро 50 центов">
+          <div class="tc-top">
+            <div style="min-width:0">
+              <div class="tc-name">Greek Islands · 6 дней</div>
+              <div class="tc-meta">
+                <span>12–17 июня 2026</span>
+                <span class="dot"></span>
+                <span class="tag" style="padding:1px 6px">EUR</span>
+              </div>
+            </div>
+            <div class="ava-stack" aria-hidden="true">
+              <span class="avatar payer">Ж</span>
+              <span class="avatar payer">То</span>
+              <span class="avatar payer">Ти</span>
+              <span class="more">+3</span>
+            </div>
+          </div>
+          <div class="tc-foot">
+            <span class="status credit">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 17L17 7M9 7h8v8"/></svg>
+              вам должны
+            </span>
+            <span class="money credit tc-amt"><span class="cur">+€</span>142<span class="minor">.50</span></span>
+          </div>
+        </a>
+
+        <a class="card card-pad card-link trip-card" href="balances.html" aria-label="Тбилиси выходные, вы должны 24 лари 50 тетри">
+          <div class="tc-top">
+            <div style="min-width:0">
+              <div class="tc-name">Тбилиси · выходные</div>
+              <div class="tc-meta">
+                <span>4–6 апреля 2026</span>
+                <span class="dot"></span>
+                <span class="tag" style="padding:1px 6px">GEL</span>
+              </div>
+            </div>
+            <div class="ava-stack" aria-hidden="true">
+              <span class="avatar">Ж</span>
+              <span class="avatar">Га</span>
+              <span class="avatar">Ви</span>
+            </div>
+          </div>
+          <div class="tc-foot">
+            <span class="status debit">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 7L7 17M15 17H7V9"/></svg>
+              вы должны
+            </span>
+            <span class="money debit tc-amt"><span class="cur">−₾</span>24<span class="minor">.50</span></span>
+          </div>
+        </a>
+
+        <a class="card card-pad card-link trip-card" href="balances.html" aria-label="Лиссабон weekend, всё закрыто">
+          <div class="tc-top">
+            <div style="min-width:0">
+              <div class="tc-name">Лиссабон · weekend</div>
+              <div class="tc-meta">
+                <span>14–16 марта 2026</span>
+                <span class="dot"></span>
+                <span class="tag" style="padding:1px 6px">EUR</span>
+              </div>
+            </div>
+            <div class="ava-stack" aria-hidden="true">
+              <span class="avatar">Ти</span>
+              <span class="avatar">Ю</span>
+              <span class="avatar">То</span>
+              <span class="more">+1</span>
+            </div>
+          </div>
+          <div class="tc-foot">
+            <span class="status settled">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12l4 4L19 7"/></svg>
+              всё закрыто
+            </span>
+            <span class="money settled tc-amt"><span class="cur">€</span>0<span class="minor">.00</span></span>
+          </div>
+        </a>
+
+      </div>
+    </section>
+
+    <!-- ============ LOADING ============ -->
+    <section class="state" id="state-loading" aria-busy="true">
+      <div class="trip-grid">
+        <div class="card card-pad sk-card">
+          <div class="sk-top">
+            <div style="flex:1">
+              <div class="skeleton sk-line" style="width:62%;height:16px"></div>
+              <div class="skeleton sk-line" style="width:42%;margin-top:10px"></div>
+            </div>
+            <div class="skeleton" style="width:84px;height:28px;border-radius:var(--r-sm)"></div>
+          </div>
+          <div class="sk-foot">
+            <div class="skeleton sk-line" style="width:90px"></div>
+            <div class="skeleton sk-line" style="width:74px;height:16px"></div>
+          </div>
+        </div>
+        <div class="card card-pad sk-card">
+          <div class="sk-top">
+            <div style="flex:1">
+              <div class="skeleton sk-line" style="width:48%;height:16px"></div>
+              <div class="skeleton sk-line" style="width:38%;margin-top:10px"></div>
+            </div>
+            <div class="skeleton" style="width:72px;height:28px;border-radius:var(--r-sm)"></div>
+          </div>
+          <div class="sk-foot">
+            <div class="skeleton sk-line" style="width:82px"></div>
+            <div class="skeleton sk-line" style="width:64px;height:16px"></div>
+          </div>
+        </div>
+        <div class="card card-pad sk-card">
+          <div class="sk-top">
+            <div style="flex:1">
+              <div class="skeleton sk-line" style="width:54%;height:16px"></div>
+              <div class="skeleton sk-line" style="width:34%;margin-top:10px"></div>
+            </div>
+            <div class="skeleton" style="width:78px;height:28px;border-radius:var(--r-sm)"></div>
+          </div>
+          <div class="sk-foot">
+            <div class="skeleton sk-line" style="width:96px"></div>
+            <div class="skeleton sk-line" style="width:70px;height:16px"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ EMPTY (first run) ============ -->
+    <section class="state" id="state-empty">
+      <div class="empty-wrap">
+        <div class="empty">
+          <svg class="empty-art" viewBox="0 0 132 132" fill="none" stroke="currentColor" aria-hidden="true">
+            <circle class="warm" cx="66" cy="66" r="60"/>
+            <path d="M66 30c-13 0-23 10-23 23 0 17 23 39 23 39s23-22 23-39c0-13-10-23-23-23z" stroke-width="2.4" stroke-linejoin="round"/>
+            <circle cx="66" cy="52" r="8" stroke-width="2.4"/>
+            <path d="M30 96h72" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="2 7"/>
+          </svg>
+          <h3>Ещё нет поездок</h3>
+          <p>Создайте первую поездку — добавляйте расходы, а мы посчитаем, кто кому сколько должен.</p>
+          <button class="btn btn-primary" id="empty-cta">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path d="M12 5v14M5 12h14"/></svg>
+            Создать первую поездку
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ ERROR (network / 5xx) ============ -->
+    <section class="state" id="state-error">
+      <div class="empty-wrap">
+        <div class="banner error">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:20px;height:20px"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+          <div>
+            <div style="font-weight:700;margin-bottom:2px">Не удалось загрузить поездки</div>
+            <div style="opacity:0.85">Сервер не ответил. Проверьте соединение и попробуйте ещё раз.</div>
+          </div>
+        </div>
+        <div style="padding-top:var(--sp-6)">
+          <button class="btn btn-secondary btn-block" id="error-retry">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5"/></svg>
+            Повторить
+          </button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- mobile floating primary action (kept reachable, ≥44px) -->
+  <button class="btn btn-primary create-fab" data-create>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg>
+    Создать поездку
+  </button>
+
+  <!-- canonical bottom nav — Trips active -->
+  <nav class="bottom-nav">
+    <a href="balances.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg>
+      <span>Балансы</span>
+    </a>
+    <a href="history.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>История</span>
+    </a>
+    <a href="add-expense.html">
+      <span class="fab-plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg></span>
+    </a>
+    <a href="reports.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg>
+      <span>Отчёты</span>
+    </a>
+    <a href="trips.html" class="active" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>Поездки</span>
+    </a>
+  </nav>
+
+</div>
+
+<style>
+  /* show the right switcher per breakpoint */
+  .page-head .demo-band { display: flex; }
+  .demo-band--mobile { display: flex; }
+  @media (min-width: 1024px) { .demo-band--mobile { display: none; } }
+  @media (max-width: 1023px) { .page-head .demo-band { display: none; } }
+</style>
+
+<script>
+(function () {
+  var states = {
+    normal:  document.getElementById('state-normal'),
+    loading: document.getElementById('state-loading'),
+    empty:   document.getElementById('state-empty'),
+    error:   document.getElementById('state-error')
+  };
+  var fab = document.querySelector('.create-fab');
+
+  function show(name) {
+    Object.keys(states).forEach(function (k) {
+      states[k].classList.toggle('show', k === name);
+    });
+    document.querySelectorAll('.demo-band button').forEach(function (b) {
+      var on = (b.dataset.state === name);
+      b.classList.toggle('on', on);
+    });
+    // floating CTA is redundant in empty state (own CTA) and wrong over an error
+    if (fab) fab.style.display = (name === 'empty' || name === 'error') ? 'none' : '';
+  }
+
+  document.querySelectorAll('.demo-band').forEach(function (band) {
+    band.addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-state]');
+      if (btn) show(btn.dataset.state);
+    });
+  });
+
+  // create actions (page-head + mobile FAB) would route to create-trip.html;
+  // in this demo they surface the populated list as feedback.
+  document.querySelectorAll('[data-create]').forEach(function (btn) {
+    btn.addEventListener('click', function () { show('normal'); });
+  });
+  var emptyCta = document.getElementById('empty-cta');
+  if (emptyCta) emptyCta.addEventListener('click', function () { show('normal'); });
+
+  // retry from the error state: re-fetch (loading) then resolve to the list
+  var errorRetry = document.getElementById('error-retry');
+  if (errorRetry) errorRetry.addEventListener('click', function () {
+    show('loading');
+    setTimeout(function () { show('normal'); }, 900);
+  });
+
+  var q = new URLSearchParams(location.search).get('state');
+  if (q && states[q]) show(q); else show('normal');
+})();
+</script>
+</body>
+</html>

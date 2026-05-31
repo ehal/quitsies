@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Отчёты · Greek Islands</title>
+<link rel="stylesheet" href="design-system.css">
+<style>
+  /* reports.html — screen-specific layout only (composes design-system.css) */
+
+  /* review affordance (state switcher) — clearly meta, not product chrome */
+  .demo-band {
+    display: flex; align-items: center; gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-4);
+    background: var(--surface-sunken);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  .demo-band .t-kicker { flex-shrink: 0; margin-right: var(--sp-1); }
+  .demo-band button {
+    appearance: none; border: 1px solid var(--border-strong);
+    background: var(--surface); color: var(--fg-muted);
+    font: 700 12px/1 var(--font-body);
+    padding: 8px 12px; border-radius: var(--r-sm); cursor: pointer;
+    min-height: 32px; white-space: nowrap;
+  }
+  .demo-band button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+
+  .state { display: none; }
+  .state.show { display: block; }
+
+  /* trip total summary line (mobile) */
+  .rep-summary { margin-bottom: var(--sp-5); }
+  .rep-summary .t-kicker { margin-bottom: var(--sp-1); }
+  .rep-summary .rep-total { display: inline-flex; align-items: baseline; }
+  .rep-summary .rep-meta { color: var(--fg-muted); font-size: 14px; font-weight: 600; margin-top: 2px; }
+
+  /* segmented tab control */
+  .seg-wrap { margin-bottom: var(--sp-6); }
+  .seg-wrap .segmented { width: 100%; }
+  .seg-wrap .segmented button { flex: 1; }
+
+  .panel[hidden] { display: none; }
+
+  /* card section header */
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-5) var(--sp-5) var(--sp-3); }
+  .card-head h2 { font-family: var(--font-display); font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
+  .card-head .ch-meta { font-size: 13px; color: var(--fg-subtle); font-weight: 600; }
+
+  /* chart: horizontal bars, one light source, coral accent for the leader */
+  .chart { padding: var(--sp-1) var(--sp-5) var(--sp-5); }
+  .bar-row { display: grid; grid-template-columns: 1fr; gap: 7px; padding: var(--sp-3) 0; }
+  .bar-row + .bar-row { border-top: 1px solid var(--border); }
+  .bar-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); }
+  .bar-label { font-size: 14px; font-weight: 600; color: var(--fg); }
+  .bar-amt { font-size: 14px; }
+  .bar-track {
+    height: 10px; border-radius: var(--r-sm);
+    background: var(--surface-sunken);
+    box-shadow: inset 0 1px 2px oklch(22% 0.011 48 / 0.05);
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%; border-radius: var(--r-sm);
+    background: var(--border-strong);
+    transform-origin: left center;
+    transform: scaleX(var(--v, 0));
+    transition: transform var(--dur-slow) var(--ease-out);
+  }
+  .bar-row.lead .bar-fill { background: var(--accent); }
+  .bar-row.lead .bar-amt { color: var(--accent-hover); }
+  .bar-row.zero .bar-fill { background: var(--border); }
+  .bar-meta { font-size: 12px; color: var(--fg-subtle); }
+  .bar-meta b { color: var(--fg-muted); font-weight: 700; }
+
+  /* aligned table */
+  .rep-table { width: 100%; border-collapse: collapse; }
+  .rep-table th { text-align: left; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-subtle); padding: 0 var(--sp-5) var(--sp-2); }
+  .rep-table th.num, .rep-table td.num { text-align: right; }
+  .rep-table td { padding: var(--sp-3) var(--sp-5); font-size: 15px; vertical-align: middle; }
+  .rep-table tbody tr + tr td { border-top: 1px solid var(--border); }
+  .rep-table .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: var(--sp-2); vertical-align: middle; background: var(--border-strong); flex-shrink: 0; }
+  .rep-table tr.lead .swatch { background: var(--accent); }
+  .rep-table tr.zero .swatch { background: var(--border); }
+  .rep-table .cat-name { font-weight: 600; display: flex; align-items: center; }
+  .rep-table .cat-name .cn-sub { font-weight: 400; font-size: 12px; color: var(--fg-subtle); margin-left: 6px; }
+  .rep-table tfoot td { border-top: 1.5px solid var(--border-strong); font-weight: 700; padding-top: var(--sp-3); }
+  .rep-table tfoot .ft-label { color: var(--fg-muted); }
+  .rep-table .money { font-size: 15px; }
+
+  /* person cell: avatar + name + settle hint */
+  .who-cell { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+  .who-cell .avatar { width: 34px; height: 34px; font-size: 12px; }
+  .who-cell .wc-name { font-weight: 600; }
+  .who-cell .wc-sub { display: block; font-size: 12px; color: var(--fg-subtle); font-weight: 400; }
+  .net-line { display: inline-flex; align-items: center; justify-content: flex-end; }
+  .net-line .status { white-space: nowrap; }
+  .net-line .status .money { font-size: 14px; }
+  .net-line .status .money .cur, .net-line .status .money .minor { color: inherit; opacity: 0.78; }
+
+  /* tighten the 3-column person table on small phones so it never overflows or squishes */
+  @media (max-width: 1023px) {
+    .ppl-card .rep-table th,
+    .ppl-card .rep-table td { padding-inline: var(--sp-3); }
+    .ppl-card .rep-table th:first-child,
+    .ppl-card .rep-table td:first-child { padding-left: var(--sp-4); }
+    .ppl-card .rep-table th:last-child,
+    .ppl-card .rep-table td:last-child { padding-right: var(--sp-4); }
+    .ppl-card .who-cell .avatar { width: 30px; height: 30px; }
+  }
+
+  /* focus-visible on the screen's core controls (segmented tabs + state switcher) */
+  .segmented button:focus-visible,
+  .demo-band button:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--accent-ring);
+    position: relative; z-index: 1;
+  }
+
+  /* the per-category card heading area shows the trip total as a quiet eyebrow on desktop */
+  .cat-card, .ppl-card { overflow: hidden; }
+
+  /* desktop-only column header on the chart card */
+  .chart-card-head { display: none; }
+
+  /* ============ DESKTOP ============ */
+  @media (min-width: 1024px) {
+    .demo-band { background: transparent; border: 0; padding: 0; }
+    .demo-band .t-kicker { display: none; }
+
+    .rep-summary { display: none; } /* page-head carries the title/total on desktop */
+
+    /* by-category: chart card + table card SIDE BY SIDE */
+    #panel-cat .cat-data .dash-2col.even { align-items: stretch; }
+    #panel-cat .cat-card, #panel-cat .table-card { display: flex; flex-direction: column; }
+    #panel-cat .table-card .rep-table { flex: 1; }
+
+    /* a quiet total chip in the chart card head */
+    .chart-card-head { display: flex; }
+
+    /* person table breathes wider */
+    .ppl-card .rep-table td { padding: var(--sp-4) var(--sp-6); }
+    .ppl-card .rep-table th { padding: var(--sp-2) var(--sp-6); }
+    .card-head { padding: var(--sp-6) var(--sp-6) var(--sp-3); }
+    .chart { padding: var(--sp-1) var(--sp-6) var(--sp-6); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- desktop sidebar -->
+  <aside class="side-rail">
+    <div class="rail-brand">
+      <span class="rail-glyph"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg></span>
+      <div><div class="nm">Trip Budget</div><div class="sb">кто кому должен</div></div>
+    </div>
+    <a class="rail-trip" href="trips.html" aria-label="Сменить поездку">
+      <span class="avatar sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path d="M3 20h18M7 20c0-5 2-9 5-13M12 7c2 1 4 3 5 6M12 7c-2 1-4 1-6 0M12 7c2-1 3-3 3-5"/></svg></span>
+      <span class="tn"><span class="nm">Greek Islands · 6 дней</span><span class="cur">EUR · 6 участников</span></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
+    </a>
+    <nav class="rail-nav">
+      <a href="balances.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg> Балансы</a>
+      <a href="history.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> История</a>
+      <a href="reports.html" class="active" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg> Отчёты</a>
+      <a href="trips.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Поездки</a>
+      <a class="rail-add" href="add-expense.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg> Добавить расход</a>
+    </nav>
+    <div class="rail-foot">
+      <a class="rail-acct" href="#"><span class="avatar payer sm">Ж</span><span><span class="nm" style="display:block">Женя</span><span class="sb">REDACTED-EMAIL</span></span></a>
+    </div>
+  </aside>
+
+  <!-- mobile top bar -->
+  <header class="app-header">
+    <button class="icon-btn" aria-label="Сменить поездку">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="trip-switch">
+      <span class="trip-name">Greek Islands · 6 дней</span>
+      <span class="trip-cur">EUR</span>
+    </div>
+    <button class="icon-btn" aria-label="Настройки поездки">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </header>
+
+  <main class="app-main">
+
+    <!-- desktop title + state switcher -->
+    <div class="page-head">
+      <div>
+        <h1>Отчёты</h1>
+        <div class="ph-sub">Куда ушли деньги по поездке Greek Islands · €450.20 по 3 тратам</div>
+      </div>
+      <div class="demo-band" role="group" aria-label="Состояния (демо)">
+        <button data-state="normal" class="on">Обычное</button>
+        <button data-state="empty">Пусто</button>
+        <button data-state="loading">Загрузка</button>
+        <button data-state="error">Ошибка 5xx</button>
+      </div>
+    </div>
+
+    <!-- mobile state switcher -->
+    <div class="demo-band demo-band--mobile" role="group" aria-label="Состояния (демо)">
+      <span class="t-kicker">Состояния</span>
+      <button data-state="normal" class="on">Обычное</button>
+      <button data-state="empty">Пусто</button>
+      <button data-state="loading">Загрузка</button>
+      <button data-state="error">Ошибка 5xx</button>
+    </div>
+
+    <!-- ============ NORMAL ============ -->
+    <section class="state show" id="state-normal">
+
+      <!-- mobile-only trip total summary -->
+      <div class="rep-summary">
+        <div class="t-kicker">Потрачено за поездку</div>
+        <div class="money md rep-total" aria-label="450 евро 20 центов">
+          <span class="cur">€</span>450<span class="minor">.20</span>
+        </div>
+        <div class="rep-meta">по 3 тратам · 4 записи</div>
+      </div>
+
+      <!-- segmented tab control -->
+      <div class="seg-wrap">
+        <div class="segmented" role="tablist" aria-label="Группировка отчёта">
+          <button type="button" role="tab" id="tab-cat" aria-controls="panel-cat" aria-selected="true" class="active">По категориям</button>
+          <button type="button" role="tab" id="tab-ppl" aria-controls="panel-ppl" aria-selected="false">По людям</button>
+        </div>
+      </div>
+
+      <!-- ============ CATEGORY PANEL ============ -->
+      <section class="panel" id="panel-cat" role="tabpanel" aria-labelledby="tab-cat">
+        <div class="cat-data">
+          <div class="dash-2col even">
+
+            <!-- chart card -->
+            <div class="card cat-card">
+              <div class="card-head">
+                <h2>Структура расходов</h2>
+                <span class="ch-meta chart-card-head"><span class="money" style="font-size:13px;color:var(--fg-muted)"><span class="cur">€</span>450<span class="minor">.20</span></span></span>
+              </div>
+              <div class="chart">
+                <div class="bar-row lead">
+                  <div class="bar-top">
+                    <span class="bar-label">Excursion</span>
+                    <span class="bar-amt money"><span class="cur">€</span>240<span class="minor">.00</span></span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="--v:1"></div></div>
+                  <span class="bar-meta"><b>53%</b> от расходов · 2 траты</span>
+                </div>
+                <div class="bar-row">
+                  <div class="bar-top">
+                    <span class="bar-label">Food</span>
+                    <span class="bar-amt money"><span class="cur">€</span>186<span class="minor">.40</span></span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="--v:.777"></div></div>
+                  <span class="bar-meta"><b>41%</b> от расходов · 1 трата</span>
+                </div>
+                <div class="bar-row">
+                  <div class="bar-top">
+                    <span class="bar-label">Store</span>
+                    <span class="bar-amt money"><span class="cur">€</span>23<span class="minor">.80</span></span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="--v:.099"></div></div>
+                  <span class="bar-meta"><b>5%</b> от расходов · 1 трата</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- table card -->
+            <div class="card table-card">
+              <div class="card-head">
+                <h2>Суммы по категориям</h2>
+                <span class="ch-meta">3 категории</span>
+              </div>
+              <table class="rep-table">
+                <thead>
+                  <tr><th scope="col">Категория</th><th scope="col" class="num">Сумма</th></tr>
+                </thead>
+                <tbody>
+                  <tr class="lead">
+                    <td><span class="cat-name"><span class="swatch"></span>Excursion</span></td>
+                    <td class="num money"><span class="cur">€</span>240<span class="minor">.00</span></td>
+                  </tr>
+                  <tr>
+                    <td><span class="cat-name"><span class="swatch"></span>Food</span></td>
+                    <td class="num money"><span class="cur">€</span>186<span class="minor">.40</span></td>
+                  </tr>
+                  <tr>
+                    <td><span class="cat-name"><span class="swatch"></span>Store</span></td>
+                    <td class="num money"><span class="cur">€</span>23<span class="minor">.80</span></td>
+                  </tr>
+                  <tr class="zero">
+                    <td><span class="cat-name"><span class="swatch"></span>Excursion<span class="cn-sub">бесплатный тур</span></span></td>
+                    <td class="num money settled"><span class="cur">€</span>0<span class="minor">.00</span></td>
+                  </tr>
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td class="ft-label">Всего</td>
+                    <td class="num money"><span class="cur">€</span>450<span class="minor">.20</span></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- empty view -->
+        <div class="empty card flat cat-empty" hidden>
+          <svg class="empty-art" viewBox="0 0 132 132" fill="none" stroke="var(--accent)" aria-hidden="true">
+            <rect x="22" y="74" width="20" height="34" rx="3" stroke="var(--border-strong)"/>
+            <rect x="56" y="58" width="20" height="50" rx="3" stroke="var(--border-strong)"/>
+            <rect x="90" y="42" width="20" height="66" rx="3"/>
+            <path d="M22 108h88" stroke="var(--border-strong)"/>
+            <path d="M100 30v8M96 34h8" stroke="var(--accent)"/>
+          </svg>
+          <h3>Пока считать нечего</h3>
+          <p>Добавьте первую трату — и здесь появится разбивка по категориям с честными столбиками.</p>
+          <a class="btn btn-secondary" href="add-expense.html">Добавить трату</a>
+        </div>
+      </section>
+
+      <!-- ============ PEOPLE PANEL ============ -->
+      <section class="panel" id="panel-ppl" role="tabpanel" aria-labelledby="tab-ppl" hidden>
+        <div class="ppl-data">
+          <div class="card ppl-card">
+            <div class="card-head">
+              <h2>Кто сколько внёс</h2>
+              <span class="ch-meta">3 плательщика</span>
+            </div>
+            <div class="chart">
+              <div class="bar-row lead">
+                <div class="bar-top">
+                  <span class="bar-label">Тимофей</span>
+                  <span class="bar-amt money"><span class="cur">€</span>240<span class="minor">.00</span></span>
+                </div>
+                <div class="bar-track"><div class="bar-fill" style="--v:1"></div></div>
+                <span class="bar-meta">оплатил · Catamaran excursion</span>
+              </div>
+              <div class="bar-row">
+                <div class="bar-top">
+                  <span class="bar-label">Женя</span>
+                  <span class="bar-amt money"><span class="cur">€</span>186<span class="minor">.40</span></span>
+                </div>
+                <div class="bar-track"><div class="bar-fill" style="--v:.777"></div></div>
+                <span class="bar-meta">оплатил · Dinner at Taverna Ouzeri</span>
+              </div>
+              <div class="bar-row">
+                <div class="bar-top">
+                  <span class="bar-label">Толя</span>
+                  <span class="bar-amt money"><span class="cur">€</span>23<span class="minor">.80</span></span>
+                </div>
+                <div class="bar-track"><div class="bar-fill" style="--v:.099"></div></div>
+                <span class="bar-meta">оплатил · Market run</span>
+              </div>
+            </div>
+
+            <hr class="divider">
+
+            <table class="rep-table">
+              <thead>
+                <tr><th scope="col">Плательщик</th><th scope="col" class="num">Оплатил</th><th scope="col" class="num">Чистый баланс</th></tr>
+              </thead>
+              <tbody>
+                <tr class="lead">
+                  <td>
+                    <span class="who-cell"><span class="avatar payer">Ж</span><span><span class="wc-name">Женя</span> <span class="wc-sub">вы</span></span></span>
+                  </td>
+                  <td class="num money"><span class="cur">€</span>186<span class="minor">.40</span></td>
+                  <td class="num">
+                    <span class="net-line"><span class="status credit"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 17L17 7M9 7h8v8"/></svg>+<span class="money"><span class="cur">€</span>142<span class="minor">.50</span></span></span></span>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <span class="who-cell"><span class="avatar payer">Ти</span><span><span class="wc-name">Тимофей</span> <span class="wc-sub">Юля → Тимофей</span></span></span>
+                  </td>
+                  <td class="num money"><span class="cur">€</span>240<span class="minor">.00</span></td>
+                  <td class="num">
+                    <span class="net-line"><span class="status debit"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 7L7 17M15 17H7V9"/></svg>−<span class="money"><span class="cur">€</span>24<span class="minor">.50</span></span></span></span>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <span class="who-cell"><span class="avatar payer">То</span><span><span class="wc-name">Толя</span> <span class="wc-sub">Вика → Толя</span></span></span>
+                  </td>
+                  <td class="num money"><span class="cur">€</span>23<span class="minor">.80</span></td>
+                  <td class="num">
+                    <span class="net-line"><span class="status debit"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 7L7 17M15 17H7V9"/></svg>−<span class="money"><span class="cur">€</span>118<span class="minor">.00</span></span></span></span>
+                  </td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td class="ft-label">Всего оплачено</td>
+                  <td class="num money"><span class="cur">€</span>450<span class="minor">.20</span></td>
+                  <td class="num ft-label">сходится в ноль</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p class="bar-meta" style="margin-top:var(--sp-3);padding:0 var(--sp-1);line-height:1.5;">«Оплатил» — сколько плательщик внёс из своего кармана. «Чистый баланс» — итог по балансам: плюс — ему должны, минус — должен он. Галя сводится через Женю, Вика — через Толю, Юля — через Тимофея.</p>
+        </div>
+
+        <!-- empty view -->
+        <div class="empty card flat ppl-empty" hidden>
+          <svg class="empty-art" viewBox="0 0 132 132" fill="none" stroke="var(--accent)" aria-hidden="true">
+            <circle cx="50" cy="50" r="16" stroke="var(--border-strong)"/>
+            <path d="M26 100c0-13 11-22 24-22s24 9 24 22" stroke="var(--border-strong)"/>
+            <circle cx="92" cy="58" r="12"/>
+            <path d="M74 98c0-10 8-17 18-17"/>
+            <path d="M98 28v8M94 32h8" stroke="var(--accent)"/>
+          </svg>
+          <h3>Никто пока не платил</h3>
+          <p>Как только появятся траты, увидите, кто сколько внёс и чей баланс в плюсе.</p>
+          <a class="btn btn-secondary" href="add-expense.html">Добавить трату</a>
+        </div>
+      </section>
+    </section>
+
+    <!-- ============ EMPTY (no expenses at all) ============ -->
+    <section class="state" id="state-empty">
+      <div class="empty card flat" style="max-width:520px;margin-inline:auto">
+        <svg class="empty-art" viewBox="0 0 132 132" fill="none" stroke="var(--accent)" aria-hidden="true">
+          <rect x="22" y="74" width="20" height="34" rx="3" stroke="var(--border-strong)"/>
+          <rect x="56" y="58" width="20" height="50" rx="3" stroke="var(--border-strong)"/>
+          <rect x="90" y="42" width="20" height="66" rx="3"/>
+          <path d="M22 108h88" stroke="var(--border-strong)"/>
+          <path d="M100 30v8M96 34h8" stroke="var(--accent)"/>
+        </svg>
+        <h3>Пока считать нечего</h3>
+        <p>В поездке ещё нет ни одной траты. Добавьте первый расход — и отчёт по категориям и людям соберётся сам.</p>
+        <a class="btn btn-primary" href="add-expense.html">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path d="M12 5v14M5 12h14"/></svg>
+          Добавить первую трату
+        </a>
+      </div>
+    </section>
+
+    <!-- ============ LOADING ============ -->
+    <section class="state" id="state-loading" aria-busy="true">
+      <div class="seg-wrap">
+        <div class="skeleton" style="width:100%;height:46px;border-radius:var(--r-sm)"></div>
+      </div>
+      <div class="dash-2col even">
+        <div class="card">
+          <div style="padding:var(--sp-5)">
+            <div class="skeleton" style="width:150px;height:16px;margin-bottom:var(--sp-5)"></div>
+            <div class="skeleton" style="width:100%;height:11px;margin-bottom:8px"></div>
+            <div class="skeleton" style="width:100%;height:10px;border-radius:var(--r-sm);margin-bottom:var(--sp-5)"></div>
+            <div class="skeleton" style="width:80%;height:11px;margin-bottom:8px"></div>
+            <div class="skeleton" style="width:78%;height:10px;border-radius:var(--r-sm);margin-bottom:var(--sp-5)"></div>
+            <div class="skeleton" style="width:60%;height:11px;margin-bottom:8px"></div>
+            <div class="skeleton" style="width:10%;height:10px;border-radius:var(--r-sm)"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div style="padding:var(--sp-5)">
+            <div class="skeleton" style="width:150px;height:16px;margin-bottom:var(--sp-5)"></div>
+            <div class="skeleton" style="width:100%;height:14px;margin-bottom:var(--sp-4)"></div>
+            <div class="skeleton" style="width:100%;height:14px;margin-bottom:var(--sp-4)"></div>
+            <div class="skeleton" style="width:100%;height:14px;margin-bottom:var(--sp-4)"></div>
+            <div class="skeleton" style="width:100%;height:14px"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ ERROR 5xx ============ -->
+    <section class="state" id="state-error">
+      <div class="page-narrow" style="padding-top:var(--sp-6)">
+        <div class="banner error">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:20px;height:20px"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+          <div>
+            <div style="font-weight:700;margin-bottom:2px">Не удалось собрать отчёт</div>
+            <div style="opacity:0.85">Сервер ответил ошибкой (5xx). Цифры могли не досчитаться — попробуйте обновить через минуту.</div>
+          </div>
+        </div>
+        <div style="padding-top:var(--sp-6)" class="cluster">
+          <button class="btn btn-primary" id="retryBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v4h-4"/></svg>
+            Повторить
+          </button>
+          <a class="btn btn-secondary" href="balances.html">К балансам</a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- mobile bottom tabs -->
+  <nav class="bottom-nav">
+    <a href="balances.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg>
+      <span>Балансы</span>
+    </a>
+    <a href="history.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>История</span>
+    </a>
+    <a href="add-expense.html">
+      <span class="fab-plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg></span>
+    </a>
+    <a href="reports.html" class="active" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg>
+      <span>Отчёты</span>
+    </a>
+    <a href="trips.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>Поездки</span>
+    </a>
+  </nav>
+
+</div>
+
+<style>
+  /* show the right state switcher per breakpoint */
+  .page-head .demo-band { display: flex; }
+  .demo-band--mobile { display: flex; }
+  @media (min-width: 1024px) { .demo-band--mobile { display: none; } }
+  @media (max-width: 1023px) { .page-head .demo-band { display: none; } }
+</style>
+
+<script>
+  (function () {
+    /* ---- demo state switcher (loading / empty / normal / error) ---- */
+    var states = {
+      normal: document.getElementById('state-normal'),
+      empty: document.getElementById('state-empty'),
+      loading: document.getElementById('state-loading'),
+      error: document.getElementById('state-error')
+    };
+    function showState(name) {
+      Object.keys(states).forEach(function (k) { states[k].classList.toggle('show', k === name); });
+      document.querySelectorAll('.demo-band button').forEach(function (b) {
+        b.classList.toggle('on', b.dataset.state === name);
+      });
+    }
+    document.querySelectorAll('.demo-band').forEach(function (band) {
+      band.addEventListener('click', function (e) {
+        var btn = e.target.closest('button[data-state]');
+        if (btn) showState(btn.dataset.state);
+      });
+    });
+
+    /* ---- retry button in the error state just returns to normal ---- */
+    var retry = document.getElementById('retryBtn');
+    if (retry) retry.addEventListener('click', function () { showState('normal'); });
+
+    /* ---- segmented tabs: По категориям / По людям ---- */
+    var tabCat = document.getElementById('tab-cat');
+    var tabPpl = document.getElementById('tab-ppl');
+    var panelCat = document.getElementById('panel-cat');
+    var panelPpl = document.getElementById('panel-ppl');
+
+    function selectTab(which) {
+      var catActive = which === 'cat';
+      tabCat.classList.toggle('active', catActive);
+      tabPpl.classList.toggle('active', !catActive);
+      tabCat.setAttribute('aria-selected', catActive ? 'true' : 'false');
+      tabPpl.setAttribute('aria-selected', !catActive ? 'true' : 'false');
+      panelCat.hidden = !catActive;
+      panelPpl.hidden = catActive;
+    }
+    tabCat.addEventListener('click', function () { selectTab('cat'); });
+    tabPpl.addEventListener('click', function () { selectTab('ppl'); });
+
+    /* ---- deep links: ?state=… and ?tab=… ---- */
+    var params = new URLSearchParams(location.search);
+    var s = params.get('state');
+    if (s && states[s]) showState(s);
+    var t = params.get('tab');
+    if (t === 'ppl' || t === 'cat') selectTab(t);
+  })();
+</script>
+</body>
+</html>

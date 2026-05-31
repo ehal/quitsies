@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Состояния системы · Greek Islands</title>
+<link rel="stylesheet" href="design-system.css">
+<style>
+  /* states.html — system-states gallery (a review/spec surface).
+     Composes design-system.css; only screen-specific layout lives here. */
+
+  /* gallery shell — stacked on mobile, responsive grid on desktop */
+  .states-grid { display: flex; flex-direction: column; gap: var(--sp-6); }
+
+  /* one labeled demo card = label band + framed mini-mockup */
+  .demo { display: flex; flex-direction: column; }
+  .demo-label {
+    display: flex; align-items: baseline; gap: var(--sp-2);
+    margin-bottom: var(--sp-3);
+  }
+  .demo-label .num {
+    font-size: 12px; font-weight: 800; color: var(--accent);
+    font-variant-numeric: tabular-nums lining-nums;
+    min-width: 20px; line-height: 1.3;
+  }
+  .demo-label .cap { display: block; min-width: 0; }
+  .demo-label .cap .t-heading { font-size: 17px; }
+
+  /* framed "device viewport" so each card reads as a self-contained mockup */
+  .frame {
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    box-shadow: var(--e1);
+    overflow: hidden;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .frame-strip {
+    display: flex; align-items: center; gap: 6px;
+    padding: 8px var(--sp-3);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-sunken);
+  }
+  .frame-strip .dot3 { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); }
+  .frame-strip .lbl {
+    margin-left: auto; font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+    color: var(--fg-subtle); text-transform: uppercase;
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+  .frame-body { padding: var(--sp-4); flex: 1; }
+
+  /* skeleton rows mimic balance edge rows */
+  .sk-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) 0; }
+  .sk-row + .sk-row { border-top: 1px solid var(--border); }
+  .sk-av { width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; }
+  .sk-lines { flex: 1; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+  .sk-amt { width: 64px; height: 16px; flex-shrink: 0; }
+
+  /* warm spot illustration tint (empty state) */
+  .spot { color: var(--accent); }
+  .spot .warm { color: var(--debit); }
+
+  /* all-settled medallion — calm grey, never an error/success colour */
+  .settled-mark {
+    width: 72px; height: 72px; margin: 0 auto var(--sp-4);
+    border-radius: 50%;
+    display: grid; place-items: center;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    color: var(--fg-subtle);
+  }
+  .settled-mark svg { width: 30px; height: 30px; }
+
+  /* session-expired lock/clock badge */
+  .lockwrap { display: flex; align-items: flex-start; gap: var(--sp-3); }
+  .lockbadge {
+    width: 44px; height: 44px; border-radius: var(--r-md);
+    background: var(--surface-sunken); color: var(--fg-muted);
+    border: 1px solid var(--border);
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+  .redirect-note {
+    display: flex; align-items: center; gap: 6px;
+    margin-top: var(--sp-3); font-size: 12px; font-weight: 600; color: var(--fg-subtle);
+  }
+  .redirect-note svg { width: 14px; height: 14px; flex-shrink: 0; }
+
+  /* statically stacked toasts (laid in the card, not fixed) */
+  .toast-stack { display: flex; flex-direction: column; gap: var(--sp-2); }
+  .toast-stack .toast {
+    position: static; transform: none; left: auto; bottom: auto;
+    width: 100%; animation: none; box-shadow: var(--e2);
+  }
+  .toast .t-ico { width: 18px; height: 18px; flex-shrink: 0; }
+  .toast .t-ico.del { color: var(--bg); opacity: 0.7; }
+  .toast .t-grow { flex: 1; min-width: 0; }
+  .toast .undo {
+    color: var(--bg); opacity: 0.7; font-weight: 700; font-size: 13px;
+    background: none; border: 0; cursor: pointer; padding: 6px 4px; min-height: 44px;
+  }
+  .toast .undo { border-radius: var(--r-sm); }
+  .toast .undo:hover { opacity: 1; }
+  .toast .undo:focus-visible { outline: none; opacity: 1; box-shadow: 0 0 0 2px var(--fg), 0 0 0 4px var(--bg); }
+  .toast .money.mini-amt { font-size: 13px; color: var(--bg); }
+  .toast .money.mini-amt .cur, .toast .money.mini-amt .minor { color: var(--bg); opacity: 0.7; }
+
+  /* retryable error banner internals */
+  .banner svg { width: 18px; height: 18px; flex-shrink: 0; margin-top: 1px; }
+  .banner .b-body { flex: 1; min-width: 0; }
+  .banner .b-title { font-weight: 700; margin-bottom: 2px; }
+  .banner .b-text { font-size: 13px; line-height: 1.45; opacity: 0.88; }
+  .banner .b-actions { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); flex-wrap: wrap; }
+
+  .mini-amt { font-size: 13px; }
+
+  /* ============ DESKTOP (>=1024px) ============ */
+  @media (min-width: 1024px) {
+    /* responsive gallery grid — labeled cards, never a stretched column */
+    .states-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: var(--sp-6);
+      align-items: stretch;
+    }
+    .demo-label .cap .t-heading { font-size: 18px; }
+    /* the toast card spans full width so the stack reads at full breadth */
+    .demo.span-2 { grid-column: 1 / -1; }
+    .demo.span-2 .frame-body { padding: var(--sp-5) var(--sp-6); }
+    .demo.span-2 .toast-stack {
+      display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2) var(--sp-4);
+    }
+    .demo.span-2 .live-row { margin-top: var(--sp-4); display: flex; justify-content: flex-end; }
+    .demo.span-2 .live-row .btn { width: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- desktop sidebar (showcase gallery — no product nav item is active) -->
+  <aside class="side-rail">
+    <div class="rail-brand">
+      <span class="rail-glyph"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg></span>
+      <div><div class="nm">Trip Budget</div><div class="sb">кто кому должен</div></div>
+    </div>
+    <a class="rail-trip" href="trips.html" aria-label="Сменить поездку">
+      <span class="avatar sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path d="M3 20h18M7 20c0-5 2-9 5-13M12 7c2 1 4 3 5 6M12 7c-2 1-4 1-6 0M12 7c2-1 3-3 3-5"/></svg></span>
+      <span class="tn"><span class="nm">Greek Islands · 6 дней</span><span class="cur">EUR · 6 участников</span></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
+    </a>
+    <nav class="rail-nav">
+      <a href="balances.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg> Балансы</a>
+      <a href="history.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> История</a>
+      <a href="reports.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg> Отчёты</a>
+      <a href="trips.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Поездки</a>
+      <a class="rail-add" href="add-expense.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg> Добавить расход</a>
+    </nav>
+    <div class="rail-foot">
+      <a class="rail-acct" href="#"><span class="avatar payer sm">Ж</span><span><span class="nm" style="display:block">Женя</span><span class="sb">REDACTED-EMAIL</span></span></a>
+    </div>
+  </aside>
+
+  <!-- mobile top bar -->
+  <header class="app-header">
+    <button class="icon-btn" aria-label="Назад">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="trip-switch">
+      <span class="trip-name">Состояния системы</span>
+    </div>
+    <span style="width:44px" aria-hidden="true"></span>
+  </header>
+
+  <main class="app-main">
+
+    <!-- desktop-only page title block -->
+    <div class="page-head">
+      <div>
+        <h1>Состояния системы</h1>
+        <div class="ph-sub">Сквозные состояния в языке приложения — загрузка, пусто, ошибки, тосты</div>
+      </div>
+    </div>
+
+    <div class="page-wide">
+      <div class="states-grid">
+
+        <!-- 1 · LOADING -->
+        <section class="demo">
+          <div class="demo-label">
+            <span class="num">01</span>
+            <div class="cap">
+              <div class="t-heading">Загрузка</div>
+              <div class="t-caption">Скелетон строк баланса. Мерцание, без чисел — пользователь ждёт, не «пусто».</div>
+            </div>
+          </div>
+          <div class="frame" aria-busy="true">
+            <div class="frame-strip"><span class="dot3"></span><span class="dot3"></span><span class="dot3"></span><span class="lbl">loading</span></div>
+            <div class="frame-body">
+              <div class="sk-row">
+                <div class="skeleton sk-av"></div>
+                <div class="sk-lines"><div class="skeleton" style="width:58%;height:14px"></div><div class="skeleton" style="width:38%;height:11px"></div></div>
+                <div class="skeleton sk-amt"></div>
+              </div>
+              <div class="sk-row">
+                <div class="skeleton sk-av"></div>
+                <div class="sk-lines"><div class="skeleton" style="width:46%;height:14px"></div><div class="skeleton" style="width:30%;height:11px"></div></div>
+                <div class="skeleton sk-amt"></div>
+              </div>
+              <div class="sk-row">
+                <div class="skeleton sk-av"></div>
+                <div class="sk-lines"><div class="skeleton" style="width:64%;height:14px"></div><div class="skeleton" style="width:42%;height:11px"></div></div>
+                <div class="skeleton sk-amt"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2 · EMPTY -->
+        <section class="demo">
+          <div class="demo-label">
+            <span class="num">02</span>
+            <div class="cap">
+              <div class="t-heading">Пусто</div>
+              <div class="t-caption">Тёплая иллюстрация и понятное действие. Не ошибка — приглашение начать.</div>
+            </div>
+          </div>
+          <div class="frame">
+            <div class="frame-strip"><span class="dot3"></span><span class="dot3"></span><span class="dot3"></span><span class="lbl">empty</span></div>
+            <div class="frame-body">
+              <div class="empty" style="padding:var(--sp-8) var(--sp-4)">
+                <svg class="empty-art spot" viewBox="0 0 132 132" fill="none" stroke="currentColor" aria-hidden="true">
+                  <circle cx="66" cy="66" r="50" stroke-width="1.5" opacity="0.35"/>
+                  <path d="M44 84l14-30 12 18 9-13 9 25" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <circle class="warm" cx="86" cy="46" r="8" stroke-width="2"/>
+                  <path d="M40 96h52" stroke-width="2" stroke-linecap="round" opacity="0.4"/>
+                </svg>
+                <h3>Пока нет трат</h3>
+                <p>Добавьте первую трату — кто заплатил и кто участвовал, остальное посчитаем сами.</p>
+                <a class="btn btn-primary" href="add-expense.html">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:20px;height:20px"><path d="M12 5v14M5 12h14"/></svg>
+                  Добавить трату
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3 · ALL SETTLED -->
+        <section class="demo">
+          <div class="demo-label">
+            <span class="num">03</span>
+            <div class="cap">
+              <div class="t-heading">Все рассчитались</div>
+              <div class="t-caption">Спокойное решённое состояние. Серый, не зелёный. И это не €0.00.</div>
+            </div>
+          </div>
+          <div class="frame">
+            <div class="frame-strip"><span class="dot3"></span><span class="dot3"></span><span class="dot3"></span><span class="lbl">all settled</span></div>
+            <div class="frame-body" style="text-align:center;padding:var(--sp-8) var(--sp-4)">
+              <div class="settled-mark">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 6L9 17l-5-5"/></svg>
+              </div>
+              <div class="t-title" style="margin-bottom:6px">Никто никому не должен</div>
+              <p class="t-caption" style="max-width:30ch;margin:0 auto var(--sp-4)">Все долги по поездке закрыты. Переводы между Женей, Толей и Тимофеем сведены.</p>
+              <span class="status settled">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 6L9 17l-5-5"/></svg>
+                Баланс сведён
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4 · ERROR retryable (network / 5xx) -->
+        <section class="demo">
+          <div class="demo-label">
+            <span class="num">04</span>
+            <div class="cap">
+              <div class="t-heading">Ошибка сети</div>
+              <div class="t-caption">5xx / нет соединения. Восстановимо — даём «Повторить».</div>
+            </div>
+          </div>
+          <div class="frame">
+            <div class="frame-strip"><span class="dot3"></span><span class="dot3"></span><span class="dot3"></span><span class="lbl">network · 503</span></div>
+            <div class="frame-body">
+              <div class="banner error" role="alert">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+                <div class="b-body">
+                  <div class="b-title">Не удалось загрузить баланс</div>
+                  <div class="b-text">Сервер не ответил (503). Проверьте соединение и попробуйте ещё раз.</div>
+                  <div class="b-actions">
+                    <button class="btn btn-secondary btn-sm" id="retryBtn" type="button">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                      Повторить
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5 · 403 NO ACCESS -->
+        <section class="demo">
+          <div class="demo-label">
+            <span class="num">05</span>
+            <div class="cap">
+              <div class="t-heading">Нет доступа · 403</div>
+              <div class="t-caption">Не ошибка сети — отказ в правах. Дорога назад, без «Повторить».</div>
+            </div>
+          </div>
+          <div class="frame">
+            <div class="frame-strip"><span class="dot3"></span><span class="dot3"></span><span class="dot3"></span><span class="lbl">forbidden · 403</span></div>
+            <div class="frame-body">
+              <div class="banner error" role="alert">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+                <div class="b-body">
+                  <div class="b-title">Нет доступа к этой поездке</div>
+                  <div class="b-text">Попросите участника-плательщика выслать приглашение в «Greek Islands».</div>
+                  <div class="b-actions">
+                    <a class="btn btn-secondary btn-sm" href="trips.html">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path d="M15 18l-6-6 6-6"/></svg>
+                      К списку поездок
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6 · SESSION EXPIRED -> redirect to login -->
+        <section class="demo">
+          <div class="demo-label">
+            <span class="num">06</span>
+            <div class="cap">
+              <div class="t-heading">Сессия истекла</div>
+              <div class="t-caption">Не баннер ошибки — спокойная карточка с входом заново.</div>
+            </div>
+          </div>
+          <div class="frame">
+            <div class="frame-strip"><span class="dot3"></span><span class="dot3"></span><span class="dot3"></span><span class="lbl">session · 401</span></div>
+            <div class="frame-body">
+              <div class="card flat" style="border:1px solid var(--border);padding:var(--sp-4)">
+                <div class="lockwrap" style="margin-bottom:var(--sp-4)">
+                  <span class="lockbadge">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:22px;height:22px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                  </span>
+                  <div>
+                    <div style="font-weight:700">Время сессии вышло</div>
+                    <div class="t-caption">Мы вышли из аккаунта, чтобы сохранить данные поездки в безопасности.</div>
+                  </div>
+                </div>
+                <a class="btn btn-primary btn-block" href="login.html">Войти заново</a>
+                <div class="redirect-note" id="redirectNote">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                  <span>Переход на вход через <span id="redirectSec">5</span> с</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7 · SUCCESS TOASTS (spans full width on desktop) -->
+        <section class="demo span-2">
+          <div class="demo-label">
+            <span class="num">07</span>
+            <div class="cap">
+              <div class="t-heading">Тосты успеха</div>
+              <div class="t-caption">Создано · изменено · удалено · рассчитано. Статичный стек + живой пример.</div>
+            </div>
+          </div>
+          <div class="frame">
+            <div class="frame-strip"><span class="dot3"></span><span class="dot3"></span><span class="dot3"></span><span class="lbl">toast.success</span></div>
+            <div class="frame-body">
+              <div class="toast-stack">
+                <div class="toast success">
+                  <svg class="t-ico dot" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 6L9 17l-5-5"/></svg>
+                  <span class="t-grow">Трата «Catamaran excursion» добавлена</span>
+                  <span class="money mini-amt"><span class="cur">€</span>240<span class="minor">.00</span></span>
+                </div>
+                <div class="toast success">
+                  <svg class="t-ico dot" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+                  <span class="t-grow">«Dinner at Taverna Ouzeri» изменена</span>
+                </div>
+                <div class="toast success">
+                  <svg class="t-ico del" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+                  <span class="t-grow">«Free walking tour» удалена</span>
+                  <button class="undo" type="button">Отменить</button>
+                </div>
+                <div class="toast success">
+                  <svg class="t-ico dot" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg>
+                  <span class="t-grow">Толя → Женя рассчитались</span>
+                  <span class="money mini-amt"><span class="cur">€</span>50<span class="minor">.00</span></span>
+                </div>
+              </div>
+              <div class="live-row">
+                <button class="btn btn-secondary btn-block" id="liveToastBtn" type="button">Показать живой тост</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </div>
+
+  </main>
+
+  <!-- mobile bottom tabs (no item active — this is a meta/showcase surface) -->
+  <nav class="bottom-nav">
+    <a href="balances.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/></svg>
+      <span>Балансы</span>
+    </a>
+    <a href="history.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>История</span>
+    </a>
+    <a href="add-expense.html">
+      <span class="fab-plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg></span>
+    </a>
+    <a href="reports.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"/></svg>
+      <span>Отчёты</span>
+    </a>
+    <a href="trips.html">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>Поездки</span>
+    </a>
+  </nav>
+
+</div>
+
+<script>
+  (function () {
+    // 04 — retry: brief working affordance, then return (client does no real fetch)
+    var retry = document.getElementById('retryBtn');
+    if (retry) {
+      retry.addEventListener('click', function () {
+        if (retry.dataset.busy) return;
+        retry.dataset.busy = '1';
+        var label = retry.innerHTML;
+        retry.disabled = true;
+        retry.innerHTML = 'Повторяем…';
+        setTimeout(function () {
+          retry.disabled = false;
+          retry.innerHTML = label;
+          delete retry.dataset.busy;
+        }, 1100);
+      });
+    }
+
+    // 06 — session expired: visualise the redirect countdown (demo only, no navigation)
+    var note = document.getElementById('redirectNote');
+    var secEl = document.getElementById('redirectSec');
+    if (note && secEl) {
+      var left = 5;
+      setInterval(function () {
+        left = left <= 1 ? 5 : left - 1;
+        secEl.textContent = left;
+      }, 1000);
+    }
+
+    // 07 — live success toast (real, fixed-position, auto-dismiss)
+    var live = document.getElementById('liveToastBtn');
+    if (live) {
+      live.addEventListener('click', function () {
+        var existing = document.querySelector('.toast.is-live');
+        if (existing) existing.remove();
+        var t = document.createElement('div');
+        t.className = 'toast success is-live';
+        t.setAttribute('role', 'status');
+        t.innerHTML = '<svg class="t-ico dot" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px">'
+          + '<path d="M20 6L9 17l-5-5"/></svg>'
+          + '<span class="t-grow">Изменения сохранены</span>';
+        document.body.appendChild(t);
+        setTimeout(function () { t.style.transition = 'opacity 200ms'; t.style.opacity = '0'; }, 2400);
+        setTimeout(function () { t.remove(); }, 2700);
+      });
+    }
+
+    // 07 — undo on the static delete toast (demo affordance)
+    document.querySelectorAll('.toast .undo').forEach(function (u) {
+      u.addEventListener('click', function () {
+        u.textContent = 'Возвращено';
+        u.disabled = true;
+        u.style.opacity = '1';
+      });
+    });
+  })();
+</script>
+</body>
+</html>
