@@ -30,7 +30,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 3: Expense Service Layer & REST API** - ORM⇄engine service layer, guided expense entry, recomputed balances, history, soft-delete, reports (completed 2026-05-31)
 - [x] **Phase 4: Receipt Photo Upload** - Optional auth-gated receipt attachment per expense (completed 2026-05-31)
 - [x] **Phase 5: Responsive React Web App** - First user-facing surface built on Open Design tokens; guided entry, history, balances, reports (completed 2026-05-31)
-- [ ] **Phase 6: Close v1 gaps: expense-detail enrichment (HIST-02/RCPT-02) + categories endpoint (EXP-01/03)** - in-scope v1 requirements the milestone audit flagged partial
+- [x] **Phase 6: Close v1 gaps: expense-detail enrichment (HIST-02/RCPT-02) + categories endpoint (EXP-01/03)** - in-scope v1 requirements the milestone audit flagged partial (completed 2026-05-31)
 
 ## Phase Details
 
@@ -217,7 +217,7 @@ Plans:
 
 **Wave 4** *(blocked on all code — docs match reality)*
 
-- [ ] 06-05-PLAN.md — Reconcile REQUIREMENTS.md traceability (HIST-02/RCPT-02/EXP-01/EXP-03 closed/hardened in Phase 6; MEMBER-02 stays `[~]`)
+- [x] 06-05-PLAN.md — Reconcile REQUIREMENTS.md traceability (HIST-02/RCPT-02/EXP-01/EXP-03 closed/hardened in Phase 6; MEMBER-02 stays `[~]`)
 
 ## Progress
 
@@ -231,7 +231,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
 | 5. Responsive React Web App | 12/12 | Complete    | 2026-05-31 |
-| 6. Close v1 gaps (HIST-02/RCPT-02, EXP-01/03) | 4/5 | In Progress|  |
+| 6. Close v1 gaps (HIST-02/RCPT-02, EXP-01/03) | 5/5 | Complete   | 2026-05-31 |
 
 ---
 *Roadmap created: 2026-05-30*

@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-last_updated: "2026-05-31T20:58:04.218Z"
+status: verifying
+last_updated: "2026-05-31T21:04:29.660Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 6
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 33
-  completed_plans: 33
-  percent: 83
+  completed_plans: 34
+  percent: 100
 ---
 
 # Project State
@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 
 Phase: 6 (Close v1 gaps: expense-detail enrichment (HIST-02/RCPT-02) + categories endpoint (EXP-01/03)) — EXECUTING
 Plan: 5 of 5
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-05-31
 
 Progress: [██████████] 100%
@@ -85,6 +85,7 @@ Progress: [██████████] 100%
 | Phase 06 P06-03 | 13min | 2 tasks tasks | 4 files files |
 | Phase 06 P06-02 | 21min | 2 tasks | 2 files |
 | Phase 06 P06-04 | 15min | 3 tasks tasks | 11 files files |
+| Phase 06 P06-05 | 4min | 1 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -173,6 +174,8 @@ Recent decisions affecting current work:
 - [Phase ?]: [06-02]: ReceiptReadSerializer imported at MODULE scope into services.py (not function-local) — serializers.py provably imports only django/drf/apps.trips.models/domain.errors/.models and models.py imports neither, so no import cycle exists; the receipt sub-object is the FULL ReceiptRead shape (RESEARCH Open-Q1) matching the frontend ReceiptRead zod + ReceiptPanel verbatim (zero adapter), not minimal {id,url}. Test uses all-eat-AND-all-drink so the 6.00 alcohol line is a VALID split (ALCOHOL_REQUIRES_DRINKER) yielding clean food 24.00/alcohol 6.00.
 - [Phase 06-04]: Frontend reconcile parses GET /api/expenses/:id/ through a dedicated ExpenseDetail zod schema at getExpense (required enriched fields, money z.string()); Pitfall-1 fixed page-side — ExpenseDetailPage derives ate/drank from stored participation flags (never shares) + paid from payment rows, composing one SharesBreakdown so SharesTable's interface is unchanged; receipt threads with zero adapter (full ReceiptRead).
 - [Phase 06-04]: Real category names everywhere via a live listCategories(tripId) query (distinct queryKeys.categories key): AUTHORITATIVE for AddExpensePage slug->id resolution (multi-trip 400 fixed) and the id->name map in ExpenseDetailPage/HistoryPage. SEEDED_CATEGORY_IDS retained ONLY as the loading-state fallback (removing it re-introduces a reseed race that seeds categoryId=undefined -> 400).
+- [Phase 06-05]: REQUIREMENTS traceability reconciled by ANNOTATION not re-map — HIST-02/RCPT-02 closed-in-Phase-6, EXP-01/EXP-03 hardened-in-Phase-6; the 40-total/40-mapped/0-unmapped coverage math left byte-unchanged (Phase 6 added zero requirements).
+- [Phase 06-05]: MEMBER-02 kept [~] Partial in checklist and traceability — invite-registered-users is a consented invite/link-token backlog cut (post-CR-03), not delivered in Phase 6; not silently flipped.
 
 ### Pending Todos
 
@@ -199,6 +202,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T20:57:50.535Z
-Stopped at: Completed 06-04-PLAN.md (frontend detail/category reconcile — HIST-02/RCPT-02/EXP-01/EXP-03)
+Last session: 2026-05-31T21:04:29.645Z
+Stopped at: Completed 06-05-PLAN.md (REQUIREMENTS traceability reconciliation — Phase 6 gap closure docs leg)
 Resume file: None
