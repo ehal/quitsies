@@ -231,7 +231,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
 | 5. Responsive React Web App | 12/12 | Complete    | 2026-05-31 |
-| 6. Close v1 gaps (HIST-02/RCPT-02, EXP-01/03) | 5/5 | Complete   | 2026-05-31 |
+| 6. Close v1 gaps (HIST-02/RCPT-02, EXP-01/03) | 5/5 | Complete    | 2026-05-31 |
 
 ---
 *Roadmap created: 2026-05-30*
