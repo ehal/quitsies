@@ -174,3 +174,150 @@ def test_overlay_from_snapshot_rejects_duplicate_person():
     with pytest.raises(DomainValidationError) as exc_info:
         services._overlay_from_snapshot(snapshot)
     assert exc_info.value.code == OVERLAY_DUPLICATE_PERSON
+
+
+# --------------------------------------------------------------------------- #
+# Task 2: edit (audited) + soft-delete reopens pair + re-disable/restore guards
+# --------------------------------------------------------------------------- #
+def _create_simple_expense(owner, trip, category, eaters, payer, total="30.00"):
+    """Helper: create an expense split equally over ``eaters``, paid wholly by ``payer``."""
+    return services.create_expense(
+        trip=trip,
+        actor=owner,
+        category=category,
+        date="2026-05-31",
+        total=Decimal(total),
+        participations=[_participation(p) for p in eaters],
+        alcohol=[],
+        payments=[_payment(payer, total)],
+    )
+
+
+def test_edit_audited_recaptures_snapshot_and_reflects_new_numbers():
+    """CC-26: edit_expense updates the expense + replaces child rows in one atomic txn, writes
+    an edit audit (before/after), re-captures the overlay snapshot, and the next
+    compute_trip_balances reflects the new numbers."""
+    owner, trip, category, people = _trip_with_people(n_people=3)
+    a, b, c = people
+    _create_simple_expense(owner, trip, category, [a, b, c], a, total="30.00")
+    expense = Expense.objects.get(trip=trip)
+
+    # Edit: change total to 60.00, paid by b now, split over a+b only.
+    services.edit_expense(
+        expense=expense,
+        actor=owner,
+        reason="fix total and payer",
+        category=category,
+        date="2026-05-31",
+        total=Decimal("60.00"),
+        participations=[_participation(a), _participation(b)],
+        alcohol=[],
+        payments=[_payment(b, "60.00")],
+    )
+
+    expense.refresh_from_db()
+    assert expense.total == Decimal("60.00")
+    # Child rows replaced: 2 participations now, 1 payment by b.
+    assert Participation.objects.filter(expense=expense).count() == 2
+    payment = Payment.objects.get(expense=expense)
+    assert payment.payer_id == b.id and payment.amount == Decimal("60.00")
+    # An edit audit (before/after) was written.
+    assert AuditLogEntry.objects.filter(
+        target_type="expenses.expense", target_id=expense.id, action="edit"
+    ).exists()
+
+    # Balances reflect the new numbers: b paid 60, a+b owe 30 each -> a owes b 30.
+    balances = services.compute_trip_balances(trip)
+    edges = balances["edges"]
+    assert len(edges) == 1
+    assert edges[0] == {"debtor": a.id, "creditor": b.id, "amount": "30.00"}
+
+
+def test_edit_blank_reason_rejected():
+    """A blank reason on edit raises AUDIT_ACTOR_REASON_REQUIRED (edit is accountable)."""
+    owner, trip, category, people = _trip_with_people(n_people=2)
+    a, b = people
+    _create_simple_expense(owner, trip, category, [a, b], a, total="20.00")
+    expense = Expense.objects.get(trip=trip)
+
+    with pytest.raises(DomainValidationError) as exc_info:
+        services.edit_expense(
+            expense=expense,
+            actor=owner,
+            reason="   ",  # blank
+            category=category,
+            date="2026-05-31",
+            total=Decimal("20.00"),
+            participations=[_participation(a), _participation(b)],
+            alcohol=[],
+            payments=[_payment(a, "20.00")],
+        )
+    assert exc_info.value.code == "AUDIT_ACTOR_REASON_REQUIRED"
+
+
+def test_softdelete_reopens_pair():
+    """CC-25/CC-67: disabling one leg drops it from balances (contributes 0) and re-opens the
+    previously-netted pair. The disabled expense stays in all_objects (flagged) but is absent
+    from objects."""
+    owner, trip, category, people = _trip_with_people(n_people=2)
+    a, b = people
+
+    # Expense 1: a pays 20 for a+b -> b owes a 10.
+    _create_simple_expense(owner, trip, category, [a, b], a, total="20.00")
+    # Expense 2: b pays 20 for a+b -> a owes b 10. Net: the pair cancels (no edge).
+    _create_simple_expense(owner, trip, category, [a, b], b, total="20.00")
+
+    netted = services.compute_trip_balances(trip)
+    assert netted["edges"] == []  # the two legs cancel
+
+    # Disable expense 2 (b's leg). The pair re-opens: b owes a 10.
+    leg2 = Expense.objects.filter(trip=trip).order_by("id").last()
+    services.disable_expense(expense=leg2, actor=owner, reason="duplicate")
+
+    reopened = services.compute_trip_balances(trip)
+    assert reopened["edges"] == [{"debtor": b.id, "creditor": a.id, "amount": "10.00"}]
+
+    # The disabled expense is hidden from the active manager but visible via all_objects.
+    assert not Expense.objects.filter(id=leg2.id).exists()
+    assert Expense.all_objects.filter(id=leg2.id).exists()
+    assert Expense.all_objects.get(id=leg2.id).status == Expense.Status.DISABLED
+
+
+def test_re_disable_guarded():
+    """CC-71: disabling an already-disabled expense raises ALREADY_DISABLED (view maps to 409);
+    disable() itself does not guard — the service does."""
+    owner, trip, category, people = _trip_with_people(n_people=2)
+    a, b = people
+    _create_simple_expense(owner, trip, category, [a, b], a, total="20.00")
+    expense = Expense.objects.get(trip=trip)
+
+    services.disable_expense(expense=expense, actor=owner, reason="first")
+    expense.refresh_from_db()
+    with pytest.raises(DomainValidationError) as exc_info:
+        services.disable_expense(expense=expense, actor=owner, reason="again")
+    assert exc_info.value.code == "ALREADY_DISABLED"
+
+
+def test_restore_reenables_with_enable_audit():
+    """restore_expense flips a disabled expense back to active + writes an action="enable"
+    audit; restoring an already-active expense is a guarded no-op (NOT_DISABLED)."""
+    owner, trip, category, people = _trip_with_people(n_people=2)
+    a, b = people
+    _create_simple_expense(owner, trip, category, [a, b], a, total="20.00")
+    expense = Expense.objects.get(trip=trip)
+
+    services.disable_expense(expense=expense, actor=owner, reason="oops")
+    expense.refresh_from_db()
+
+    services.restore_expense(expense=expense, actor=owner, reason="restore it")
+    expense.refresh_from_db()
+    assert expense.status == Expense.Status.ACTIVE
+    assert Expense.objects.filter(id=expense.id).exists()  # back in the active manager
+    assert AuditLogEntry.objects.filter(
+        target_type="expenses.expense", target_id=expense.id, action="enable"
+    ).exists()
+
+    # Restoring an already-active expense is a guarded no-op.
+    with pytest.raises(DomainValidationError) as exc_info:
+        services.restore_expense(expense=expense, actor=owner, reason="again")
+    assert exc_info.value.code == "NOT_DISABLED"

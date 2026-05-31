@@ -26,7 +26,7 @@ everywhere else under ``apps.expenses.*``.
 
 from django.db import transaction
 
-from apps.audit.services import serialize_snapshot, write_audit
+from apps.audit.services import disable, serialize_snapshot, write_audit
 from domain import (
     AlcoholLineInput,
     AlcoholMode,
@@ -314,6 +314,133 @@ def create_expense(
         return replay
 
     return _serialize_expense_result(expense)
+
+
+# --------------------------------------------------------------------------- #
+# Edit (audited = version history) + soft-delete + restore (EXP-04 / AUDIT-01/02).
+# --------------------------------------------------------------------------- #
+@transaction.atomic
+def edit_expense(
+    *, expense, actor, reason, category, date, total, participations, alcohol, payments
+):
+    """In-place update of an expense + its child rows in one atomic txn, audited before/after.
+
+    The audit log IS the version history (CC-26 — no append-only expense versioning):
+
+    1. capture ``before`` snapshot;
+    2. update parent fields + RE-CAPTURE the overlay snapshot (the edit reflects the overlay
+       as-of the edit — CONTEXT);
+    3. delete-and-recreate the child rows (children are detail rows, not independently audited —
+       the parent before/after IS the version record);
+    4. re-validate via the engine (a rejection rolls back the whole edit);
+    5. write the ``action="edit"`` audit (accountable -> actor + non-blank reason required, else
+       ``AUDIT_ACTOR_REASON_REQUIRED`` from ``write_audit``);
+    6. return the standard ``{expense, breakdown, balances}`` shape.
+
+    Raises:
+        DomainValidationError: ``AUDIT_ACTOR_REASON_REQUIRED`` on a blank reason; or propagated
+            from the engine on invalid arithmetic.
+    """
+    before = serialize_snapshot(expense)
+
+    # 2. Update parent + re-capture the overlay AS-OF the edit.
+    expense.category = category
+    expense.date = date
+    expense.total = total
+    expense.overlay_snapshot = _capture_overlay_snapshot(expense.trip)
+    expense.save(update_fields=["category", "date", "total", "overlay_snapshot"])
+
+    # 3. Hard-replace child rows (the parent audit before/after is the version history).
+    expense.payments.all().delete()
+    expense.participations.all().delete()
+    expense.alcohol_lines.all().delete()
+    for pay in payments:
+        Payment.objects.create(
+            expense=expense, trip=expense.trip, payer_id=pay["payer"], amount=pay["amount"]
+        )
+    for part in participations:
+        Participation.objects.create(
+            expense=expense,
+            trip=expense.trip,
+            person_id=part["person"],
+            ate=part.get("ate", True),
+            drank=part.get("drank", False),
+        )
+    for line in alcohol:
+        AlcoholLine.objects.create(
+            expense=expense,
+            trip=expense.trip,
+            kind=line["kind"],
+            unit_price=line["unit_price"],
+            qty=line["qty"],
+        )
+
+    # 4. Re-validate via the engine (rejections roll back the edit).
+    exponent = _exponent_for(expense.trip)
+    e = _build_expense_input(expense, exponent)
+    compute_expense_breakdown(e, _overlay_from_snapshot(expense.overlay_snapshot))
+
+    # 5. Accountable edit audit (blank reason -> AUDIT_ACTOR_REASON_REQUIRED from write_audit).
+    after = serialize_snapshot(expense)
+    write_audit(
+        trip=expense.trip,
+        actor=actor,
+        action="edit",
+        target=expense,
+        before=before,
+        after=after,
+        reason=reason,
+    )
+
+    return _serialize_expense_result(expense)
+
+
+def disable_expense(*, expense, actor, reason):
+    """Soft-delete an expense via the Phase-2 ``disable`` primitive (contributes 0 to balances).
+
+    GUARDS re-disable first (CC-71): an already-disabled expense raises
+    ``DomainValidationError(ALREADY_DISABLED)`` (the view maps it to 409) — ``disable()`` itself
+    does NOT guard. Otherwise delegates to ``disable(expense, actor=, reason=)`` (flips status +
+    writes the disable audit atomically; a blank reason raises ``REASON_REQUIRED``). Returns the
+    disabled expense.
+    """
+    if expense.status == expense.Status.DISABLED:
+        raise DomainValidationError(
+            ALREADY_DISABLED,
+            "expense is already disabled.",
+        )
+    return disable(expense, actor=actor, reason=reason)
+
+
+@transaction.atomic
+def restore_expense(*, expense, actor, reason):
+    """Re-enable a disabled expense + write an ``action="enable"`` audit (no enable primitive
+    exists — Pitfall 9; the service implements it).
+
+    GUARDS restore-of-active (CC-71): an expense that is not currently disabled raises
+    ``DomainValidationError(NOT_DISABLED)`` (guarded no-op). Otherwise, inside one atomic txn,
+    flips ``status`` back to active and writes the accountable enable audit (non-blank reason
+    required). Returns the restored expense.
+    """
+    if expense.status != expense.Status.DISABLED:
+        raise DomainValidationError(
+            NOT_DISABLED,
+            "only a disabled expense can be restored.",
+        )
+    before = serialize_snapshot(expense)
+    expense.status = expense.Status.ACTIVE
+    expense.save(update_fields=["status"])
+    after = serialize_snapshot(expense)
+    write_audit(
+        trip=expense.trip,
+        actor=actor,
+        action="enable",
+        target=expense,
+        before=before,
+        after=after,
+        reason=reason,
+    )
+    return expense
 
 
 # --------------------------------------------------------------------------- #
