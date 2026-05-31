@@ -22,6 +22,7 @@ Pattern 6): a single flat composite payload the view hands straight to ``create_
 automatically via ``COERCE_DECIMAL_TO_STRING = True`` (base.py) — never hand-``str()``.
 """
 
+from django.urls import reverse
 from rest_framework import serializers
 
 from domain.errors import (
@@ -30,7 +31,7 @@ from domain.errors import (
     DomainValidationError,
 )
 
-from .models import Expense, Settlement
+from .models import Expense, ReceiptPhoto, Settlement
 
 
 # --------------------------------------------------------------------------- #
@@ -374,3 +375,51 @@ class TripSetupSerializer(serializers.Serializer):
                     "(omit it for self-settling)."
                 )
         return value
+
+
+# --------------------------------------------------------------------------- #
+# Receipt serializers (RCPT-01/02) — multipart upload IN / auth-gated URL OUT.
+# --------------------------------------------------------------------------- #
+class ReceiptUploadSerializer(serializers.Serializer):
+    """The multipart receipt-upload body — a single binary ``file`` field.
+
+    A PLAIN ``serializers.Serializer`` (NOT a ``ModelSerializer``), mirroring the write-side
+    composite serializers in this app (``ExpenseWriteSerializer`` / ``TripSetupSerializer``):
+    the view hands the validated ``file`` to ``services.attach_receipt``. The AUTHORITATIVE
+    validation (verify / sniff / size cap / bomb guard / EXIF strip) lives in
+    ``services.sanitize_image`` — NOT here — so it is single-sourced and fully testable; this
+    serializer only asserts a file is present.
+
+    The Wave-3 view documents the multipart body inline via
+    ``@extend_schema(request={"multipart/form-data": ReceiptUploadSerializer})`` — the global
+    ``COMPONENT_SPLIT_REQUEST`` is deliberately NOT enabled (04-RESEARCH A5).
+    """
+
+    # Binary upload; the authoritative validation is services.sanitize_image, not this serializer.
+    file = serializers.FileField()
+
+
+class ReceiptReadSerializer(serializers.ModelSerializer):
+    """Serialize a ReceiptPhoto for the upload 201 body + the read endpoint (output-only).
+
+    EXPLICIT ``fields`` (never ``__all__`` — T-02-19) and ALL fields read-only (IN-03 mass-
+    assignment hardening): a client must never mass-assign ``uploaded_by`` / ``status`` /
+    ``expense``. ``status`` is exposed so the SPA flags a disabled (detached) receipt in the
+    feed; the ``url`` points at the MEMBERSHIP-GATED read endpoint, never at storage.
+    """
+
+    url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ReceiptPhoto
+        fields = ["id", "expense", "url", "status", "uploaded_by", "created_at"]
+        # Output-only serializer -> every field read-only (IN-03 mass-assignment hardening).
+        read_only_fields = fields
+
+    def get_url(self, obj):
+        """Return the AUTH-GATED endpoint URL, NEVER the raw storage/media file path.
+
+        The Wave-3 serve route MUST be ``name="receipt-detail"`` — this ``reverse`` call is
+        load-bearing (T-04-09: the storage URL must never leak past the membership gate).
+        """
+        return reverse("receipt-detail", args=[obj.id])
