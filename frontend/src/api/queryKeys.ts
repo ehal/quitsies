@@ -11,6 +11,7 @@
 //   ['receipt', receiptId]          — one receipt
 //   ['me']                          — GET /auth/user/ (auth bootstrap)
 //   ['persons', tripId]             — GET /persons/?trip=:id
+//   ['categories', tripId]          — GET /categories/?trip=:id (the fetched per-trip list, 06-03)
 //   ['settlements', tripId]         — GET /settlements/?trip=:id
 //
 // `as const` on each tuple keeps the literal element types (so a key is a readonly tuple, not
@@ -26,10 +27,14 @@ export const queryKeys = {
   receipt: (receiptId: number) => ["receipt", receiptId] as const,
   me: () => ["me"] as const,
   persons: (tripId: number) => ["persons", tripId] as const,
+  // GET /api/categories/?trip= — the fetched per-trip category list (Plan 06-03 endpoint). DISTINCT
+  // from `tripCategories` below (the setup-seed cache) so the live-fetched list and the opportunistic
+  // setup seed never overwrite each other.
+  categories: (tripId: number) => ["categories", tripId] as const,
   settlements: (tripId: number) => ["settlements", tripId] as const,
-  // The trip's categories ({id,name,supports_alcohol}) as returned ONLY by POST /trips/setup/.
-  // There is no GET categories endpoint in v1 (WR-01 / HUMAN-UAT FOLLOW-UP-5), so this cache is
-  // seeded opportunistically from the setup response so the add-expense form can resolve the REAL
-  // slug→id map for a just-created trip instead of guessing the seeded 1/2/3 order.
+  // The trip's categories ({id,name,supports_alcohol}) as seeded opportunistically from POST
+  // /trips/setup/. KEPT alongside the live `categories` key (06-03 added GET /api/categories/): this
+  // seed lets the add-expense form resolve the slug→id map for a just-created trip before its first
+  // categories fetch resolves, instead of guessing the seeded 1/2/3 order.
   tripCategories: (tripId: number) => ["trip-categories", tripId] as const,
 } as const;

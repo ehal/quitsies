@@ -174,6 +174,61 @@ export const Category = z.object({
   supports_alcohol: z.boolean(),
 });
 
+// GET /api/categories/?trip= — a PLAIN array of Category (not paginated; the cursor paginator is
+// expenses/settlements-only). The field names already match Category verbatim (zero divergence).
+export const CategoryList = z.array(Category);
+
+// The breakdown enriched with the food/alcohol split components (Plan 06-02). They are NESTED in
+// `breakdown` and are decimal STRINGS (food = total − alcohol; INV-2). z.string(), never z.number().
+const BreakdownWithComponents = Breakdown.extend({
+  food_component: z.string(), // MONEY = string
+  alcohol_component: z.string(), // MONEY = string
+});
+
+// GET /api/expenses/:id/ (and create/edit/replay) — the ENRICHED _serialize_expense_result shape
+// (Plans 06-02/06-03, field names verified verbatim from services._serialize_expense_result):
+//   - breakdown carries the 3 lists PLUS food_component/alcohol_component (strings)
+//   - participations[] = {person, ate, drank}  — echoed from the stored Participation rows
+//   - payments[]       = {payer, amount(str)}  — echoed from the stored Payment rows
+//   - alcohol_lines[]  = {kind, unit_price(str), qty(str)}  — echoed from the stored AlcoholLine rows
+//   - receipt          = the FULL ReceiptRead shape (auth-gated url) or null
+// Every money/qty field is z.string() (CC-38/CC-47b) — a JSON-number payload fails .parse (don't
+// trust the wire). The SPA does ZERO money math; these are display-only strings. zod strips unknown
+// keys, so the narrower ExpenseResult callers are unaffected by this superset.
+export const ExpenseDetail = z.object({
+  expense: z.object({
+    id: z.number(),
+    trip: z.number(),
+    category: z.number(),
+    date: z.string(),
+    total: z.string(),
+    status: StatusEnum,
+  }),
+  breakdown: BreakdownWithComponents,
+  participations: z.array(
+    z.object({
+      person: z.number(),
+      ate: z.boolean(),
+      drank: z.boolean(),
+    }),
+  ),
+  payments: z.array(
+    z.object({
+      payer: z.number(),
+      amount: z.string(), // MONEY = string
+    }),
+  ),
+  alcohol_lines: z.array(
+    z.object({
+      kind: z.string(),
+      unit_price: z.string(), // MONEY = string
+      qty: z.string(), // qty = string (Decimal, 4dp on the wire)
+    }),
+  ),
+  receipt: ReceiptRead.nullable(),
+  balances: Balances,
+});
+
 // POST /api/trips/setup/ 201 body — services.setup_trip return (verified verbatim, L1019-1034).
 // IMPORTANT: this is a REDUCED shape, NOT the full Trip/Person DTOs:
 //   - trip    = {id, name, currency, status}            — NO created_at
@@ -227,9 +282,11 @@ export type ExpenseReadT = z.infer<typeof ExpenseRead>;
 export type BreakdownT = z.infer<typeof Breakdown>;
 export type BalancesT = z.infer<typeof Balances>;
 export type ExpenseResultT = z.infer<typeof ExpenseResult>;
+export type ExpenseDetailT = z.infer<typeof ExpenseDetail>;
 export type ReportsT = z.infer<typeof Reports>;
 export type SettlementT = z.infer<typeof Settlement>;
 export type CategoryT = z.infer<typeof Category>;
+export type CategoryListT = z.infer<typeof CategoryList>;
 export type TripSetupResultT = z.infer<typeof TripSetupResult>;
 export type ReceiptReadT = z.infer<typeof ReceiptRead>;
 export type UserT = z.infer<typeof User>;

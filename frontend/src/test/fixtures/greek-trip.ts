@@ -17,8 +17,9 @@
 
 import type {
   BalancesT,
+  CategoryT,
+  ExpenseDetailT,
   ExpenseReadT,
-  ExpenseResultT,
   PersonT,
   ReportsT,
   ReceiptReadT,
@@ -130,11 +131,29 @@ export const historyPage: { next: string | null; previous: string | null; result
 };
 
 // --------------------------------------------------------------------------- //
-// Expense detail — _serialize_expense_result {expense, breakdown, balances}. breakdown =
-// {per_individual, per_payer_charge, per_payer_balance} (NO per-person food/alcohol split). This is
-// the Taverna dinner: €186.40, 6 ate, alcohol €54.00, paid by Женя.
+// Receipt — ReceiptReadSerializer {id,expense,url,status,uploaded_by,created_at}. url is the
+// auth-gated reverse('receipt-detail') path, NEVER a raw media path. Declared BEFORE tavernaDetail
+// because the enriched detail embeds it as its `receipt` sub-object (no temporal-dead-zone ref).
 // --------------------------------------------------------------------------- //
-export const tavernaDetail: ExpenseResultT = {
+export const receipt: ReceiptReadT = {
+  id: RECEIPT_ID,
+  expense: EXPENSE_IDS.taverna,
+  url: `/api/receipts/${RECEIPT_ID}/`,
+  status: "active",
+  uploaded_by: 42,
+  created_at: "2026-05-02T20:16:00Z",
+};
+
+// --------------------------------------------------------------------------- //
+// Expense detail — the ENRICHED _serialize_expense_result (Plans 06-02/06-03 locked shape):
+//   {expense, breakdown(+food_component/alcohol_component), participations, payments,
+//    alcohol_lines, receipt, balances}.
+// The components are NESTED in `breakdown`; the who-ate/drank/paid INPUT rows + the alcohol lines +
+// the receipt are TOP-LEVEL (echoed from the stored ORM children, never derived from the shares).
+// Every money/qty value is a STRING. This is the Taverna dinner: €186.40, 6 ate, 4 drank, alcohol
+// €54.00 (food €132.40), one €54.00 by-volume alcohol line, paid in full by Женя, with a receipt.
+// --------------------------------------------------------------------------- //
+export const tavernaDetail: ExpenseDetailT = {
   expense: {
     id: EXPENSE_IDS.taverna,
     trip: TRIP_ID,
@@ -165,7 +184,25 @@ export const tavernaDetail: ExpenseResultT = {
       { payer: PERSON_IDS.tolya, amount: "-62.14" },
       { payer: PERSON_IDS.timofey, amount: "-62.12" },
     ],
+    // NEW (Plan 06-02): the food/alcohol split as decimal STRINGS (food = total − alcohol).
+    food_component: "132.40",
+    alcohol_component: "54.00",
   },
+  // Who ate / drank — echoed from the stored Participation rows (all 6 ate; 4 drank, not Галя/Вика).
+  participations: [
+    { person: PERSON_IDS.zhenya, ate: true, drank: true },
+    { person: PERSON_IDS.galya, ate: true, drank: false },
+    { person: PERSON_IDS.tolya, ate: true, drank: true },
+    { person: PERSON_IDS.vika, ate: true, drank: false },
+    { person: PERSON_IDS.timofey, ate: true, drank: true },
+    { person: PERSON_IDS.yulya, ate: true, drank: true },
+  ],
+  // Who paid — Женя fronted the whole bill (money as a STRING).
+  payments: [{ payer: PERSON_IDS.zhenya, amount: "186.40" }],
+  // The alcohol lines — one by-volume line (27.00 × 2.0000 = 54.00). unit_price + qty are STRINGS.
+  alcohol_lines: [{ kind: "volume", unit_price: "27.00", qty: "2.0000" }],
+  // The attached receipt — the full ReceiptRead shape (auth-gated url), or null when none.
+  receipt,
   balances,
 };
 
@@ -187,6 +224,18 @@ export const reports: ReportsT = {
     { payer: PERSON_IDS.timofey, total: "216.20" },
   ],
 };
+
+// --------------------------------------------------------------------------- //
+// Categories — GET /api/categories/?trip= (CategorySerializer {id,name,supports_alcohol}). A PLAIN
+// array (not paginated). Names match the reports vocabulary ("Еда"/"Магазин"/"Экскурсии") so the
+// add-expense resolver maps each name→slug and the detail/history render the real name. Food is the
+// only v1 category that supports the alcohol sub-split.
+// --------------------------------------------------------------------------- //
+export const categories: CategoryT[] = [
+  { id: CATEGORY_IDS.food, name: "Еда", supports_alcohol: true },
+  { id: CATEGORY_IDS.store, name: "Магазин", supports_alcohol: false },
+  { id: CATEGORY_IDS.excursion, name: "Экскурсии", supports_alcohol: false },
+];
 
 // --------------------------------------------------------------------------- //
 // Settlements — SettlementSerializer {id,trip,from_payer,to_payer,amount,date,status,created_by,
@@ -211,19 +260,6 @@ export const settlementsPage: { next: string | null; previous: string | null; re
   next: null,
   previous: null,
   results: settlements,
-};
-
-// --------------------------------------------------------------------------- //
-// Receipt — ReceiptReadSerializer {id,expense,url,status,uploaded_by,created_at}. url is the
-// auth-gated reverse('receipt-detail') path, NEVER a raw media path.
-// --------------------------------------------------------------------------- //
-export const receipt: ReceiptReadT = {
-  id: RECEIPT_ID,
-  expense: EXPENSE_IDS.taverna,
-  url: `/api/receipts/${RECEIPT_ID}/`,
-  status: "active",
-  uploaded_by: 42,
-  created_at: "2026-05-02T20:16:00Z",
 };
 
 // --------------------------------------------------------------------------- //

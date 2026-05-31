@@ -9,10 +9,13 @@
 // parse — "don't trust the wire" (T-05-03, ASVS V5).
 
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import {
   Balances,
   Breakdown,
+  Category,
+  ExpenseDetail,
   ExpenseRead,
   ExpenseResult,
   Jwt,
@@ -23,6 +26,7 @@ import {
   Settlement,
   Trip,
 } from "./dto";
+import * as greek from "../test/fixtures/greek-trip";
 
 // --------------------------------------------------------------------------- //
 // REAL-shaped fixtures (the Greek-trip 6-person data, snake_case, money strings).
@@ -278,5 +282,56 @@ const failCases: Array<{ name: string; schema: { safeParse: (v: unknown) => { su
 describe("dto — design/legacy/wrong-type payloads fail parse (don't trust the wire)", () => {
   it.each(failCases)("$name → safeParse.success === false", ({ schema, payload }) => {
     expect(schema.safeParse(payload).success).toBe(false);
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// ExpenseDetail + Category list — the Plan 06-02/06-03 enriched shapes. The enriched MSW fixture
+// (greek.tavernaDetail) is the REAL backend shape; it MUST parse. Money/qty are STRINGS — a number
+// component FAILS parse (the Pitfall-1 / T-06-12 gate). The categories list is a plain Category[].
+// --------------------------------------------------------------------------- //
+describe("dto — ExpenseDetail (enriched detail) parses the real shape, rejects number-money", () => {
+  it("ExpenseDetail.parse(greek.tavernaDetail) succeeds (enriched fixture = real serializer shape)", () => {
+    expect(() => ExpenseDetail.parse(greek.tavernaDetail)).not.toThrow();
+  });
+
+  it("the nested food/alcohol components + input rows are strings, and receipt is the full ReceiptRead", () => {
+    const parsed = ExpenseDetail.parse(greek.tavernaDetail);
+    expect(typeof parsed.breakdown.food_component).toBe("string");
+    expect(typeof parsed.breakdown.alcohol_component).toBe("string");
+    expect(typeof parsed.payments[0].amount).toBe("string");
+    expect(typeof parsed.alcohol_lines[0].unit_price).toBe("string");
+    expect(typeof parsed.alcohol_lines[0].qty).toBe("string");
+    // participations carry the stored ate/drank booleans (NOT derived from shares).
+    expect(parsed.participations[0]).toMatchObject({ ate: true, drank: true });
+    // receipt is the FULL ReceiptRead shape (auth-gated url), threadable straight into ReceiptPanel.
+    expect(parsed.receipt?.url).toContain("/api/receipts/");
+  });
+
+  it("a NUMBER food_component fails parse (money is a string — don't trust the wire)", () => {
+    const numberMoney = {
+      ...greek.tavernaDetail,
+      breakdown: { ...greek.tavernaDetail.breakdown, food_component: 54 },
+    };
+    expect(ExpenseDetail.safeParse(numberMoney).success).toBe(false);
+  });
+
+  it("a NUMBER payment amount fails parse (money is a string)", () => {
+    const numberPay = {
+      ...greek.tavernaDetail,
+      payments: [{ payer: greek.PERSON_IDS.zhenya, amount: 186.4 }],
+    };
+    expect(ExpenseDetail.safeParse(numberPay).success).toBe(false);
+  });
+
+  it("receipt may be null (no receipt attached)", () => {
+    const noReceipt = { ...greek.tavernaDetail, receipt: null };
+    expect(() => ExpenseDetail.parse(noReceipt)).not.toThrow();
+  });
+
+  it("z.array(Category).parse(greek.categories) succeeds (plain {id,name,supports_alcohol}[])", () => {
+    expect(() => z.array(Category).parse(greek.categories)).not.toThrow();
+    const cats = z.array(Category).parse(greek.categories);
+    expect(cats.find((c) => c.supports_alcohol)?.name).toBe("Еда"); // food supports the alcohol split
   });
 });

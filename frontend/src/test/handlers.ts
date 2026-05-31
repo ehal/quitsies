@@ -50,6 +50,8 @@ export const handlers = [
   http.get("*/api/trips/:id/", () => HttpResponse.json(greek.trip)),
   http.get("*/api/trips/", () => HttpResponse.json([greek.trip])),
   http.get("*/api/persons/", () => HttpResponse.json(greek.persons)),
+  // GET /api/categories/?trip= — a PLAIN array (not paginated); the real per-trip category list (06-03).
+  http.get("*/api/categories/", () => HttpResponse.json(greek.categories)),
 
   // --- Expenses (specific sub-routes before the :id route) ----------------- //
   http.post("*/api/expenses/:id/restore/", () => {
