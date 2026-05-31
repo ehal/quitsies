@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 Phase: 6 (Close v1 gaps: expense-detail enrichment (HIST-02/RCPT-02) + categories endpoint (EXP-01/03)) — EXECUTING
 Plan: 5 of 5
 Status: Phase complete — ready for verification
-Last activity: 2026-05-31
+Last activity: 2026-05-31 - Completed quick task 260601-0m9: declare django-allauth[socialaccount] in requirements.txt
 
 Progress: [██████████] 100%
 
@@ -191,6 +191,12 @@ None yet.
 - [Phase 3 ✓ RESOLVED]: Idempotency key for the composite expense-entry POST — DONE: IdempotencyKey + unique(trip,key) + payload-hash 409-on-mismatch + idempotent-200 replay + race-safe reserve + OpenAPI Idempotency-Key header + tests (one-key→one-expense→one-audit-row, mismatch→409, soft-delete keeps key). Expense `date` is user-chosen on the payload (server timestamps live in the audit log). See AUTONOMOUS-DECISIONS.md D3.6.
 - [Phase 3 → backlog]: MEMBER-02 "invite REGISTERED users" clause — needs a consented invite/link-token endpoint (e.g. `POST /api/trips/{id}/invitations/`). Deferred after CR-03 removed unauthenticated account-linking from guided trip-setup (security). The managed-participant + any-member-add/edit clauses of MEMBER-02 ARE delivered; only registered-user invite remains.
 - [Phase 5]: BLOCKED until the Open Design token output format (W3C DTCG JSON vs proprietary) is confirmed, before building the Style Dictionary pipeline.
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 260601-0m9 | Add [socialaccount] extra to django-allauth in requirements.txt (fixes missing requests/oauthlib/pyjwt in clean Docker/prod builds) | 2026-05-31 | 9329814 | [260601-0m9-add-socialaccount-extra-to-django-allaut](./quick/260601-0m9-add-socialaccount-extra-to-django-allaut/) |
 
 ## Deferred Items
 
