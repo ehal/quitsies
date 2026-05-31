@@ -31,7 +31,7 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 ### Expense Entry (EXP)
 
 - [x] **EXP-01**: User can add an expense with a category, date, and amount
-- [ ] **EXP-02**: On entry all participants are pre-selected (toggle chips); user can exclude any participant — participation is per-individual
+- [x] **EXP-02**: On entry all participants are pre-selected (toggle chips); user can exclude any participant — participation is per-individual
 - [x] **EXP-03**: User can categorize an expense as Food, Store/market, or Excursion/rental (categories extensible)
 - [x] **EXP-04**: User can edit an existing expense; the change is recorded in the audit log and balances recompute
 
@@ -63,8 +63,8 @@ Requirements for the initial release (the real Greek-island trip). Each maps to 
 
 ### History & Detail (HIST)
 
-- [ ] **HIST-01**: User can view the full chronological history of all expenses for a trip
-- [ ] **HIST-02**: User can open any expense to see its full breakdown (who ate/drank/paid, food/alcohol split, per-payer shares)
+- [x] **HIST-01**: User can view the full chronological history of all expenses for a trip
+- [x] **HIST-02**: User can open any expense to see its full breakdown (who ate/drank/paid, food/alcohol split, per-payer shares)
 
 ### Audit & Soft-delete (AUDIT)
 
@@ -133,7 +133,7 @@ Which phases cover which requirements. Populated during roadmap creation.
 | MEMBER-03 | Phase 2 | Complete |
 | MEMBER-04 | Phase 2 | Complete |
 | EXP-01 | Phase 3 | Complete |
-| EXP-02 | Phase 5 | Pending |
+| EXP-02 | Phase 5 | Complete |
 | EXP-03 | Phase 3 | Complete |
 | EXP-04 | Phase 3 | Complete |
 | FOOD-01 | Phase 3 | Complete |
@@ -150,8 +150,8 @@ Which phases cover which requirements. Populated during roadmap creation.
 | CALC-06 | Phase 1 | Complete |
 | SETTLE-01 | Phase 3 | Complete |
 | SETTLE-02 | Phase 3 | Complete |
-| HIST-01 | Phase 5 | Pending |
-| HIST-02 | Phase 5 | Pending |
+| HIST-01 | Phase 5 | Complete |
+| HIST-02 | Phase 5 | Complete |
 | AUDIT-01 | Phase 3 | Complete |
 | AUDIT-02 | Phase 3 | Complete |
 | AUDIT-03 | Phase 2 | Complete |
