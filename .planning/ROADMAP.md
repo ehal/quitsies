@@ -112,7 +112,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 2** *(blocked on 03-01)*
 
-- [ ] 03-02-PLAN.md — services.py (the SOLE engine importer): ORM↔DTO bridge, atomic create/edit/disable/restore, CC-23 frozen overlay snapshot, settlement fold (A2 sign pinned), idempotency
+- [x] 03-02-PLAN.md — services.py (the SOLE engine importer): ORM↔DTO bridge, atomic create/edit/disable/restore, CC-23 frozen overlay snapshot, settlement fold (A2 sign pinned), idempotency
 
 **Wave 3** *(blocked on 03-02)*
 
@@ -160,7 +160,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Calculation Domain Engine | 5/5 | Complete    | 2026-05-30 |
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
-| 3. Expense Service Layer & REST API | 1/4 | In Progress|  |
+| 3. Expense Service Layer & REST API | 2/4 | In Progress|  |
 | 4. Receipt Photo Upload | 0/TBD | Not started | - |
 | 5. Responsive React Web App | 0/TBD | Not started | - |
 

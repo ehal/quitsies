@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-30T23:38:57.473Z"
-last_activity: 2026-05-30
+last_updated: "2026-05-31T00:21:01.176Z"
+last_activity: 2026-05-31
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 13
-  completed_plans: 10
+  completed_plans: 11
   percent: 40
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 3 (expense-service-layer-rest-api) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
-Last activity: 2026-05-30
+Last activity: 2026-05-31
 
-Progress: [████████░░] 77%
+Progress: [█████████░] 85%
 
 ## Performance Metrics
 
@@ -62,6 +62,7 @@ Progress: [████████░░] 77%
 | Phase 2 P03 | 15min | 3 tasks | 16 files |
 | Phase 2 P4 | 14min | 3 tasks | 11 files |
 | Phase 3 P03-01 | 14min | 3 tasks | 16 files |
+| Phase 3 P03-02 | 22min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -101,6 +102,8 @@ Recent decisions affecting current work:
 - [Phase 3]: [03-01]: apps.expenses ships 5 SoftDeleteModel ledger models (Expense/Payment/Participation/AlcoholLine/Settlement), trip-scoped + PROTECT FKs; money DecimalField(12,2) never float, AlcoholLine.qty Decimal(CC-47b); Category.supports_alcohol(default False) drives the engine is_food gate
 - [Phase 3]: [03-01]: global DRF EXCEPTION_HANDLER (apps.expenses.exceptions.custom_exception_handler) maps DomainValidationError.code -> 400 {code,detail} wherever it surfaces (service/audit/overlay), superseding the Phase-2 per-serializer catch; non-domain errors fall through to DRF default (no stack-trace leak, T-03-01)
 - [Phase 3]: [03-01]: second import-linter contract single-engine-importer forbids the 5 engine modules from a wildcard apps.expenses.* (domain.errors/types stay shared); the canonical lint command now REQUIRES backend/ on PYTHONPATH (sys.path.insert(0,'backend')); Wave 2 must ignore_imports the future apps.expenses.services engine import
+- [Phase ?]: [Phase 3]: [03-02]: apps.expenses.services is THE SOLE domain-engine importer (ORM<->DTO bridge); create/edit/disable/restore atomic + audited; money to_minor at the boundary, results str(from_minor(...)) — never float (CC-38); import-linter carve-out ignores only the services->domain re-export hop (direct engine import elsewhere still BREAKS)
+- [Phase ?]: [Phase 3]: [03-02]: CC-23 frozen overlay snapshot proven (mutating live settled_by leaves recorded balances byte-identical); compute_trip_balances recompute-on-read over the ACTIVE ledger + post-engine settlement fold {from_payer:+amt,to_payer:-amt} re-netted via net_balances; A2 sign pinned (exact clears the edge, over-settle flips); soft-delete contributes 0 and re-opens a netted pair (CC-25/CC-67); restore is a net-new enable path (action=enable), re-disable/restore-active guarded (CC-71)
 
 ### Pending Todos
 
@@ -126,6 +129,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-30T23:38:57.458Z
-Stopped at: Completed 03-01-PLAN.md (apps.expenses foundation: 5 ledger models, exception handler, single-engine-importer contract)
+Last session: 2026-05-31T00:20:40.890Z
+Stopped at: Completed 03-02-PLAN.md (expense service layer: ORM<->engine bridge, CC-23 snapshot, settlement fold, idempotency)
 Resume file: None
