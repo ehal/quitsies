@@ -115,6 +115,48 @@ This file is the audit trail. Each entry: **Context → Question → Options →
   self-resolved (HIST-01/02 are Phase-5 reqs; 03-04 scope acceptable, "no split required"). No action.
 - **Rationale:** The fixes are localized textual corrections; re-running the checker re-validates them
   and guards against regressions — rigor preserved, cost minimized.
+- **Result:** plan-checker iteration 2 → **VERIFICATION PASSED**, 0 blockers. Plans committed; STATE
+  set "ready to execute"; ROADMAP annotated (4 waves).
+
+### D3.3 — Session-limit interruption mid-Wave-2 (recovered, no work lost)
+- **Event:** The Anthropic session limit ("resets 6am") fired while the Wave-2 (03-02) executor was
+  running (115 tool-uses in). On resume ("продолжай"), I spot-checked the tree per the execute-phase
+  completion-signal fallback: **all 3 task commits had landed** (create_expense+CC-23, edit/disable/
+  restore+A2-sign, idempotency), `services.py` + both test files existed, `03-02-SUMMARY.md` was
+  written (Self-Check: PASSED) — only the final docs commit (SUMMARY+STATE) was left uncommitted.
+- **Decision:** Finish the interrupted docs commit myself (2 commands) rather than resume the agent
+  for a trivial commit. Verified first: import-linter both contracts KEPT, backend suite EXIT=0, all
+  16 targeted correctness tests green (CC-23 freeze, A2 sign exact/over/partial/disabled, soft-delete-
+  reopens, re-disable-409, idempotency replay+trip-scope). Committed 787ddbc.
+- **Rationale:** Work was complete and verified; resuming a session-limited agent for one commit is
+  wasteful. Spot-check-then-finish is the workflow's sanctioned recovery path.
+
+### D3.4 — Execution outcome (all 4 waves)
+- 03-01 foundation (4 commits) · 03-02 services (4) · 03-03 DRF surface (4) · 03-04 settlements/
+  balances/reports/setup (4). **Full suite 314 → 407 passed (+93), EXIT=0**, import-linter 2 contracts
+  KEPT, makemigrations clean. Notable executor auto-fixes (all sound, documented in SUMMARYs):
+  - 03-02: import-linter carve-out had to ignore the `services→domain` re-export hop (services uses
+    `from domain import …`, so per-engine-module edges don't exist); a direct engine import elsewhere
+    still BREAKS the contract (proven).
+  - 03-03: a **negative total leaked a 500** (DB CHECK tripped during persist before the engine guard —
+    the persist-then-validate edge from W3); added a serializer `NEGATIVE_TOTAL` boundary guard → uniform
+    400. Also made restore/re-disable reachable via action-aware `all_objects` (still membership-scoped).
+  - 03-04: `trips/setup/` was 405'd by the `trips/<pk>/` route capturing `pk="setup"`; fixed URL mount
+    order (expenses urls before trips urls). Trips/persons surface unaffected.
+
+### D3.5 — Verification `human_needed` → DEFER (recommended option)
+- **Context:** gsd-verifier scored **5/5 must-haves**, all 17 REQ-IDs satisfied, all 5 success criteria
+  provably hold against the real codebase (170/170 backend tests, 2 import-linter contracts KEPT,
+  makemigrations clean). Status is `human_needed` ONLY because of **2 Docker/Postgres-dependent items**
+  (the `@pytest.mark.postgres` jsonb round-trip + the docker-compose smoke) — neither runnable on this
+  host (CLAUDE.md: no Docker/Postgres locally).
+- **Question (autonomous 3d):** "Validate now" vs "Continue without validation"?
+- **Decision:** **Continue / defer.** Persisted both items to `03-HUMAN-UAT.md` (status partial) for the
+  morning — same deferred-UAT bucket as Phase 2's docker smoke. The pure-logic correctness of both is
+  already covered UNMARKED on sqlite-fast and passes.
+- **Rationale:** The items are infrastructure-smoke deferrals, not correctness gaps; the user is asleep
+  and cannot run Docker now; deferring is the only viable + recommended path and matches the established
+  Phase-2 precedent. Phase 3 stands Complete (4/4) with all automated correctness proven.
 
 ---
 
