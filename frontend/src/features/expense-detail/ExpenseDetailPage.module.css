@@ -2,7 +2,7 @@
    from design/expense-detail.html's <style> block (the 2-col detail grid, the кто ел/пил layer rows,
    the food/alcohol split key, the per-person shares table, the per-payer roll-up, the receipt states,
    and the lightbox). NO token redefinition and NO design-system class override — only the screen-local
-   vocabulary that design-system.css does not already carry (.card/.section-label/.stack-*/.t-*/.field/
+   vocabulary that design-system.css does not already carry (.card/.section-label/.stack-x/.t-x/.field/
    .avatar/.money/.banner all live there). These selectors are :global() because the markup classes are
    emitted by this screen's own components (SharesTable/ReceiptPanel) + the page JSX, not by
    CSS-module-scoped names. .edPage is a module-scoped layout hook the page references by name. */

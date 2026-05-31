@@ -1,0 +1,74 @@
+// routes.test.tsx — a LIGHTWEIGHT routing smoke (RTL + MSW). The deep behavior of each screen is
+// covered by that screen's own test; here we only prove the 05-12 wiring: the route TABLE resolves
+// every path to its REAL screen (the wave-5 placeholders are gone) under the right layout.
+//
+// We rebuild the app's exported `routes` tree with `createMemoryRouter` (same elements, controllable
+// initialEntries) and render it through `RouterProvider`, inside a fresh QueryClient. The shared MSW
+// server (src/test/setup.ts) answers GET /api/auth/user/ (the ProtectedRoute gate), /api/trips/:id/,
+// /api/persons/ and /api/trips/:id/balances/ with the Greek-trip fixtures, so the protected tree and
+// the trip-context layout (ActiveTripProvider) resolve without a live backend.
+//
+// Asserted wiring:
+//   1. /login                       → the shell-free AuthPage (brand panel «Кто кому должен …»; NO AppShell page-head)
+//   2. /trips/:id/balances          → BalancesPage (the «Балансы» page-head h1)
+//   3. /trips/:id                    → redirects to …/balances (lands on the «Балансы» h1)
+
+import { render, screen, waitFor } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { describe, expect, it } from "vitest";
+
+import { routes } from "./routes";
+import { SessionProvider } from "./SessionProvider";
+import * as greek from "../test/fixtures/greek-trip";
+
+/**
+ * Render the REAL exported route tree at `path`, with auth + trip queries served by the shared MSW.
+ * Mirrors main.tsx's provider order exactly — QueryClientProvider → SessionProvider → RouterProvider
+ * — so the protected screens that call useSession() (e.g. BalancesPage) resolve as they do in the app.
+ */
+function renderAt(path: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <SessionProvider>
+        <RouterProvider router={router} />
+      </SessionProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("routes.tsx — 05-12 wiring smoke", () => {
+  it("mounts the shell-free AuthPage at /login (brand panel, no AppShell page-head)", async () => {
+    renderAt("/login");
+
+    // AuthPage is the ONE shell-free screen — its brand panel headline renders, and the login
+    // heading «С возвращением» (path selects login mode). No AppShell page-head «Балансы».
+    expect(
+      await screen.findByRole("heading", { name: "Кто кому должен — точно и без споров" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "С возвращением" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Балансы" })).not.toBeInTheDocument();
+  });
+
+  it("mounts BalancesPage at /trips/:tripId/balances (under the ActiveTripProvider layout)", async () => {
+    renderAt(`/trips/${greek.TRIP_ID}/balances`);
+
+    // The ProtectedRoute gate (GET /api/auth/user/ 200) admits the tree, the ActiveTripProvider
+    // layout resolves the trip, and BalancesPage composes an AppShell whose page-head h1 is «Балансы».
+    expect(await screen.findByRole("heading", { name: "Балансы" })).toBeInTheDocument();
+    // The balances answer ultimately resolves (the celebrated/normal reading) — assert the directed
+    // edge claim surfaces, proving the REAL BalancesPage (not a placeholder) rendered its query.
+    await waitFor(() =>
+      expect(screen.getAllByText(/должен/).length).toBeGreaterThan(0),
+    );
+  });
+
+  it("redirects /trips/:tripId (index) to …/balances", async () => {
+    renderAt(`/trips/${greek.TRIP_ID}`);
+
+    // The index route is a <Navigate to="balances" replace/>, so the trip home lands on BalancesPage.
+    expect(await screen.findByRole("heading", { name: "Балансы" })).toBeInTheDocument();
+  });
+});

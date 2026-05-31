@@ -10,31 +10,35 @@
 //     /trips/new                   → CreateTripPage       (form-back AppShell)
 //     /trips/:tripId/*             → ActiveTripProvider + AppShell layout, with:
 //        :tripId (index)           → redirect to balances
-//        balances                  → BalancesPage
+//        balances                  → BalancesPage         (the trip home)
 //        expenses/new              → AddExpensePage
 //        expenses/:expenseId       → ExpenseDetailPage
 //        history                   → HistoryPage
 //        reports                   → ReportsPage
-//        settle                    → SettlePage
+//        settle                    → SettlePage           (Sheet overlaid on balances)
 //
-// Screens not yet built (waves 5-7) are referenced as lightweight PLACEHOLDER elements (a <div/>
-// stub) so the table typechecks and the IA is reachable now; later plans replace each stub with
-// the real screen. The auth routes already mount the real shell-free AuthPage. The TripLayout
-// (ActiveTripProvider) is the real layout; only the screen leaves under it are stubs.
+// 05-12 wiring: every wave-5 screen (built in 05-06..05-11) is now imported and mounted in place of
+// the wave-5 PLACEHOLDER stubs from 05-05. The whole app is therefore in the module graph — a
+// production `npm run build` exercises every screen. The `/trips/:tripId/*` subtree mounts under the
+// real ActiveTripProvider layout so each screen's `useActiveTrip()` resolves. The balances edge →
+// settle hand-off carries router `state` `{from,to,amt}` (real payer ids + amount string) — the
+// SettlePage route lives under the SAME ActiveTripProvider so that state survives the navigation.
 
 import { createBrowserRouter, Navigate, Outlet } from "react-router-dom";
 
 import { ProtectedRoute } from "./ProtectedRoute";
 import { ActiveTripProvider } from "./ActiveTripProvider";
-import { AuthPage } from "../features/auth/AuthPage";
 
-// ── Placeholder screen elements ──────────────────────────────────────────────
-// One <div/> stub per not-yet-built screen, tagged by a data-screen attribute so a smoke test /
-// later replacement can find it. These typecheck the table without importing screens that do not
-// exist yet (waves 5-7). DO NOT add real screen imports here ahead of their plan.
-function Placeholder({ screen }: { screen: string }) {
-  return <div data-screen={screen} />;
-}
+// ── Screens (the real wave-5..7 components — placeholders are gone) ───────────
+import { AuthPage } from "../features/auth/AuthPage";
+import { TripsPage } from "../features/trips/TripsPage";
+import { CreateTripPage } from "../features/create-trip/CreateTripPage";
+import { BalancesPage } from "../features/balances/BalancesPage";
+import { AddExpensePage } from "../features/add-expense/AddExpensePage";
+import { ExpenseDetailPage } from "../features/expense-detail/ExpenseDetailPage";
+import { HistoryPage } from "../features/history/HistoryPage";
+import { ReportsPage } from "../features/reports/ReportsPage";
+import { SettlePage } from "../features/settle/SettlePage";
 
 /**
  * Trip-context layout: mounts the ActiveTripProvider (trip/currency/minorUnits/payerNodes) for the
@@ -50,7 +54,8 @@ function TripLayout() {
   );
 }
 
-export const router = createBrowserRouter([
+/** The route tree, exported for reuse by the routing smoke test (createMemoryRouter). */
+export const routes = [
   // ── PUBLIC (shell-free) ─────────────────────────────────────────────────────
   // login ⇄ register: ONE page (AuthPage); the path selects the mode (shell-free).
   { path: "/login", element: <AuthPage /> },
@@ -64,8 +69,8 @@ export const router = createBrowserRouter([
       { path: "/", element: <Navigate to="/trips" replace /> },
 
       // Trip list + create (rootless / form-back shells; no active trip context).
-      { path: "/trips", element: <Placeholder screen="trips" /> },
-      { path: "/trips/new", element: <Placeholder screen="create-trip" /> },
+      { path: "/trips", element: <TripsPage /> },
+      { path: "/trips/new", element: <CreateTripPage /> },
 
       // Trip-context subtree — ActiveTripProvider wraps every screen here.
       {
@@ -74,14 +79,16 @@ export const router = createBrowserRouter([
         children: [
           // /trips/:tripId → balances (the trip home).
           { index: true, element: <Navigate to="balances" replace /> },
-          { path: "balances", element: <Placeholder screen="balances" /> },
-          { path: "expenses/new", element: <Placeholder screen="add-expense" /> },
-          { path: "expenses/:expenseId", element: <Placeholder screen="expense-detail" /> },
-          { path: "history", element: <Placeholder screen="history" /> },
-          { path: "reports", element: <Placeholder screen="reports" /> },
-          { path: "settle", element: <Placeholder screen="settle" /> },
+          { path: "balances", element: <BalancesPage /> },
+          { path: "expenses/new", element: <AddExpensePage /> },
+          { path: "expenses/:expenseId", element: <ExpenseDetailPage /> },
+          { path: "history", element: <HistoryPage /> },
+          { path: "reports", element: <ReportsPage /> },
+          { path: "settle", element: <SettlePage /> },
         ],
       },
     ],
   },
-]);
+];
+
+export const router = createBrowserRouter(routes);
