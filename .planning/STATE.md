@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T14:59:32.985Z"
+last_updated: "2026-05-31T15:20:30.582Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 28
-  completed_plans: 22
-  percent: 79
+  completed_plans: 23
+  percent: 80
 ---
 
 # Project State
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 5 (Responsive React Web App) — EXECUTING
-Plan: 6 of 12
+Plan: 7 of 12
 Status: Ready to execute
 Last activity: 2026-05-31
 
-Progress: [████████░░] 79%
+Progress: [████████░░] 82%
 
 ## Performance Metrics
 
@@ -73,6 +73,7 @@ Progress: [████████░░] 79%
 | Phase Phase 05 PP05-04 | 12min | 3 tasks tasks | 23 files files |
 | Phase Phase 05 PP05-03 | 20min | 3 tasks tasks | 14 files files |
 | Phase Phase 05 P05-05 | 8min | 3 tasks tasks | 10 files files |
+| Phase Phase 05 PP05-06 | 16min | 3 tasks tasks | 10 files files |
 
 ## Accumulated Context
 
@@ -139,6 +140,9 @@ Recent decisions affecting current work:
 - [Phase Phase 05]: 05-05: ProtectedRoute gates the authed tree on GET /api/auth/user/ (useQuery(['me'],retry:false) -> null while loading, Navigate /login on 401, Outlet on 200); SessionProvider shares the same ['me'] key so guard+provider = ONE call. The reactive 401-refresh stays in the axios client.
 - [Phase Phase 05]: 05-05: ActiveTripProvider mounts once at the /trips/:tripId/* layout route and exposes presentation-only {currency, minorUnits=deriveMinorUnits, payerNodes=settled_by===null, switchTrip} via useActiveTrip() (ZERO money math); the layout supplies CONTEXT not chrome, so each screen composes its own AppShell active-nav.
 - [Phase Phase 05]: 05-05: AuthPage is the ONE shell-free screen — mode from route path (/login|/register), Segmented navigates; register body is EXACTLY {email,password1,password2} (NO name); a login 400 is inline «Неверный email или пароль» (isLoginCredentialsError, never a refresh); ?next= honored only if same-origin RELATIVE else /trips. Wave-5..7 screens are <div data-screen> route placeholders.
+- [Phase 05-06]: TripCard drops the per-card net chip + avatar stack (no backend field: GET /api/trips/ returns plain Trip rows, no members[]/per-card net) — fabricating money would break the no-client-math rule (FOLLOW-UP-3)
+- [Phase 05-06]: createTripReducer stores settled_by_index as an INDEX into participants (the real setup contract), reconciling dangling indices on removal (pointers AT removed -> null, ABOVE -> -1); toPayload omits settled_by_index for self-settling rows and emits EXACTLY {name,currency,participants:[{display_name,settled_by_index?}]}
+- [Phase 05-06]: CreateTripPage = two state owners: RHF+zod owns validated name/currency (currency allowlist mirrors the server verbatim — RUB/TRY dropped), useReducer owns participants/overlay; no invite/link/user field is built or sent (managed persons only, CR-03; MEMBER-02 invite deferred)
 
 ### Pending Todos
 
@@ -165,6 +169,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T14:59:32.968Z
-Stopped at: Completed 05-05-PLAN.md (app providers + routing + ProtectedRoute + AuthPage)
+Last session: 2026-05-31T15:20:14.406Z
+Stopped at: Completed 05-06-PLAN.md (TripsPage + CreateTripPage)
 Resume file: None
