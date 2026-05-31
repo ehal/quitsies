@@ -183,7 +183,7 @@ Plans:
 
 - [x] 05-06-PLAN.md — TripsPage (rootless shell, list/empty/error) + CreateTripPage (guided setup → POST /api/trips/setup/ with settled_by_index overlay; structural payer preview; no invite/user)
 - [x] 05-07-PLAN.md — BalancesPage ⭐ (per-payer net + directed edges + AllSettled, server strings, no recompute) + SettlePage (record-payment sheet pre-filled from an edge)
-- [ ] 05-08-PLAN.md — AddExpensePage ⭐ (EXP-02): A→H survey reducer + tally echo (only arithmetic) + toPayload transform to the real composite body + Idempotency-Key + domain-400→step (ambiguous→G, never auto-decompose)
+- [x] 05-08-PLAN.md — AddExpensePage ⭐ (EXP-02): A→H survey reducer + tally echo (only arithmetic) + toPayload transform to the real composite body + Idempotency-Key + domain-400→step (ambiguous→G, never auto-decompose)
 - [ ] 05-09-PLAN.md — ExpenseDetailPage (HIST-02): full-shape breakdown + who-ate/drank/paid + receipt states (auth-gated url) + delete(reason)/restore; built+tested vs full-shape fixtures (live wiring deferred)
 - [ ] 05-10-PLAN.md — HistoryPage (HIST-01): cursor infinite scroll + client-side day-grouping (no money tally) + soft-deleted+restore + settlements merged client-side
 - [ ] 05-11-PLAN.md — ReportsPage (RPT-01/02): by-category + by-person (Оплатил from by_payer + Чистый баланс joined from balances) + presentation bar scale; URL-driven tabs; no client grand-total
@@ -205,7 +205,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
-| 5. Responsive React Web App | 7/12 | In Progress|  |
+| 5. Responsive React Web App | 8/12 | In Progress|  |
 
 ---
 *Roadmap created: 2026-05-30*
