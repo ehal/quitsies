@@ -1,0 +1,257 @@
+"""Expense DRF viewset — the THIN composite surface over ``apps.expenses.services``.
+
+The view is deliberately thin (CLAUDE.md "thin views -> fat services -> pure engine"): it
+resolves the membership-scoped trip, validates SHAPE/IDS/COHERENCE via ``ExpenseWriteSerializer``,
+then hands ``**validated_data`` to the service. ALL arithmetic + persistence + audit live in the
+service; a service-raised ``DomainValidationError`` is mapped to ``400 {code, detail}`` by the
+Plan-01 global handler — so there is NO ``try/except`` here for arithmetic (the ONE narrow
+exception is mapping the soft-delete/restore guard codes to HTTP 409, which the global 400
+handler cannot do).
+
+This module does NOT import the ``domain/`` engine (the ``single-engine-importer`` import-linter
+contract forbids it — only ``services.py`` may); it calls ``services.create_expense`` /
+``edit_expense`` / ``disable_expense`` / ``restore_expense`` and the module-level
+``_serialize_expense_result`` (which lives in ``services.py`` and owns the engine call).
+
+The IDOR spine is copied VERBATIM from the Phase-2 trips viewset:
+
+  * ``TripScopedQuerysetMixin`` scopes ``get_queryset()`` by trip membership — the LIST-scope
+    IDOR fix (object perms do NOT cover lists — Pitfall 10); a non-member gets ``[]`` on the
+    list and ``404`` on a detail/write of another trip's expense.
+  * ``permission_classes = [IsAuthenticated, IsTripMember]`` — 401 for unauth, object-perm for
+    detail/write. Any trip MEMBER (not just the owner) may add/edit (MEMBER-02).
+  * ``_scoped_trip()`` resolves the create-target trip from the payload/query through the user's
+    memberships, 404ing a foreign/missing trip BEFORE any insert (the CR-02 write-hole fix). It
+    CACHES on ``self._scoped_trip_cache`` so the membership query runs EXACTLY ONCE per request
+    even though ``get_serializer_context()`` + ``create()`` both call it.
+  * ``get_object`` is NOT overridden without ``check_object_permissions`` (DRF #5232).
+"""
+
+from django.shortcuts import get_object_or_404
+from rest_framework import status as http_status
+from rest_framework import viewsets
+from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from apps.common.mixins import TripScopedQuerysetMixin
+from apps.common.permissions import IsTripMember
+from apps.trips.models import Trip
+from domain.errors import DomainValidationError
+
+from .models import Expense
+from .pagination import LedgerCursorPagination
+from .serializers import ExpenseReadSerializer, ExpenseWriteSerializer
+from .services import (
+    ALREADY_DISABLED,
+    NOT_DISABLED,
+    _serialize_expense_result,
+    create_expense,
+    disable_expense,
+    edit_expense,
+    restore_expense,
+)
+
+#: The soft-delete / restore guard codes the service raises (CC-71). The global handler would
+#: map these to 400; the view instead maps them to HTTP 409 Conflict (a re-disable / restore of
+#: an already-in-that-state expense is a conflict, not a bad request). Every OTHER
+#: ``DomainValidationError`` still falls through to the 400 handler.
+_CONFLICT_CODES = frozenset({ALREADY_DISABLED, NOT_DISABLED})
+
+
+class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
+    """CRUD + composite create + cursor history + breakdown detail + disable/restore.
+
+    ``trip_lookup`` is the mixin default (``trip__memberships__user``) — Expense has a ``trip``
+    FK, so the default scopes the LIST by membership (the IDOR fix). The READ serializer drives
+    list/detail; the composite WRITE serializer validates create/edit payloads.
+    """
+
+    queryset = Expense.objects.all()
+    serializer_class = ExpenseReadSerializer
+    permission_classes = [IsAuthenticated, IsTripMember]
+    pagination_class = LedgerCursorPagination
+
+    # ----------------------------------------------------------------------- #
+    # Trip resolution + queryset scoping (the IDOR spine).
+    # ----------------------------------------------------------------------- #
+    def _scoped_trip(self):
+        """Resolve the create-target trip from the request, membership-checked (cached).
+
+        The client names ``trip`` in the payload (create) or the ``trip`` query param (list);
+        we look it up through the trips the requesting user is a member of, so a foreign/unknown
+        trip 404s before any insert (CR-02 write-hole fix). A missing ``trip`` also 404s. Cached
+        on the instance so the lookup runs ONCE per request despite ``get_serializer_context``
+        and ``create`` both needing it.
+        """
+        if not hasattr(self, "_scoped_trip_cache"):
+            trip_id = self.request.data.get("trip") or self.request.query_params.get("trip")
+            self._scoped_trip_cache = get_object_or_404(
+                Trip.objects.filter(memberships__user=self.request.user).distinct(),
+                pk=trip_id,
+            )
+        return self._scoped_trip_cache
+
+    #: Actions that must SEE disabled rows in their scoped queryset. ``list`` is the history feed
+    #: (active + disabled, flagged). ``restore`` operates BY DEFINITION on a disabled expense, so
+    #: it must resolve one (else ``get_object`` 404s before ``restore_expense`` can run). ``destroy``
+    #: must resolve a disabled expense too, so a RE-disable returns the CC-71 409 conflict rather
+    #: than a 404 (a 404 would wrongly hide an existing-but-disabled expense from its own member).
+    _ALL_OBJECTS_ACTIONS = frozenset({"list", "restore", "destroy"})
+
+    def get_queryset(self):
+        """Scope by trip membership; some actions see disabled rows (``all_objects``), others not.
+
+        ``list`` / ``restore`` / ``destroy`` use ``all_objects`` (they must resolve a disabled
+        expense — the history flag, the restore target, and the re-disable 409 guard
+        respectively); ``retrieve`` / ``update`` use the default ``objects`` manager (ACTIVE only)
+        so a soft-deleted expense 404s on read/edit. Membership scoping is applied in EVERY branch,
+        so a non-member still gets ``[]``/404 — the IDOR guarantee holds regardless of manager
+        (the ``all_objects`` branch never widens visibility beyond the user's own trips).
+        """
+        base = Expense.all_objects if self.action in self._ALL_OBJECTS_ACTIONS else Expense.objects
+        return base.filter(trip__memberships__user=self.request.user).distinct()
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        # On create the WRITE serializer needs the resolved trip to validate same-trip ids
+        # (CR-01). Guarded by getattr(request) so drf-spectacular schema generation is safe.
+        if getattr(self, "action", None) == "create" and getattr(self, "request", None) is not None:
+            ctx["trip"] = self._scoped_trip()
+        return ctx
+
+    # ----------------------------------------------------------------------- #
+    # Composite create (EXP-01 / PAY-01,02 / FOOD-01..04 / AUDIT-01).
+    # ----------------------------------------------------------------------- #
+    def create(self, request, *args, **kwargs):
+        """Validate the composite payload + call ``create_expense`` -> 201 {expense,breakdown,balances}.
+
+        The serializer checks shape/ids/coherence; the engine (inside the service) checks the
+        arithmetic and raises ``DomainValidationError`` -> 400 via the global handler (no
+        try/except). ``Idempotency-Key`` dedupes a duplicate composite POST within the trip.
+        """
+        trip = self._scoped_trip()
+        s = ExpenseWriteSerializer(data=request.data, context={"trip": trip})
+        s.is_valid(raise_exception=True)
+        result = create_expense(
+            trip=trip,
+            actor=request.user,
+            idempotency_key=request.headers.get("Idempotency-Key"),
+            **self._service_kwargs(trip, s.validated_data),
+        )
+        return Response(result, status=http_status.HTTP_201_CREATED)
+
+    # ----------------------------------------------------------------------- #
+    # Breakdown detail.
+    # ----------------------------------------------------------------------- #
+    def retrieve(self, request, *args, **kwargs):
+        """Return the scoped expense's read fields + the full per-payer breakdown + balances.
+
+        ``_serialize_expense_result`` (in services.py — the sole engine importer) builds the
+        ``{expense, breakdown, balances}`` shape; money is serialized as decimal strings (CC-38).
+        ``get_object`` 404s a non-member / disabled expense via the scoped queryset.
+        """
+        expense = self.get_object()
+        return Response(_serialize_expense_result(expense))
+
+    # ----------------------------------------------------------------------- #
+    # Edit (audited = version history) — full composite replace + a required reason.
+    # ----------------------------------------------------------------------- #
+    def update(self, request, *args, **kwargs):
+        """Edit an expense via ``edit_expense`` (full composite + reason). PUT and PATCH alike.
+
+        The composite edit is a full replace (the service hard-replaces child rows); both PUT and
+        PATCH validate the full ``ExpenseWriteSerializer`` payload. A blank reason -> the service
+        raises ``AUDIT_ACTOR_REASON_REQUIRED`` -> 400 via the global handler.
+        """
+        expense = self.get_object()
+        s = ExpenseWriteSerializer(data=request.data, context={"trip": expense.trip})
+        s.is_valid(raise_exception=True)
+        result = edit_expense(
+            expense=expense,
+            actor=request.user,
+            reason=request.data.get("reason", ""),
+            **self._service_kwargs(expense.trip, s.validated_data),
+        )
+        return Response(result, status=http_status.HTTP_200_OK)
+
+    def partial_update(self, request, *args, **kwargs):
+        # The composite edit is a full replace; PATCH delegates to the same full-validate path.
+        return self.update(request, *args, **kwargs)
+
+    # ----------------------------------------------------------------------- #
+    # Soft-delete (DELETE with reason) — re-disable -> 409.
+    # ----------------------------------------------------------------------- #
+    def destroy(self, request, *args, **kwargs):
+        """Soft-delete via ``disable_expense`` (reason + actor, append-only audit) -> 204.
+
+        Re-disabling an already-disabled expense raises ``ALREADY_DISABLED`` — mapped to HTTP
+        409 (a conflict, not a bad request). A blank reason raises ``REASON_REQUIRED`` -> 400 via
+        the global handler (every non-conflict ``DomainValidationError`` is re-raised, NOT
+        swallowed, so the 400 handler still sees it).
+        """
+        expense = self.get_object()
+        reason = request.data.get("reason", "")
+        try:
+            disable_expense(expense=expense, actor=request.user, reason=reason)
+        except DomainValidationError as exc:
+            return self._conflict_or_reraise(exc)
+        return Response(status=http_status.HTTP_204_NO_CONTENT)
+
+    # ----------------------------------------------------------------------- #
+    # Restore (POST /{id}/restore/) — restore of an active expense -> 409.
+    # ----------------------------------------------------------------------- #
+    @action(detail=True, methods=["post"])
+    def restore(self, request, pk=None):
+        """Re-enable a disabled expense via ``restore_expense`` (action="enable" audit).
+
+        Restoring an expense that is not disabled raises ``NOT_DISABLED`` -> 409. Returns the
+        restored expense's read representation.
+        """
+        expense = self.get_object()
+        try:
+            restore_expense(
+                expense=expense, actor=request.user, reason=request.data.get("reason", "restore")
+            )
+        except DomainValidationError as exc:
+            return self._conflict_or_reraise(exc)
+        expense.refresh_from_db()
+        return Response(ExpenseReadSerializer(expense).data, status=http_status.HTTP_200_OK)
+
+    # ----------------------------------------------------------------------- #
+    # Helpers.
+    # ----------------------------------------------------------------------- #
+    def _service_kwargs(self, trip, validated_data):
+        """Adapt validated_data to the ``create_expense``/``edit_expense`` kwargs.
+
+        ``ExpenseWriteSerializer`` carries ``category`` as an INT id (already validated same-trip
+        by the serializer); the service expects a ``Category`` instance (it assigns
+        ``Expense.objects.create(category=...)``). Resolve it from the scoped trip's categories.
+        ``participations`` / ``alcohol`` / ``payments`` are plain dict lists the service iterates.
+        """
+        data = dict(validated_data)
+        category = trip.categories.get(id=data.pop("category"))
+        return {
+            "category": category,
+            "date": data["date"],
+            "total": data["total"],
+            "participations": data["participations"],
+            "alcohol": data.get("alcohol", []),
+            "payments": data["payments"],
+        }
+
+    @staticmethod
+    def _conflict_or_reraise(exc):
+        """Map a soft-delete/restore guard code to a 409 Response; re-raise everything else.
+
+        ``ALREADY_DISABLED`` / ``NOT_DISABLED`` (CC-71) are conflicts, returned as a 409
+        ``{code, detail}`` body (mirroring the global handler's shape). Any OTHER
+        ``DomainValidationError`` (e.g. ``REASON_REQUIRED`` on a blank reason) is re-raised so the
+        Plan-01 global handler maps it to 400 — the view never swallows a non-conflict error.
+        """
+        if exc.code in _CONFLICT_CODES:
+            return Response(
+                {"code": exc.code, "detail": str(exc)},
+                status=http_status.HTTP_409_CONFLICT,
+            )
+        raise exc
