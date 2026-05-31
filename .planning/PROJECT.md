@@ -114,5 +114,9 @@ This document evolves at phase transitions and milestone boundaries.
 3. Audit Out of Scope — reasons still valid?
 4. Update Context with current state
 
+## Current State
+
+All 6 v1 phases complete (2026-06-01). The calc engine (Phase 1, 100% covered), persistence/audit/auth (Phase 2), expense service + REST API (Phase 3), receipt upload (Phase 4), the responsive React SPA (Phase 5), and the v1 gap-closure (Phase 6: expense-detail enrichment for HIST-02/RCPT-02 + the `GET /api/categories/?trip=` endpoint for EXP-01/EXP-03) are all shipped and verified. v1 is **feature-complete**, pending the milestone audit + the deferred Docker/Postgres operational UAT (no daemon on the dev host). The full Validated-requirements migration happens at milestone completion.
+
 ---
-*Last updated: 2026-05-30 after initialization*
+*Last updated: 2026-06-01 after Phase 6 (final v1 phase) completion*
