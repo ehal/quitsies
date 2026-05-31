@@ -243,7 +243,10 @@ def _serialize_expense_result(expense) -> dict:
     breakdown = compute_expense_breakdown(e, _overlay_from_snapshot(expense.overlay_snapshot))
     # The ACTIVE receipt only: ``ReceiptPhoto.objects`` (the SoftDeleteModel ACTIVE-only manager)
     # via ``related_name="receipts"`` -> a detached (soft-deleted) receipt is invisible here -> None.
-    active_receipt = expense.receipts.first()
+    # ``order_by("-id")`` makes the pick DETERMINISTIC (WR-02): v1 attaches at most one active
+    # receipt, but if a future multi-receipt epoch ever leaves two active, this deterministically
+    # returns the most-recently-attached one rather than an arbitrary DB-ordered row.
+    active_receipt = expense.receipts.order_by("-id").first()
     return {
         "expense": {
             "id": expense.id,
@@ -361,27 +364,31 @@ def compute_trip_reports(trip) -> dict:
     """
     exponent = _exponent_for(trip)
 
+    # ONE pass over the ACTIVE ledger (objects manager). ``select_related("category")`` JOINs the
+    # category row so ``expense.category.name`` costs no extra query (CR-02: kills the per-expense
+    # N+1), and materializing the queryset ONCE (a single ``for`` over the evaluated list) feeds
+    # BOTH aggregations from the same fetch instead of two full table scans (WR-05).
+    all_expenses = list(trip.expenses.select_related("category").all())
+
     # --- by_category: sum stored Decimal totals per category (no minor-unit round-trip). ---
     category_totals: dict[int, Decimal] = {}
     category_names: dict[int, str] = {}
-    for expense in trip.expenses.all():  # ACTIVE only (objects manager)
+    # --- by_payer: accumulate the rolled-up per_payer_charge across the active ledger. ---
+    charge_minor: dict[int, int] = {}
+    for expense in all_expenses:
         category_totals[expense.category_id] = (
             category_totals.get(expense.category_id, Decimal("0")) + expense.total
         )
-        category_names[expense.category_id] = expense.category.name
+        category_names[expense.category_id] = expense.category.name  # no extra query (select_related)
+        e = _build_expense_input(expense, exponent)
+        overlay = _overlay_from_snapshot(expense.overlay_snapshot)
+        for payer, amt in compute_expense_breakdown(e, overlay).per_payer_charge:
+            charge_minor[payer] = charge_minor.get(payer, 0) + amt
 
     by_category = [
         {"category": cat_id, "name": category_names[cat_id], "total": str(category_totals[cat_id])}
         for cat_id in sorted(category_totals)
     ]
-
-    # --- by_payer: accumulate the rolled-up per_payer_charge across the active ledger. ---
-    charge_minor: dict[int, int] = {}
-    for expense in trip.expenses.all():  # ACTIVE only
-        e = _build_expense_input(expense, exponent)
-        overlay = _overlay_from_snapshot(expense.overlay_snapshot)
-        for payer, amt in compute_expense_breakdown(e, overlay).per_payer_charge:
-            charge_minor[payer] = charge_minor.get(payer, 0) + amt
 
     by_payer = [
         {"payer": pid, "total": str(from_minor(amt, exponent))}
