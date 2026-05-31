@@ -1,0 +1,156 @@
+{
+  "$schema": "https://design-tokens.org/schema.json",
+  "$description": "BUILD INPUT — reconciled copy of design/tokens.json (W3C DTCG). DO NOT hand-edit design/tokens.json; edit this copy. Reconciled to the hand-tuned design/design-system.css :root (the visually-validated look of record): 2 missing semantic tokens added (surface-raised, accent-ring) and the drifted semantic values aligned (bg, credit, credit-weak, debit, debit-weak, danger-weak, fg, surface-sunken, border) + motion.easing.spring aligned to the 1.4 variant. Consumed by frontend/style-dictionary.config.mjs (custom name/tbp-flat transform, outputReferences:false → literal values, filter emits only the flat vars design-system.css consumes).",
+
+  "color": {
+    "$type": "color",
+    "primitive": {
+      "$description": "Raw palette. Never consumed by components directly — only via semantic aliases below.",
+      "warmgray": {
+        "0":   { "$value": "oklch(99% 0.004 75)",  "$type": "color", "$description": "Paper / app background" },
+        "50":  { "$value": "oklch(97.5% 0.005 75)", "$type": "color" },
+        "100": { "$value": "oklch(94.5% 0.006 72)", "$type": "color" },
+        "200": { "$value": "oklch(90% 0.007 70)",   "$type": "color" },
+        "300": { "$value": "oklch(83% 0.008 68)",   "$type": "color" },
+        "400": { "$value": "oklch(71% 0.009 64)",   "$type": "color" },
+        "500": { "$value": "oklch(59% 0.010 60)",   "$type": "color" },
+        "600": { "$value": "oklch(49% 0.011 56)",   "$type": "color" },
+        "700": { "$value": "oklch(39% 0.011 52)",   "$type": "color" },
+        "800": { "$value": "oklch(29% 0.012 50)",   "$type": "color" },
+        "900": { "$value": "oklch(22% 0.011 48)",   "$type": "color", "$description": "Near-black warm ink" },
+        "950": { "$value": "oklch(16% 0.010 46)",   "$type": "color" }
+      },
+      "accent": {
+        "$description": "Sunset coral. The single ownable accent — Airbnb-confident warmth, refined for a money product. Hue ~34° — warm, outside the 220–280° AI band, not a timid pastel.",
+        "50":  { "$value": "oklch(96.5% 0.024 42)", "$type": "color" },
+        "100": { "$value": "oklch(93% 0.045 40)",   "$type": "color" },
+        "200": { "$value": "oklch(87% 0.085 38)",   "$type": "color" },
+        "300": { "$value": "oklch(79% 0.120 36)",   "$type": "color" },
+        "400": { "$value": "oklch(71% 0.150 35)",   "$type": "color" },
+        "500": { "$value": "oklch(64% 0.170 34)",   "$type": "color", "$description": "Brand accent" },
+        "600": { "$value": "oklch(57% 0.165 33)",   "$type": "color", "$description": "Accent hover" },
+        "700": { "$value": "oklch(52% 0.155 32)",   "$type": "color", "$description": "Accent pressed" },
+        "800": { "$value": "oklch(41% 0.110 31)",   "$type": "color" }
+      },
+      "teal": {
+        "$description": "Secondary signal — credit / 'you are owed'. Calm green-teal, colorblind paired with sign+label.",
+        "400": { "$value": "oklch(64% 0.090 175)", "$type": "color" },
+        "500": { "$value": "oklch(55% 0.085 173)", "$type": "color" },
+        "600": { "$value": "oklch(47% 0.075 172)", "$type": "color" }
+      },
+      "amber": {
+        "$description": "Secondary signal — debit attention / 'you owe'. Never the only carrier of meaning.",
+        "400": { "$value": "oklch(78% 0.120 72)", "$type": "color" },
+        "500": { "$value": "oklch(70% 0.125 66)", "$type": "color" },
+        "600": { "$value": "oklch(60% 0.120 60)", "$type": "color" }
+      },
+      "red": {
+        "$description": "Destructive / error only. Not used for money status.",
+        "500": { "$value": "oklch(57% 0.180 27)", "$type": "color" },
+        "600": { "$value": "oklch(50% 0.175 26)", "$type": "color" }
+      },
+      "white": { "$value": "oklch(100% 0 0)", "$type": "color" }
+    },
+
+    "semantic": {
+      "$description": "What components actually consume. Values reconciled to design/design-system.css :root (the look of record).",
+      "bg":            { "$value": "oklch(98.5% 0.004 75)",          "$type": "color", "$description": "App canvas — aligned to CSS (98.5%, was warmgray.0 99%)" },
+      "surface":       { "$value": "{color.primitive.white}",        "$type": "color", "$description": "Cards / sheets" },
+      "surface-sunken":{ "$value": "oklch(97% 0.005 75)",            "$type": "color", "$description": "Inset wells, history density — aligned to CSS (97%, was warmgray.50 97.5%)" },
+      "surface-raised":{ "$value": "{color.primitive.white}",        "$type": "color", "$description": "ADDED — raised surface (white); used by design-system.css --surface-raised" },
+      "fg":            { "$value": "oklch(23% 0.012 50)",            "$type": "color", "$description": "Primary ink — aligned to CSS (23%, was warmgray.900 22%)" },
+      "fg-muted":      { "$value": "oklch(48% 0.012 56)",            "$type": "color", "$description": "Secondary text — aligned to CSS (48% 0.012 56, was warmgray.600 49% 0.011 56)" },
+      "fg-subtle":     { "$value": "oklch(60% 0.010 60)",            "$type": "color", "$description": "Captions, metadata — aligned to CSS (60% 0.010 60, was warmgray.500 59%)" },
+      "border":        { "$value": "oklch(91% 0.006 70)",           "$type": "color", "$description": "Hairline dividers — aligned to CSS (91%, was warmgray.200 90%)" },
+      "border-strong": { "$value": "oklch(84% 0.008 68)",           "$type": "color", "$description": "Aligned to CSS (84% 0.008 68, was warmgray.300 83%)" },
+      "accent":        { "$value": "{color.primitive.accent.500}",   "$type": "color", "$description": "Primary actions, active states, brand" },
+      "accent-hover":  { "$value": "{color.primitive.accent.600}",   "$type": "color" },
+      "accent-press":  { "$value": "{color.primitive.accent.700}",   "$type": "color" },
+      "accent-weak":   { "$value": "{color.primitive.accent.50}",    "$type": "color", "$description": "Accent tint backgrounds (selected chip, active nav, focus ring well)" },
+      "accent-ring":   { "$value": "oklch(64% 0.170 34 / 0.32)",     "$type": "color", "$description": "ADDED — focus ring (accent at 0.32 alpha); used by design-system.css --accent-ring" },
+      "on-accent":     { "$value": "{color.primitive.white}",        "$type": "color" },
+      "credit":        { "$value": "oklch(46% 0.082 172)",          "$type": "color", "$description": "You are owed — aligned to CSS (46% 0.082 172, was teal.600 47% 0.075 172)" },
+      "credit-weak":   { "$value": "oklch(95.5% 0.030 174)",        "$type": "color", "$description": "Aligned to CSS (was 95% 0.03 175)" },
+      "debit":         { "$value": "oklch(56% 0.130 52)",           "$type": "color", "$description": "You owe — aligned to CSS (56% 0.130 52, was amber.600 60% 0.120 60)" },
+      "debit-weak":    { "$value": "oklch(96% 0.038 64)",           "$type": "color", "$description": "Aligned to CSS (was 96% 0.035 72)" },
+      "danger":        { "$value": "oklch(56% 0.185 27)",           "$type": "color", "$description": "Aligned to CSS (56% 0.185 27, was red.500 57% 0.180 27)" },
+      "danger-weak":   { "$value": "oklch(96% 0.032 27)",           "$type": "color", "$description": "Aligned to CSS (was 96% 0.03 27)" }
+    }
+  },
+
+  "space": {
+    "$type": "dimension",
+    "$description": "Single 4px-based scale. No one-off values.",
+    "0": { "$value": "0px",  "$type": "dimension" },
+    "1": { "$value": "4px",  "$type": "dimension" },
+    "2": { "$value": "8px",  "$type": "dimension" },
+    "3": { "$value": "12px", "$type": "dimension" },
+    "4": { "$value": "16px", "$type": "dimension" },
+    "5": { "$value": "20px", "$type": "dimension" },
+    "6": { "$value": "24px", "$type": "dimension" },
+    "8": { "$value": "32px", "$type": "dimension" },
+    "10":{ "$value": "40px", "$type": "dimension" },
+    "12":{ "$value": "48px", "$type": "dimension" },
+    "16":{ "$value": "64px", "$type": "dimension" }
+  },
+
+  "size": {
+    "$type": "dimension",
+    "icon-sm":   { "$value": "16px", "$type": "dimension" },
+    "icon-md":   { "$value": "20px", "$type": "dimension" },
+    "icon-lg":   { "$value": "24px", "$type": "dimension" },
+    "tap-min":   { "$value": "44px", "$type": "dimension", "$description": "Minimum hit target" },
+    "avatar":    { "$value": "38px", "$type": "dimension" },
+    "container": { "$value": "480px","$type": "dimension", "$description": "Mobile content max-width" },
+    "rail":      { "$value": "280px","$type": "dimension", "$description": "Desktop left sidebar width" },
+    "shell-max": { "$value": "1320px","$type": "dimension", "$description": "Desktop shell max-width" }
+  },
+
+  "radius": {
+    "$type": "dimension",
+    "$description": "Small, by role. Pill reserved for participant chips only.",
+    "sm":   { "$value": "8px",   "$type": "dimension", "$description": "Inputs, buttons, small controls" },
+    "md":   { "$value": "12px",  "$type": "dimension", "$description": "Cards, sheets" },
+    "lg":   { "$value": "16px",  "$type": "dimension", "$description": "Large feature cards, dialogs" },
+    "xl":   { "$value": "20px",  "$type": "dimension", "$description": "Hero / feature surfaces" },
+    "pill": { "$value": "999px", "$type": "dimension", "$description": "ONLY participant toggle chips" }
+  },
+
+  "border": {
+    "$type": "dimension",
+    "hairline": { "$value": "1px", "$type": "dimension" },
+    "strong":   { "$value": "1.5px", "$type": "dimension" }
+  },
+
+  "shadow": {
+    "$type": "shadow",
+    "$description": "One light source (top). Soft, low-opacity. No glow.",
+    "e1": { "$type": "shadow", "$value": "0 1px 2px oklch(28% 0.02 50 / 0.05), 0 1px 3px oklch(28% 0.02 50 / 0.06)", "$description": "Resting cards" },
+    "e2": { "$type": "shadow", "$value": "0 4px 14px -3px oklch(28% 0.02 50 / 0.10), 0 2px 6px -2px oklch(28% 0.02 50 / 0.06)", "$description": "Raised / hover" },
+    "e3": { "$type": "shadow", "$value": "0 16px 40px -12px oklch(28% 0.02 50 / 0.16), 0 4px 12px -6px oklch(28% 0.02 50 / 0.08)", "$description": "Sheets, popovers" }
+  },
+
+  "type": {
+    "family": {
+      "$type": "fontFamily",
+      "display": { "$value": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif", "$type": "fontFamily", "$description": "Warm geometric-humanist sans (Cereal-alike). One family; hierarchy from weight + size, not a second face." },
+      "body":    { "$value": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif", "$type": "fontFamily" },
+      "mono":    { "$value": "ui-monospace, \"SF Mono\", Menlo, monospace", "$type": "fontFamily", "$description": "IDs, hashes, audit" }
+    }
+  },
+
+  "motion": {
+    "duration": {
+      "$type": "duration",
+      "fast":   { "$value": "120ms", "$type": "duration" },
+      "base":   { "$value": "180ms", "$type": "duration" },
+      "slow":   { "$value": "220ms", "$type": "duration" }
+    },
+    "easing": {
+      "$type": "cubicBezier",
+      "out":     { "$value": "cubic-bezier(0.16, 1, 0.3, 1)",     "$type": "cubicBezier", "$description": "Enter" },
+      "inout":   { "$value": "cubic-bezier(0.4, 0, 0.2, 1)",      "$type": "cubicBezier" },
+      "spring":  { "$value": "cubic-bezier(0.34, 1.4, 0.64, 1)",  "$type": "cubicBezier", "$description": "Physical action — sheet slide only. Aligned to CSS 1.4 variant (was 1.56)." }
+    }
+  }
+}

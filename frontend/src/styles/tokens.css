@@ -1,0 +1,57 @@
+/**
+ * Do not edit directly, this file was auto-generated.
+ */
+
+:root {
+  --bg: oklch(98.5% 0.004 75); /** App canvas — aligned to CSS (98.5%, was warmgray.0 99%) */
+  --surface: oklch(100% 0 0); /** Cards / sheets */
+  --surface-sunken: oklch(97% 0.005 75); /** Inset wells, history density — aligned to CSS (97%, was warmgray.50 97.5%) */
+  --surface-raised: oklch(100% 0 0); /** ADDED — raised surface (white); used by design-system.css --surface-raised */
+  --fg: oklch(23% 0.012 50); /** Primary ink — aligned to CSS (23%, was warmgray.900 22%) */
+  --fg-muted: oklch(48% 0.012 56); /** Secondary text — aligned to CSS (48% 0.012 56, was warmgray.600 49% 0.011 56) */
+  --fg-subtle: oklch(60% 0.010 60); /** Captions, metadata — aligned to CSS (60% 0.010 60, was warmgray.500 59%) */
+  --border: oklch(91% 0.006 70); /** Hairline dividers — aligned to CSS (91%, was warmgray.200 90%) */
+  --border-strong: oklch(84% 0.008 68); /** Aligned to CSS (84% 0.008 68, was warmgray.300 83%) */
+  --accent: oklch(64% 0.170 34); /** Primary actions, active states, brand */
+  --accent-hover: oklch(57% 0.165 33);
+  --accent-press: oklch(52% 0.155 32);
+  --accent-weak: oklch(96.5% 0.024 42); /** Accent tint backgrounds (selected chip, active nav, focus ring well) */
+  --accent-ring: oklch(64% 0.170 34 / 0.32); /** ADDED — focus ring (accent at 0.32 alpha); used by design-system.css --accent-ring */
+  --on-accent: oklch(100% 0 0);
+  --credit: oklch(46% 0.082 172); /** You are owed — aligned to CSS (46% 0.082 172, was teal.600 47% 0.075 172) */
+  --credit-weak: oklch(95.5% 0.030 174); /** Aligned to CSS (was 95% 0.03 175) */
+  --debit: oklch(56% 0.130 52); /** You owe — aligned to CSS (56% 0.130 52, was amber.600 60% 0.120 60) */
+  --debit-weak: oklch(96% 0.038 64); /** Aligned to CSS (was 96% 0.035 72) */
+  --danger: oklch(56% 0.185 27); /** Aligned to CSS (56% 0.185 27, was red.500 57% 0.180 27) */
+  --danger-weak: oklch(96% 0.032 27); /** Aligned to CSS (was 96% 0.03 27) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+  --sp-16: 64px;
+  --container: 480px; /** Mobile content max-width */
+  --rail-w: 280px; /** Desktop left sidebar width */
+  --shell-max: 1320px; /** Desktop shell max-width */
+  --r-sm: 8px; /** Inputs, buttons, small controls */
+  --r-md: 12px; /** Cards, sheets */
+  --r-lg: 16px; /** Large feature cards, dialogs */
+  --r-xl: 20px; /** Hero / feature surfaces */
+  --r-pill: 999px; /** ONLY participant toggle chips */
+  --e1: 0 1px 2px oklch(28% 0.02 50 / 0.05), 0 1px 3px oklch(28% 0.02 50 / 0.06); /** Resting cards */
+  --e2: 0 4px 14px -3px oklch(28% 0.02 50 / 0.10), 0 2px 6px -2px oklch(28% 0.02 50 / 0.06); /** Raised / hover */
+  --e3: 0 16px 40px -12px oklch(28% 0.02 50 / 0.16), 0 4px 12px -6px oklch(28% 0.02 50 / 0.08); /** Sheets, popovers */
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; /** Warm geometric-humanist sans (Cereal-alike). One family; hierarchy from weight + size, not a second face. */
+  --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace; /** IDs, hashes, audit */
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-slow: 220ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); /** Enter */
+  --ease-inout: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1); /** Physical action — sheet slide only. Aligned to CSS 1.4 variant (was 1.56). */
+}
