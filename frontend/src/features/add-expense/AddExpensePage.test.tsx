@@ -167,6 +167,11 @@ describe("AddExpensePage — happy submit (the real composite body + Idempotency
     await user.clear(payerAmt);
     await user.type(payerAmt, "100.00");
 
+    // The submit button is gated until the live categories query resolves (WR-04) — wait for it to
+    // enable so we never click while the seeded-fallback guard is still blocking submit.
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Добавить расход" })[0]).toBeEnabled(),
+    );
     // Submit (the desktop rail + mobile bar both carry «Добавить расход»; click the first).
     await user.click(screen.getAllByRole("button", { name: "Добавить расход" })[0]);
 
@@ -231,6 +236,10 @@ describe("AddExpensePage — domain 400 routes to its step", () => {
     await user.clear(payerAmt);
     await user.type(payerAmt, "100.00");
 
+    // Wait for the WR-04 submit gate to lift (live categories resolved) before clicking.
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Добавить расход" })[0]).toBeEnabled(),
+    );
     await user.click(screen.getAllByRole("button", { name: "Добавить расход" })[0]);
 
     // The payer-step field-error surfaces …
@@ -270,6 +279,10 @@ describe("AddExpensePage — domain 400 routes to its step", () => {
     await user.clear(payerAmt);
     await user.type(payerAmt, "100.00");
 
+    // Wait for the WR-04 submit gate to lift (live categories resolved) before clicking.
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Добавить расход" })[0]).toBeEnabled(),
+    );
     await user.click(screen.getAllByRole("button", { name: "Добавить расход" })[0]);
 
     // The recoverable error is shown on the payer step, focus returned via scrollTo.
@@ -282,5 +295,44 @@ describe("AddExpensePage — domain 400 routes to its step", () => {
     expect(bodies[0].payments).toHaveLength(1);
     // The on-screen payer rows are still exactly one (no fabricated decomposition rows).
     expect(screen.getAllByLabelText("Сумма плательщика")).toHaveLength(1);
+  });
+});
+
+describe("AddExpensePage — WR-04: never submit a seeded-fallback category id on a cold deep-link", () => {
+  it("blocks submit while the live categories query is unresolved (no cache) — no POST fires", async () => {
+    const user = userEvent.setup();
+    let postCount = 0;
+    // Cold deep-link: GET /api/categories/ HANGS (never resolves), so neither the live query nor any
+    // cache (fresh QueryClient per render → no setup-seed / reports entry) resolves the real ids.
+    // resolveCategoryIds would fall back to the SEEDED 1/2/3 guess — which WR-04 must NEVER submit.
+    server.use(
+      http.get("*/api/categories/", () => new Promise<Response>(() => {})), // hangs forever
+      http.post("*/api/expenses/", () => {
+        postCount += 1;
+        return HttpResponse.json(greek.tavernaDetail, { status: 201 });
+      }),
+    );
+
+    renderPage();
+    await waitForChips();
+
+    // Make the client tally EXACT so the ONLY thing that can stop submit is the WR-04 categories gate.
+    const total = screen.getByLabelText("Сумма по чеку") as HTMLInputElement;
+    await user.clear(total);
+    await user.type(total, "100.00");
+    const payerAmt = screen.getByLabelText("Сумма плательщика") as HTMLInputElement;
+    await user.clear(payerAmt);
+    await user.type(payerAmt, "100.00");
+
+    // The submit buttons are DISABLED (the live categories query is still in flight, no cache) …
+    for (const btn of screen.getAllByRole("button", { name: "Добавить расход" })) {
+      expect(btn).toBeDisabled();
+    }
+
+    // … and clicking the disabled button fires NO request — the seeded-fallback id never reaches
+    // the server. (A disabled button dispatches no click, so this also proves the gate at the UI.)
+    await user.click(screen.getAllByRole("button", { name: "Добавить расход" })[0]);
+    expect(postCount).toBe(0);
+    expect(screen.queryByText("Расход добавлен")).not.toBeInTheDocument();
   });
 });

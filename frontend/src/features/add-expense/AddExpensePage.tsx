@@ -146,6 +146,19 @@ export function AddExpensePage() {
     [liveCategories, cachedCategories, cachedReports],
   );
 
+  // WR-04: the live GET /api/categories/?trip= query is the AUTHORITATIVE source of the real
+  // per-trip category ids. On a COLD deep-link into this form (no prior navigation, empty cache)
+  // none of the live query / setup-seed cache / reports cache has resolved yet, so
+  // `resolveCategoryIds` falls back to the documented v1 SEEDED_CATEGORY_IDS (1/2/3). Submitting in
+  // that window would file under a GUESSED id and 400 on any trip whose ids are not 1/2/3. We treat
+  // the category map as trustworthy ONLY once an authoritative source has resolved — the live query
+  // succeeded, OR a cached real source (setup-seed list / reports) is already present. Until then we
+  // disable submit and block the submit handler, so a seeded-fallback id can never reach the server.
+  // (We deliberately do NOT reseed categoryId to undefined — that reintroduces the 06-04 reseed race
+  // where the survey is seeded with an undefined id; the gate is at SUBMIT time, not in state.)
+  const categoriesAuthoritative =
+    categoriesQuery.isSuccess || cachedCategories !== undefined || cachedReports !== undefined;
+
   const [state, dispatch] = useReducer(surveyReducer, members, (m) => {
     const init = initialSurveyState(m);
     return { ...init, date: today(), categoryId: categoryIds.food };
@@ -184,10 +197,18 @@ export function AddExpensePage() {
   const tally = computeTally(state.total, state.payers, minorUnits);
 
   // Pre-format the tally display strings via Intl (display only — the integers come from computeTally).
+  // Build the decimal string from the integer minor units with NO float arithmetic (CR-03 — the
+  // "never float in the money path" rule covers display helpers that round-trip through IEEE-754).
+  // e.g. minor=18641, minorUnits=2 -> "186.41" exactly (the old `/ 10 ** minorUnits` gave
+  // 186.41000000000001). For a 0-minor-unit currency there is no fraction, so emit no trailing dot.
   const fmt = (minor: number) => {
     const sign = minor < 0 ? "-" : "";
-    const whole = Math.abs(minor) / 10 ** minorUnits;
-    const parts = formatParts(`${sign}${whole.toFixed(minorUnits)}`, currency || "EUR", minorUnits);
+    const digits = String(Math.abs(minor)).padStart(minorUnits + 1, "0");
+    const cut = digits.length - minorUnits;
+    const intPart = digits.slice(0, cut);
+    const fracPart = digits.slice(cut);
+    const decimal = minorUnits > 0 ? `${sign}${intPart}.${fracPart}` : `${sign}${intPart}`;
+    const parts = formatParts(decimal, currency || "EUR", minorUnits);
     return `${parts.cur}${parts.integer}${parts.fraction}`;
   };
 
@@ -259,6 +280,15 @@ export function AddExpensePage() {
 
   function submit(values: AddExpenseFormValues) {
     clearErrors();
+
+    // WR-04: never submit with a SEEDED-fallback category id. If no authoritative category source
+    // has resolved yet (cold deep-link window), block the submit and show a transient banner —
+    // the live query is in flight and the button is already disabled; the user retries once it
+    // lands. This guarantees the GUESSED 1/2/3 ids can never reach the server for a non-seeded trip.
+    if (!categoriesAuthoritative) {
+      setBannerError("Загружаем категории поездки — секунду, и можно сохранять.");
+      return;
+    }
 
     // Re-validate the tally (the single client check). If the payers don't sum to the total exactly,
     // reveal the payer field-error and scroll to step G — submit NOTHING, preserve all input.
@@ -549,7 +579,13 @@ export function AddExpensePage() {
                 <b>{fmt(tally.totalMinor)}</b>
               </div>
             </div>
-            <Button type="submit" variant="primary" block size="lg" disabled={mutation.isPending}>
+            <Button
+              type="submit"
+              variant="primary"
+              block
+              size="lg"
+              disabled={mutation.isPending || !categoriesAuthoritative}
+            >
               {mutation.isPending ? "Сохраняю…" : "Добавить расход"}
             </Button>
             <p className="hint" style={{ textAlign: "center", marginTop: "var(--sp-1)" }}>
@@ -560,7 +596,12 @@ export function AddExpensePage() {
 
         {/* H — sticky submit bar (mobile) */}
         <div className="submit-bar">
-          <Button type="submit" variant="primary" block disabled={mutation.isPending}>
+          <Button
+            type="submit"
+            variant="primary"
+            block
+            disabled={mutation.isPending || !categoriesAuthoritative}
+          >
             {mutation.isPending ? "Сохраняю…" : "Добавить расход"}
           </Button>
         </div>
