@@ -24,6 +24,8 @@ contract carves THIS module out (``ignore_imports``) while still forbidding the 
 everywhere else under ``apps.expenses.*``.
 """
 
+import hashlib
+import json
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -53,6 +55,13 @@ ALREADY_DISABLED = "ALREADY_DISABLED"
 
 #: restore/enable of an expense that is not currently disabled (guarded no-op — CC-71).
 NOT_DISABLED = "NOT_DISABLED"
+
+#: an ``Idempotency-Key`` was reused within a trip for a DIFFERENT logical payload (G1). The key
+#: promised "this is the same request"; a different payload means the client reused the key by
+#: mistake. The view maps this to HTTP 409 (a conflict — the same mechanism as the re-disable 409),
+#: NEVER a silent replay of the wrong expense. Defined here (not in domain/errors.py) because
+#: idempotency is a Phase-3 service concern, mirroring ALREADY_DISABLED/NOT_DISABLED above.
+IDEMPOTENCY_KEY_PAYLOAD_MISMATCH = "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
 
 
 # --------------------------------------------------------------------------- #
@@ -307,26 +316,48 @@ def create_expense(
     payments,
     idempotency_key=None,
 ):
-    """Persist an expense + its child rows + a create audit, atomically, and return the
-    engine-computed breakdown + recomputed balances.
+    """Persist an expense + its child rows + a create audit, atomically, and return
+    ``(result, created)`` — the engine-computed breakdown + recomputed balances, and whether this
+    call created a FRESH expense (``True``) or replayed a prior one (``False``).
+
+    The ``created`` flag drives the view's status code (G2): ``201`` for a fresh create, ``200``
+    for an idempotent replay.
 
     Idempotency (A4 / Pitfall 7): an optional ``idempotency_key`` dedupes duplicate composite
-    POSTs WITHIN a trip. A prior submit replays to the SAME expense (no duplicate). The fast path
-    is a pre-check; concurrent double-submits are made correct by reserving the ``(trip, key)``
-    row INSIDE the atomic write — the loser hits the ``unique(trip, key)`` constraint, the whole
-    transaction rolls back (no orphan duplicate expense ever commits), and the winner is replayed.
+    POSTs WITHIN a trip. A prior submit with the SAME payload replays to the SAME expense (no
+    duplicate); a prior submit with a DIFFERENT payload under the same key is a 409 conflict (G1 —
+    ``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH``). The fast path is a pre-check; concurrent double-submits
+    are made correct by reserving the ``(trip, key)`` row INSIDE the atomic write — the loser hits
+    the ``unique(trip, key)`` constraint, the whole transaction rolls back (no orphan duplicate
+    expense ever commits), and the winner is replayed.
+
+    Returns:
+        tuple[dict, bool]: ``(result, created)`` — ``result`` is ``{expense, breakdown, balances}``;
+        ``created`` is ``True`` for a fresh create, ``False`` for a replay.
 
     Raises:
-        DomainValidationError: propagated from the engine on invalid arithmetic (-> 400).
+        DomainValidationError: propagated from the engine on invalid arithmetic (-> 400); or
+            ``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH`` on a same-key/different-payload resubmit (-> 409).
     """
+    # The stable hash of THIS request's logical payload — used to detect key reuse (G1) on replay
+    # and stored on reserve. Computed once whether or not a key is present (cheap; ignored if no key).
+    payload_hash = _idempotency_payload_hash(
+        category=category,
+        date=date,
+        total=total,
+        participations=participations,
+        alcohol=alcohol,
+        payments=payments,
+    )
+
     # Fast-path replay: a prior submit with this key (scoped to THIS trip — T-03-08) returns the
-    # SAME expense without doing any work.
-    replay = _idempotency_replay(trip, idempotency_key)
+    # SAME expense without doing any work (or 409s on a payload mismatch).
+    replay = _idempotency_replay(trip, idempotency_key, payload_hash)
     if replay is not None:
-        return replay
+        return replay, False
 
     try:
-        return _create_expense_atomic(
+        result = _create_expense_atomic(
             trip=trip,
             actor=actor,
             category=category,
@@ -336,11 +367,21 @@ def create_expense(
             alcohol=alcohol,
             payments=payments,
             idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
         )
+        return result, True
     except _IdempotencyRace:
         # A concurrent submit won the (trip, key) race; the duplicate write rolled back. Replay
-        # the winner (it is now committed by the racing transaction).
-        return _idempotency_replay(trip, idempotency_key)
+        # the winner (it is now committed by the racing transaction). Guard the committed-visibility
+        # assumption (IN-02): if the winner's row is somehow not yet visible, surface a 409 conflict
+        # rather than returning a malformed None body.
+        replay = _idempotency_replay(trip, idempotency_key, payload_hash)
+        if replay is None:
+            raise DomainValidationError(
+                IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+                "concurrent submit for this Idempotency-Key could not be replayed; please retry.",
+            )
+        return replay, False
 
 
 @transaction.atomic
@@ -355,6 +396,7 @@ def _create_expense_atomic(
     alcohol,
     payments,
     idempotency_key,
+    payload_hash,
 ):
     """The atomic body of ``create_expense`` (one ``transaction.atomic()``):
 
@@ -419,8 +461,8 @@ def _create_expense_atomic(
         reason="",
     )
 
-    # 5. Reserve the idempotency key (raises _IdempotencyRace on a concurrent duplicate).
-    _idempotency_reserve(trip, idempotency_key, expense)
+    # 5. Reserve the idempotency key + payload hash (raises _IdempotencyRace on a concurrent dup).
+    _idempotency_reserve(trip, idempotency_key, expense, payload_hash)
 
     return _serialize_expense_result(expense)
 
@@ -751,27 +793,86 @@ def setup_trip(*, actor, name, currency, participants):
 # --------------------------------------------------------------------------- #
 # Idempotency (A4 / Pitfall 7) — replay a duplicate composite POST to the SAME expense.
 # --------------------------------------------------------------------------- #
-def _idempotency_replay(trip, idempotency_key):
-    """Return the re-serialized prior expense for ``(trip, idempotency_key)``, or ``None``.
+def _idempotency_payload_hash(*, category, date, total, participations, alcohol, payments) -> str:
+    """Stable sha256-hex of the LOGICAL composite payload (G1) — deterministic ordering.
 
-    A prior submit with this key (scoped to THIS trip — T-03-08) replays to the SAME expense,
-    re-serialized (no duplicate created). Balances are still recomputed live on replay (only the
-    expense identity is deduped).
+    Two requests with the SAME logical content hash IDENTICALLY regardless of dict/list ordering
+    on the wire: rows are sorted by their natural key (participations by person_id, payments by
+    payer_id, alcohol by its tuple) and every ``Decimal`` is stringified (so ``30`` and ``30.00``
+    that both parse to ``Decimal("30.00")`` via the serializer hash the same, while a genuinely
+    different amount differs). ``date`` is rendered ISO. ``category`` is reduced to its id. The
+    canonical structure is JSON-serialized with ``sort_keys=True`` + no whitespace, then hashed.
+
+    This is the value stored on reserve and compared on replay: a same-key/same-payload resubmit
+    replays the original; a same-key/DIFFERENT-payload resubmit is a key-reuse conflict (409).
+    """
+    category_id = category.id if hasattr(category, "id") else category
+    canonical = {
+        "category": category_id,
+        "date": str(date),
+        "total": str(total),
+        "participations": sorted(
+            (
+                {
+                    "person": p["person"],
+                    "ate": bool(p.get("ate", True)),
+                    "drank": bool(p.get("drank", False)),
+                }
+                for p in participations
+            ),
+            key=lambda r: r["person"],
+        ),
+        "alcohol": sorted(
+            (
+                {"kind": a["kind"], "unit_price": str(a["unit_price"]), "qty": str(a["qty"])}
+                for a in alcohol
+            ),
+            key=lambda r: (r["kind"], r["unit_price"], r["qty"]),
+        ),
+        "payments": sorted(
+            ({"payer": pay["payer"], "amount": str(pay["amount"])} for pay in payments),
+            key=lambda r: (r["payer"], r["amount"]),
+        ),
+    }
+    blob = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _idempotency_lookup(trip, idempotency_key):
+    """Return the stored ``IdempotencyKey`` row for ``(trip, key)`` (scoped to THIS trip — T-03-08),
+    or ``None`` when there is no key or no prior submit.
     """
     if not idempotency_key:
         return None
-    existing = (
+    return (
         IdempotencyKey.objects.filter(trip=trip, key=idempotency_key)
         .select_related("expense")
         .first()
     )
+
+
+def _idempotency_replay(trip, idempotency_key, payload_hash):
+    """Replay the prior expense for ``(trip, idempotency_key)``, or ``None`` if none exists.
+
+    Compares ``payload_hash`` to the stored hash: an IDENTICAL payload replays to the SAME expense
+    (re-serialized — no duplicate created; balances are still recomputed live, only the expense
+    identity is deduped). A DIFFERENT payload under the same key raises
+    ``DomainValidationError(IDEMPOTENCY_KEY_PAYLOAD_MISMATCH)`` -> 409 (the key was reused for a
+    different request — G1). Returns ``None`` when there is no prior row for this key.
+    """
+    existing = _idempotency_lookup(trip, idempotency_key)
     if existing is None:
         return None
+    if existing.payload_hash != payload_hash:
+        raise DomainValidationError(
+            IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+            "this Idempotency-Key was already used for a different request payload.",
+        )
     return _serialize_expense_result(existing.expense)
 
 
-def _idempotency_reserve(trip, idempotency_key, expense):
-    """Reserve the ``(trip, idempotency_key) -> expense`` row; raise ``_IdempotencyRace`` on a race.
+def _idempotency_reserve(trip, idempotency_key, expense, payload_hash):
+    """Reserve the ``(trip, key) -> (expense, payload_hash)`` row; raise ``_IdempotencyRace`` on a race.
 
     The ``unique(trip, key)`` constraint serializes concurrent double-submits (Pitfall 7). The
     insert runs in a NESTED ``atomic()`` savepoint so that a constraint ``IntegrityError`` only
@@ -779,12 +880,15 @@ def _idempotency_reserve(trip, idempotency_key, expense):
     Postgres). On a conflict we raise ``_IdempotencyRace``, which propagates out of
     ``_create_expense_atomic``'s ``transaction.atomic()`` — rolling back the just-created
     duplicate expense + children + audit so NO orphan duplicate ever commits — and the caller
-    replays the winner.
+    replays the winner. The ``payload_hash`` is stored so a later same-key resubmit can detect a
+    payload mismatch (G1).
     """
     if not idempotency_key:
         return
     try:
         with transaction.atomic():
-            IdempotencyKey.objects.create(trip=trip, key=idempotency_key, expense=expense)
+            IdempotencyKey.objects.create(
+                trip=trip, key=idempotency_key, expense=expense, payload_hash=payload_hash
+            )
     except IntegrityError as exc:
         raise _IdempotencyRace from exc

@@ -26,7 +26,13 @@ import pytest
 
 from apps.audit.models import AuditLogEntry
 from apps.expenses import services
-from apps.expenses.models import AlcoholLine, Expense, Participation, Payment
+from apps.expenses.models import (
+    AlcoholLine,
+    Expense,
+    IdempotencyKey,
+    Participation,
+    Payment,
+)
 from apps.trips.models import Category, Person
 from apps.trips.services import create_trip
 from domain.errors import (
@@ -75,7 +81,7 @@ def test_composite_create_persists_all_rows_and_returns_breakdown():
     owner, trip, category, people = _trip_with_people(n_people=3)
     a, b, c = people
 
-    result = services.create_expense(
+    result, created = services.create_expense(
         trip=trip,
         actor=owner,
         category=category,
@@ -85,6 +91,8 @@ def test_composite_create_persists_all_rows_and_returns_breakdown():
         alcohol=[],
         payments=[_payment(a, "30.00")],
     )
+    # A fresh create returns created=True (the G2 flag the view turns into 201).
+    assert created is True
 
     # All rows persisted (all-or-nothing).
     assert Expense.objects.filter(trip=trip).count() == 1
@@ -345,13 +353,16 @@ def test_idempotency_replay_returns_same_expense():
     a, b, c = people
     kwargs = _create_kwargs(owner, category, [a, b, c], a)
 
-    first = services.create_expense(trip=trip, idempotency_key="abc", **kwargs)
-    second = services.create_expense(trip=trip, idempotency_key="abc", **kwargs)
+    first, first_created = services.create_expense(trip=trip, idempotency_key="abc", **kwargs)
+    second, second_created = services.create_expense(trip=trip, idempotency_key="abc", **kwargs)
 
     # Exactly one expense persisted (the second was a replay).
     assert Expense.objects.filter(trip=trip).count() == 1
     # Same expense identity returned both times.
     assert first["expense"]["id"] == second["expense"]["id"]
+    # G2: the first call CREATED (201), the replay did NOT (200).
+    assert first_created is True
+    assert second_created is False
 
 
 def test_idempotency_key_scoped_to_trip():
@@ -362,10 +373,10 @@ def test_idempotency_key_scoped_to_trip():
     owner2, trip2, cat2, people2 = _trip_with_people(n_people=2)
     a2, b2 = people2
 
-    r1 = services.create_expense(
+    r1, _ = services.create_expense(
         trip=trip1, idempotency_key="abc", **_create_kwargs(owner1, cat1, [a1, b1], a1, "20.00")
     )
-    r2 = services.create_expense(
+    r2, _ = services.create_expense(
         trip=trip2, idempotency_key="abc", **_create_kwargs(owner2, cat2, [a2, b2], a2, "20.00")
     )
 
@@ -386,3 +397,114 @@ def test_no_idempotency_key_creates_two_expenses():
     services.create_expense(trip=trip, **kwargs)
 
     assert Expense.objects.filter(trip=trip).count() == 2
+
+
+# --------------------------------------------------------------------------- #
+# Part B (G1/G5): payload-hash 409 mismatch, order-insensitive hash, and the race-replay path
+# --------------------------------------------------------------------------- #
+def test_idempotency_payload_hash_is_order_insensitive():
+    """The canonical hash (G1) ignores row ORDER: the same logical payload with participations /
+    payments listed in a different order hashes IDENTICALLY (so a reorder replays, never 409)."""
+    owner, trip, category, people = _trip_with_people(n_people=2)
+    a, b = people
+
+    h1 = services._idempotency_payload_hash(
+        category=category,
+        date="2026-05-31",
+        total=Decimal("30.00"),
+        participations=[_participation(a), _participation(b)],
+        alcohol=[],
+        payments=[_payment(a, "30.00")],
+    )
+    h2 = services._idempotency_payload_hash(
+        category=category,
+        date="2026-05-31",
+        total=Decimal("30.00"),
+        participations=[_participation(b), _participation(a)],  # reversed order
+        alcohol=[],
+        payments=[_payment(a, "30.00")],
+    )
+    assert h1 == h2
+
+    # A genuinely different amount changes the hash.
+    h3 = services._idempotency_payload_hash(
+        category=category,
+        date="2026-05-31",
+        total=Decimal("40.00"),  # different total
+        participations=[_participation(a), _participation(b)],
+        alcohol=[],
+        payments=[_payment(a, "40.00")],
+    )
+    assert h3 != h1
+
+
+def test_idempotency_same_key_different_payload_raises_mismatch():
+    """G1: reusing a key with a DIFFERENT payload raises IDEMPOTENCY_KEY_PAYLOAD_MISMATCH and
+    creates no second expense."""
+    owner, trip, category, people = _trip_with_people(n_people=2)
+    a, b = people
+
+    services.create_expense(
+        trip=trip, idempotency_key="k", **_create_kwargs(owner, category, [a], a, "20.00")
+    )
+    with pytest.raises(DomainValidationError) as exc_info:
+        services.create_expense(
+            trip=trip, idempotency_key="k",
+            **_create_kwargs(owner, category, [a, b], b, "40.00"),  # different payload, same key
+        )
+    assert exc_info.value.code == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+    assert Expense.objects.filter(trip=trip).count() == 1
+    assert Expense.objects.get(trip=trip).total == Decimal("20.00")
+
+
+def test_idempotency_race_rolls_back_duplicate_and_replays_winner(monkeypatch):
+    """G5 (simultaneous double-submit): when a concurrent submit reserved the (trip, key) row
+    FIRST, the racing create rolls its duplicate back (the unique constraint -> _IdempotencyRace)
+    and replays the WINNER — ONE expense, no orphan duplicate.
+
+    sqlite-fast has no real concurrency, so the race is simulated deterministically: the WINNER
+    expense + its IdempotencyKey row (same payload hash) are pre-created, then ``_idempotency_lookup``
+    is patched to return ``None`` on its FIRST call (the fast-path replay, as if the winner had not
+    yet committed) and the real row thereafter. The racing ``create_expense`` therefore skips the
+    fast path, persists a DUPLICATE expense, hits the unique constraint on reserve, rolls the
+    duplicate back, and replays the committed winner.
+    """
+    owner, trip, category, people = _trip_with_people(n_people=2)
+    a, b = people
+    kwargs = _create_kwargs(owner, category, [a, b], a, "20.00")
+
+    # The WINNER: a committed expense + its idempotency row, with the SAME payload hash the racing
+    # request will compute (so the replay matches rather than 409ing).
+    winner_result, _ = services.create_expense(trip=trip, **kwargs)  # no key yet
+    winner = Expense.objects.get(id=winner_result["expense"]["id"])
+    winner_hash = services._idempotency_payload_hash(
+        category=category,
+        date="2026-05-31",
+        total=Decimal("20.00"),
+        participations=kwargs["participations"],
+        alcohol=[],
+        payments=kwargs["payments"],
+    )
+    IdempotencyKey.objects.create(trip=trip, key="race", expense=winner, payload_hash=winner_hash)
+
+    assert Expense.objects.filter(trip=trip).count() == 1  # only the winner so far
+
+    # Patch the lookup so the FIRST call (fast-path) misses, simulating "winner not yet visible".
+    real_lookup = services._idempotency_lookup
+    calls = {"n": 0}
+
+    def flaky_lookup(t, key):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return None  # fast-path replay sees nothing -> proceeds to the atomic create
+        return real_lookup(t, key)
+
+    monkeypatch.setattr(services, "_idempotency_lookup", flaky_lookup)
+
+    result, created = services.create_expense(trip=trip, idempotency_key="race", **kwargs)
+
+    # The racing create rolled its duplicate back and replayed the winner: still ONE expense, and
+    # the result identity is the WINNER (no orphan duplicate committed). created=False (a replay).
+    assert Expense.all_objects.filter(trip=trip).count() == 1
+    assert result["expense"]["id"] == winner.id
+    assert created is False

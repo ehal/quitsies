@@ -661,7 +661,9 @@ def test_money_is_string_everywhere(authenticated_client, user):
 # Task 3 — idempotency replay (A4 / Pitfall 7)
 # --------------------------------------------------------------------------- #
 def test_idempotency_replay_same_key_no_duplicate(authenticated_client, user):
-    """Two POSTs with the SAME Idempotency-Key -> exactly one Expense; the 2nd references it."""
+    """Two POSTs with the SAME key + payload -> ONE Expense, 201 then 200, byte-identical body,
+    and EXACTLY ONE audit row (the replay writes ZERO new audit rows) — G2/G4."""
+    from apps.audit.models import AuditLogEntry
     from apps.expenses.models import Expense
 
     trip = _trip_owned_by(user)
@@ -670,13 +672,111 @@ def test_idempotency_replay_same_key_no_duplicate(authenticated_client, user):
     body = _valid_expense_body(trip, cat, a, [a], total="30.00")
 
     r1 = authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="abc-123")
-    assert r1.status_code == 201, r1.content
+    assert r1.status_code == 201, r1.content  # fresh create -> 201 (G2)
     r2 = authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="abc-123")
-    assert r2.status_code == 201, r2.content
+    assert r2.status_code == 200, r2.content  # idempotent replay -> 200 (G2)
 
     # Exactly ONE expense persisted, and the replay references the same id (no duplicate).
     assert Expense.objects.filter(trip=trip).count() == 1
-    assert r1.json()["expense"]["id"] == r2.json()["expense"]["id"]
+    eid = r1.json()["expense"]["id"]
+    assert r2.json()["expense"]["id"] == eid
+    # The replay body is BYTE-IDENTICAL to the original (re-serialized from the same expense).
+    assert r1.content == r2.content
+    # EXACTLY ONE create audit row for that expense — the replay wrote ZERO new audit rows (G4).
+    assert (
+        AuditLogEntry.objects.filter(
+            target_type="expenses.expense", target_id=eid, action="create"
+        ).count()
+        == 1
+    )
+
+
+def test_idempotency_same_key_different_payload_409(authenticated_client, user):
+    """G1: the SAME key reused with a DIFFERENT payload -> 409 IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+    no second expense created, the original untouched."""
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+
+    first_body = _valid_expense_body(trip, cat, a, [a], total="30.00")
+    r1 = authenticated_client.post("/api/expenses/", first_body, format="json", HTTP_IDEMPOTENCY_KEY="dup-key")
+    assert r1.status_code == 201, r1.content
+
+    # SAME key, DIFFERENT logical payload (different total + participants + payment).
+    different_body = _valid_expense_body(trip, cat, b, [a, b], total="50.00")
+    r2 = authenticated_client.post("/api/expenses/", different_body, format="json", HTTP_IDEMPOTENCY_KEY="dup-key")
+    assert r2.status_code == 409, r2.content
+    assert r2.json()["code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH", r2.content
+
+    # Still exactly ONE expense (the original); the mismatched second request created nothing.
+    assert Expense.objects.filter(trip=trip).count() == 1
+    assert Expense.objects.get(trip=trip).total == Decimal("30.00")
+
+
+def test_idempotency_reorders_payload_still_replays(authenticated_client, user):
+    """G1: the same logical payload with rows in a DIFFERENT order hashes identically -> a 200
+    replay (no duplicate, no spurious 409). Proves the canonical hash is order-insensitive."""
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+
+    body1 = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [
+            {"person": a.id, "ate": True, "drank": False},
+            {"person": b.id, "ate": True, "drank": False},
+        ],
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    # Same content, participations listed in the OTHER order.
+    body2 = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [
+            {"person": b.id, "ate": True, "drank": False},
+            {"person": a.id, "ate": True, "drank": False},
+        ],
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    r1 = authenticated_client.post("/api/expenses/", body1, format="json", HTTP_IDEMPOTENCY_KEY="order-key")
+    assert r1.status_code == 201, r1.content
+    r2 = authenticated_client.post("/api/expenses/", body2, format="json", HTTP_IDEMPOTENCY_KEY="order-key")
+    assert r2.status_code == 200, r2.content  # reordered == same logical payload -> replay, not 409
+    assert Expense.objects.filter(trip=trip).count() == 1
+
+
+def test_idempotency_softdeleted_original_keeps_key_occupied(authenticated_client, user):
+    """G4: create with key K, soft-delete that expense, re-submit with K -> the SAME (now disabled)
+    expense is returned, NO new expense is created, and it is NOT resurrected."""
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = _valid_expense_body(trip, cat, a, [a], total="30.00")
+
+    r1 = authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="soft-key")
+    assert r1.status_code == 201, r1.content
+    eid = r1.json()["expense"]["id"]
+
+    # Soft-delete the expense (the IdempotencyKey row still points at it — it is not hard-deleted).
+    delete = authenticated_client.delete(f"/api/expenses/{eid}/", {"reason": "wrong"}, format="json")
+    assert delete.status_code in (200, 204), delete.content
+    assert Expense.all_objects.get(id=eid).status == "disabled"
+
+    # Re-submit with the SAME key + payload -> replays the SAME (disabled) expense, no new row.
+    r2 = authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="soft-key")
+    assert r2.status_code == 200, r2.content
+    assert r2.json()["expense"]["id"] == eid
+    # Still exactly ONE expense ever (no duplicate), and it is STILL disabled (NOT resurrected).
+    assert Expense.all_objects.filter(trip=trip).count() == 1
+    assert Expense.all_objects.get(id=eid).status == "disabled"
+    assert r2.json()["expense"]["status"] == "disabled"
 
 
 def test_idempotency_different_key_creates_two(authenticated_client, user):

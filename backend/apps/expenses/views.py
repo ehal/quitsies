@@ -29,6 +29,7 @@ The IDOR spine is copied VERBATIM from the Phase-2 trips viewset:
 
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status as http_status
 from rest_framework import viewsets
 from rest_framework.decorators import action
@@ -51,6 +52,7 @@ from .serializers import (
 )
 from .services import (
     ALREADY_DISABLED,
+    IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
     NOT_DISABLED,
     _serialize_expense_result,
     compute_trip_balances,
@@ -65,11 +67,13 @@ from .services import (
     setup_trip,
 )
 
-#: The soft-delete / restore guard codes the service raises (CC-71). The global handler would
-#: map these to 400; the view instead maps them to HTTP 409 Conflict (a re-disable / restore of
-#: an already-in-that-state expense is a conflict, not a bad request). Every OTHER
-#: ``DomainValidationError`` still falls through to the 400 handler.
-_CONFLICT_CODES = frozenset({ALREADY_DISABLED, NOT_DISABLED})
+#: The guard codes the service raises that are CONFLICTS, not bad requests (the view maps them to
+#: HTTP 409 instead of the global 400 handler): the soft-delete/restore re-state guards (CC-71)
+#: and an Idempotency-Key reused for a different payload (G1). Every OTHER ``DomainValidationError``
+#: still falls through to the 400 handler.
+_CONFLICT_CODES = frozenset(
+    {ALREADY_DISABLED, NOT_DISABLED, IDEMPOTENCY_KEY_PAYLOAD_MISMATCH}
+)
 
 
 def _conflict_or_reraise(exc):
@@ -158,23 +162,50 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # ----------------------------------------------------------------------- #
     # Composite create (EXP-01 / PAY-01,02 / FOOD-01..04 / AUDIT-01).
     # ----------------------------------------------------------------------- #
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=False,
+                description=(
+                    "Optional per-trip dedupe key (G3). Resubmitting with the SAME key and the "
+                    "SAME payload replays the original expense and returns HTTP 200 (instead of "
+                    "201) with the identical body — no duplicate is created. Reusing the key with "
+                    "a DIFFERENT payload returns HTTP 409 (IDEMPOTENCY_KEY_PAYLOAD_MISMATCH)."
+                ),
+            )
+        ]
+    )
     def create(self, request, *args, **kwargs):
-        """Validate the composite payload + call ``create_expense`` -> 201 {expense,breakdown,balances}.
+        """Validate the composite payload + call ``create_expense`` -> 201 fresh / 200 replay.
 
         The serializer checks shape/ids/coherence; the engine (inside the service) checks the
-        arithmetic and raises ``DomainValidationError`` -> 400 via the global handler (no
-        try/except). ``Idempotency-Key`` dedupes a duplicate composite POST within the trip.
+        arithmetic and raises ``DomainValidationError`` -> 400 via the global handler.
+        ``Idempotency-Key`` dedupes a duplicate composite POST within the trip (G1/G2): an
+        identical resubmit replays the original expense as ``200`` (``created=False``); a fresh
+        create is ``201`` (``created=True``); a same-key/different-payload resubmit is a ``409``
+        conflict (``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH``, routed via ``_conflict_or_reraise`` — every
+        other ``DomainValidationError`` still falls through to the 400 handler).
         """
         trip = self._scoped_trip()
         s = ExpenseWriteSerializer(data=request.data, context={"trip": trip})
         s.is_valid(raise_exception=True)
-        result = create_expense(
-            trip=trip,
-            actor=request.user,
-            idempotency_key=request.headers.get("Idempotency-Key"),
-            **self._service_kwargs(trip, s.validated_data),
+        try:
+            result, created = create_expense(
+                trip=trip,
+                actor=request.user,
+                idempotency_key=request.headers.get("Idempotency-Key"),
+                **self._service_kwargs(trip, s.validated_data),
+            )
+        except DomainValidationError as exc:
+            # An Idempotency-Key payload mismatch is a 409; arithmetic codes re-raise -> 400.
+            return _conflict_or_reraise(exc)
+        status_code = (
+            http_status.HTTP_201_CREATED if created else http_status.HTTP_200_OK
         )
-        return Response(result, status=http_status.HTTP_201_CREATED)
+        return Response(result, status=status_code)
 
     # ----------------------------------------------------------------------- #
     # Breakdown detail.

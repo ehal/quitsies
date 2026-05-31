@@ -180,6 +180,11 @@ class IdempotencyKey(models.Model):
     ``IntegrityError`` -> the service falls back to replaying the now-existing row). The key is
     scoped to the trip, so a replay only ever returns the caller's own trip's expense (closes the
     Idempotency-Key cross-trip replay threat, T-03-08).
+
+    ``payload_hash`` is a stable sha256 hex of the LOGICAL request payload, stored on reserve (G1).
+    A replay with the SAME key but a DIFFERENT payload is a client error (the key was reused for a
+    different request) -> the service raises ``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH`` -> HTTP 409. An
+    identical payload replays to the same expense. ``max_length=64`` fits a sha256 hex digest.
     """
 
     trip = models.ForeignKey(
@@ -189,6 +194,8 @@ class IdempotencyKey(models.Model):
     expense = models.ForeignKey(
         Expense, on_delete=models.PROTECT, related_name="idempotency_keys"
     )
+    #: sha256 hex of the canonical logical payload (G1); compared on replay to detect key reuse.
+    payload_hash = models.CharField(max_length=64)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
