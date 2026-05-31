@@ -23,6 +23,7 @@ separate ``@pytest.mark.postgres`` concern deferred to a later wave.
 from decimal import Decimal
 
 import pytest
+from django.test import override_settings
 
 from apps.audit.models import AuditLogEntry
 from apps.expenses import services
@@ -40,7 +41,7 @@ from domain.errors import (
     PAYMENTS_SUM_MISMATCH,
     DomainValidationError,
 )
-from tests.backend.factories import UserFactory
+from tests.backend.factories import UserFactory, make_upload
 
 pytestmark = pytest.mark.django_db
 
@@ -508,3 +509,95 @@ def test_idempotency_race_rolls_back_duplicate_and_replays_winner(monkeypatch):
     assert Expense.all_objects.filter(trip=trip).count() == 1
     assert result["expense"]["id"] == winner.id
     assert created is False
+
+
+# --------------------------------------------------------------------------- #
+# Plan 06-02: enriched detail — components-as-strings + input rows + receipt
+#             null -> present -> null (HIST-02 / RCPT-02).
+#
+# The SINGLE shared service shape (_serialize_expense_result, used by create/edit/retrieve/replay)
+# must carry breakdown.food_component/alcohol_component as decimal STRINGS (off the Plan 06-01
+# engine breakdown), the who-ate/drank/paid INPUT rows echoed from the STORED children (never
+# derived from shares — Pitfall 5), and the FULL ReceiptRead receipt for the ACTIVE receipt (or
+# None). All UNMARKED (sqlite-fast) — these are correctness assertions (CLAUDE.md rule).
+# --------------------------------------------------------------------------- #
+
+#: Swap STORAGES['receipts'] to InMemoryStorage so attach_receipt never touches the filesystem
+#: (the callable-storage seam, 04-RESEARCH Pitfall 3 — mirrors test_receipts_api.py).
+_RECEIPTS_INMEMORY = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+    "receipts": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+}
+
+
+def test_detail_carries_components_rows_and_receipt():
+    """The enriched detail (Plan 06-02) carries food/alcohol components as STRINGS, the
+    participations/payments/alcohol_lines INPUT rows, and the receipt null -> present -> null
+    lifecycle (full ReceiptRead shape with the auth-gated receipt-detail url)."""
+    owner, trip, category, people = _trip_with_people(n_people=3, supports_alcohol=True)
+    a, b, c = people
+
+    # Total 30.00 = food 24.00 + a 6.00 by-item alcohol line. All three eat AND drink so the split
+    # is valid (a positive alcohol component requires >= 1 drinker — domain.split guard), and the
+    # clean component split holds: food 2400 over 3 eaters, alcohol 600 over 3 drinkers.
+    result, created = services.create_expense(
+        trip=trip,
+        actor=owner,
+        category=category,
+        date="2026-05-31",
+        total=Decimal("30.00"),
+        participations=[_participation(p, ate=True, drank=True) for p in (a, b, c)],
+        alcohol=[{"kind": "item", "unit_price": Decimal("6.00"), "qty": Decimal("1")}],
+        payments=[_payment(a, "30.00")],
+    )
+    assert created is True
+
+    # 1. Components are NESTED in breakdown and are exact decimal STRINGS (CC-38), never floats.
+    breakdown = result["breakdown"]
+    assert breakdown["food_component"] == "24.00"
+    assert breakdown["alcohol_component"] == "6.00"
+    assert isinstance(breakdown["food_component"], str)
+    assert isinstance(breakdown["alcohol_component"], str)
+    # food + alcohol == total (INV-2) holds on the serialized strings too.
+    assert Decimal(breakdown["food_component"]) + Decimal(breakdown["alcohol_component"]) == Decimal(
+        "30.00"
+    )
+
+    # 2. participations echo the STORED rows (ids + ate/drank booleans) — NOT derived from shares.
+    assert {"person": a.id, "ate": True, "drank": True} in result["participations"]
+    assert len(result["participations"]) == 3
+
+    # 3. payments echo the stored payer rows; amount is a STRING (CC-38), field name "payer".
+    assert {"payer": a.id, "amount": "30.00"} in result["payments"]
+
+    # 4. alcohol_lines echo the stored line; unit_price + qty are STRINGS (CC-38 / CC-47b). qty is a
+    #    4-dp DecimalField -> "1.0000" (cosmetic width; the frontend qty is z.string()).
+    assert len(result["alcohol_lines"]) == 1
+    line = result["alcohol_lines"][0]
+    assert line["kind"] == "item"
+    assert line["unit_price"] == "6.00"
+    assert isinstance(line["qty"], str)
+    assert Decimal(line["qty"]) == Decimal("1")
+
+    # 5. receipt is None at create time (no ReceiptPhoto exists yet).
+    assert result["receipt"] is None
+
+    # --- receipt lifecycle: attach -> present, detach -> null (RCPT-02) ---
+    expense = Expense.objects.get(trip=trip)
+    with override_settings(STORAGES=_RECEIPTS_INMEMORY):
+        # attach a tiny valid in-memory PNG (the Phase-4 image-bytes helper — no new bytes authored).
+        services.attach_receipt(
+            expense=expense, actor=owner, uploaded_file=make_upload(name="r.png")
+        )
+        attached = services._serialize_expense_result(expense)
+        # receipt now carries the FULL ReceiptRead shape: an id + the auth-gated receipt-detail url.
+        assert attached["receipt"] is not None
+        assert attached["receipt"]["id"] is not None
+        assert "/api/receipts/" in attached["receipt"]["url"]
+
+        # detach (soft-delete) -> the ACTIVE manager no longer surfaces it -> receipt is None again.
+        receipt = expense.receipts.get(pk=attached["receipt"]["id"])
+        services.detach_receipt(receipt=receipt, actor=owner, reason="wrong photo")
+        detached = services._serialize_expense_result(expense)
+        assert detached["receipt"] is None
