@@ -25,10 +25,11 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 
 import { createExpense } from "../../api/expenses";
+import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import type { CategoryT, ReportsT } from "../../api/dto";
 import { domainCodeToStep, toUiError } from "../../lib/errors";
@@ -124,19 +125,25 @@ export function AddExpensePage() {
     [persons],
   );
 
-  // The branch slug → real category id map (WR-01). We RESOLVE from already-cached server data when
-  // available — the setup-seeded categories (['trip-categories', tripId], cached by CreateTripPage)
-  // or, failing that, the reports by_category name→id map (['reports', tripId]) — so a real trip
-  // whose category ids are NOT the seeded 1/2/3 files expenses under the correct category. Only when
-  // no cached source resolves a slug do we fall back to the documented v1 seeded order (setup_trip
-  // creates Food/Store/Excursion in order). This is a per-render read of the cache, so it picks up
-  // categories that arrive after mount. See HUMAN-UAT FOLLOW-UP-5 for the proper backend endpoint.
-  // (The screen test seeds explicit ids via MSW; with no category cache it uses the seeded default.)
+  // The branch slug → REAL category id map. The AUTHORITATIVE source is now a live
+  // GET /api/categories/?trip= query (Plan 06-03) — so a 2nd+ trip whose category ids are NOT the
+  // seeded 1/2/3 files expenses under the correct ids (fixes the latent multi-trip 400). We still
+  // fall back to the opportunistic setup-seed cache (['trip-categories', tripId], populated by
+  // CreateTripPage before the first fetch resolves) and then the reports by_category name→id map,
+  // and finally the documented v1 seeded order — all via the existing resolveCategoryIds, which
+  // prefers whichever source resolves each slug first. (The screen test serves categories via MSW.)
+  const categoriesQuery = useQuery({
+    queryKey: queryKeys.categories(tripId),
+    queryFn: () => listCategories(tripId),
+    enabled: Number.isFinite(tripId),
+  });
+  const liveCategories = categoriesQuery.data;
   const cachedCategories = queryClient.getQueryData<CategoryT[]>(queryKeys.tripCategories(tripId));
   const cachedReports = queryClient.getQueryData<ReportsT>(queryKeys.reports(tripId));
   const categoryIds: CategoryIdMap = useMemo(
-    () => resolveCategoryIds(cachedCategories, cachedReports),
-    [cachedCategories, cachedReports],
+    // Prefer the live-fetched list; the setup-seed cache is the pre-fetch fallback.
+    () => resolveCategoryIds(liveCategories ?? cachedCategories, cachedReports),
+    [liveCategories, cachedCategories, cachedReports],
   );
 
   const [state, dispatch] = useReducer(surveyReducer, members, (m) => {
@@ -577,9 +584,12 @@ const CATEGORY_LABEL: Record<CategorySlug, string> = {
 };
 
 /**
- * The documented v1 seeded fallback: setup_trip creates Food/Store/Excursion in this fixed order,
- * so on a freshly-seeded trip these are the ids. Used ONLY when no cached server source resolves a
- * slug (WR-01) — a real trip whose ids differ overrides these from cache.
+ * The documented v1 seeded LOADING fallback. The live GET /api/categories/?trip= query (Plan 06-03)
+ * is now the AUTHORITATIVE source — these ids are used ONLY in the brief window before that query (or
+ * the setup-seed/reports cache) resolves a slug, so the survey is never seeded with an undefined
+ * category id (which would 400 on submit). The live query ALWAYS overrides per-slug once it lands, so
+ * a 2nd+ trip whose ids are not 1/2/3 files under its REAL ids (the multi-trip 400 is fixed). setup_trip
+ * creates Food/Store/Excursion in this fixed order, so on a freshly-seeded trip these happen to match.
  */
 const SEEDED_CATEGORY_IDS: CategoryIdMap = { food: 1, store: 2, exc: 3 };
 

@@ -21,6 +21,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { getExpense, restoreExpense } from "../../api/expenses";
+import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
@@ -37,7 +38,7 @@ import {
   Toast,
 } from "../../components";
 import type { NavItem } from "../../components";
-import type { ExpenseDetailT, PersonT } from "../../api/dto";
+import type { CategoryT, ExpenseDetailT, PersonT } from "../../api/dto";
 import { SharesTable } from "./SharesTable";
 import type { SharesBreakdown } from "./SharesTable";
 import { ReceiptPanel } from "./ReceiptPanel";
@@ -83,6 +84,15 @@ export function ExpenseDetailPage() {
     enabled: Number.isFinite(tripId) && Number.isFinite(expenseId),
   });
 
+  // The trip's categories (Plan 06-03) — to render the REAL category name instead of a bare id.
+  // Presentation only: the detail expense carries just the category id; this maps it to a name.
+  const categoriesQuery = useQuery({
+    queryKey: queryKeys.categories(tripId),
+    queryFn: () => listCategories(tripId),
+    enabled: Number.isFinite(tripId),
+  });
+  const categoryNameOf = categoryNameResolver(categoriesQuery.data);
+
   const restore = useMutation({
     mutationFn: () => restoreExpense(expenseId),
     onSuccess: async () => {
@@ -127,6 +137,7 @@ export function ExpenseDetailPage() {
           persons={persons}
           currency={currency}
           minorUnits={minorUnits}
+          categoryNameOf={categoryNameOf}
           tripId={tripId}
           expenseId={expenseId}
           deleteOpen={deleteOpen}
@@ -155,6 +166,7 @@ function DetailBody({
   persons,
   currency,
   minorUnits,
+  categoryNameOf,
   tripId,
   expenseId,
   deleteOpen,
@@ -168,6 +180,7 @@ function DetailBody({
   persons: PersonT[];
   currency: string;
   minorUnits: number;
+  categoryNameOf: (categoryId: number) => string;
   tripId: number;
   expenseId: number;
   deleteOpen: boolean;
@@ -195,7 +208,7 @@ function DetailBody({
     paid: result.payments.map((p) => ({ id: p.payer, amount: p.amount })),
   };
 
-  const categoryName = resolveCategoryName(expense.category, persons);
+  const categoryName = categoryNameOf(expense.category);
 
   return (
     <div className={`detail-grid ${styles.edPage}`}>
@@ -296,13 +309,16 @@ function DetailBody({
 }
 
 /**
- * Resolve a category id → a display label. The detail contract carries only the category id (no name);
- * persons don't carry it either, so we show a stable «Категория #id» until a categories source is
- * wired (the design name "Food/Еда" is not on this endpoint — never fabricated). Presentation only.
+ * Build a category id → display-name resolver from the trip's categories (GET /api/categories/,
+ * Plan 06-03). The detail expense carries only the category id; this maps it to the REAL name. While
+ * the categories query is loading (or for an unknown id) it falls back to a stable «#id» — never a
+ * fabricated design name. Presentation only.
  */
-function resolveCategoryName(categoryId: number, _persons: PersonT[]): string {
-  void _persons;
-  return `Категория #${categoryId}`;
+function categoryNameResolver(
+  categories: CategoryT[] | undefined,
+): (categoryId: number) => string {
+  const byId = new Map((categories ?? []).map((c) => [c.id, c.name]));
+  return (categoryId) => byId.get(categoryId) ?? `#${categoryId}`;
 }
 
 // --------------------------------------------------------------------------- //

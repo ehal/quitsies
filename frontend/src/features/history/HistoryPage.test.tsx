@@ -166,7 +166,8 @@ describe("HistoryPage — normal (paginated, day-grouped)", () => {
     const user = userEvent.setup();
     renderHistory();
 
-    const row = await screen.findByText("Категория #" + greek.CATEGORY_IDS.food);
+    // The row now renders the REAL category name (Plan 06-03 listCategories) — food id 1 → "Еда".
+    const row = await screen.findByText("Еда");
     await user.click(row);
 
     const sentinel = await screen.findByTestId("detail-id");

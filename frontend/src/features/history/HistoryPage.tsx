@@ -31,6 +31,7 @@ import { useNavigate } from "react-router-dom";
 
 import { listExpenses, restoreExpense } from "../../api/expenses";
 import { listSettlements } from "../../api/settlements";
+import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
@@ -47,7 +48,7 @@ import {
   Toast,
 } from "../../components";
 import type { NavItem } from "../../components";
-import type { ExpenseReadT, PersonT, SettlementT } from "../../api/dto";
+import type { CategoryT, ExpenseReadT, PersonT, SettlementT } from "../../api/dto";
 import { groupByDay, mergeLedger } from "./historyMerge";
 import { HistoryRow } from "./HistoryRow";
 import styles from "./HistoryPage.module.css";
@@ -92,11 +93,14 @@ function nameResolver(persons: PersonT[]): (id: number) => string {
 }
 
 /**
- * Resolve a category id → a display label. The history list row carries only the category id (no name
- * — 05-RESEARCH "History"), so we render a stable «Категория #id». Never fabricated to a design name.
+ * Build a category id → display-name resolver from the trip's categories (GET /api/categories/,
+ * Plan 06-03). A history row carries only the category id; this maps it to the REAL name. While the
+ * categories query is loading (or for an unknown id) it falls back to a stable «#id» — never
+ * fabricated to a design name. Presentation only.
  */
-function categoryResolver(): (categoryId: number) => string {
-  return (categoryId: number) => `Категория #${categoryId}`;
+function categoryResolver(categories: CategoryT[] | undefined): (categoryId: number) => string {
+  const byId = new Map((categories ?? []).map((c) => [c.id, c.name]));
+  return (categoryId: number) => byId.get(categoryId) ?? `#${categoryId}`;
 }
 
 export function HistoryPage() {
@@ -123,6 +127,13 @@ export function HistoryPage() {
   const settlementsQuery = useQuery({
     queryKey: queryKeys.settlements(tripId),
     queryFn: () => listSettlements(tripId),
+    enabled,
+  });
+
+  // The trip's categories (Plan 06-03) — to render REAL category names on each row (not «Категория #id»).
+  const categoriesQuery = useQuery({
+    queryKey: queryKeys.categories(tripId),
+    queryFn: () => listCategories(tripId),
     enabled,
   });
 
@@ -204,6 +215,7 @@ export function HistoryPage() {
         <LedgerList
           groups={groups}
           persons={persons}
+          categories={categoriesQuery.data}
           tripId={tripId}
           currency={currency}
           minorUnits={minorUnits}
@@ -230,6 +242,7 @@ export function HistoryPage() {
 function LedgerList({
   groups,
   persons,
+  categories,
   tripId,
   currency,
   minorUnits,
@@ -241,6 +254,7 @@ function LedgerList({
 }: {
   groups: ReturnType<typeof groupByDay>;
   persons: PersonT[];
+  categories: CategoryT[] | undefined;
   tripId: number;
   currency: string;
   minorUnits: number;
@@ -250,7 +264,7 @@ function LedgerList({
   onRestore: (expenseId: number) => void;
   restoringId: number | null;
 }) {
-  const categoryName = categoryResolver();
+  const categoryName = categoryResolver(categories);
   const personName = nameResolver(persons);
 
   return (
