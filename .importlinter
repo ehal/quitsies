@@ -40,9 +40,18 @@ name = only expenses.services imports the engine
 type = forbidden
 # Wildcard over every apps.expenses submodule (models/views/serializers/... — including the
 # not-yet-created Wave 3-4 views/serializers) treated as individual modules (as_packages =
-# False). The engine importer is apps.expenses.services; when Wave 2 adds it with a
-# legitimate engine import, carve it out here via ignore_imports. Today no expenses module
-# imports the engine, so the contract is KEPT.
+# False). The engine importer is apps.expenses.services (Wave 2 — the ORM<->DTO bridge); it is
+# carved out below via ignore_imports so it ALONE may reach the engine, while every OTHER
+# expenses module (views/serializers/models/...) is still forbidden — a stray
+# `from domain.orchestrators import ...` there BREAKS the contract (proven by
+# test_importlinter_single_importer.py). services.py reaches the engine INDIRECTLY through the
+# `domain` package re-export (apps.expenses.services -> domain -> domain.<engine>), so the
+# carve-out ignores ONLY that first re-export hop (services -> domain). `domain` itself is NOT a
+# forbidden module (domain.errors/domain.types are the legitimately-shared typed contract), so
+# dropping this one edge exempts services' indirect engine reach WITHOUT weakening the rule for
+# any other module: a DIRECT `from domain.orchestrators import ...` in views/serializers/models
+# is a different edge (module -> domain.orchestrators) and still BREAKS the contract (proven by
+# the violation-probe test).
 as_packages = False
 source_modules =
     apps.expenses.*
@@ -52,3 +61,5 @@ forbidden_modules =
     domain.orchestrators
     domain.netting
     domain.money
+ignore_imports =
+    apps.expenses.services -> domain

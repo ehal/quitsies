@@ -1,0 +1,335 @@
+"""The ORM<->engine bridge — THE SOLE module that imports the pure ``domain/`` calc engine.
+
+Thin DRF views -> fat service (here) -> pure engine. This module:
+
+* maps ORM rows (:class:`Expense` + children) into the engine's frozen DTOs
+  (``ExpenseInput`` / ``ParticipationInput`` / ``AlcoholLineInput`` / ``PaymentInput`` /
+  ``PayerOverlay``) at the integer-minor-unit boundary (``to_minor``/``from_minor`` — NEVER
+  ``float``; CLAUDE.md THE CRITICAL SECTION);
+* owns every atomic multi-row write (``create_expense`` / ``edit_expense`` /
+  ``disable_expense`` / ``restore_expense``) wrapped in ``transaction.atomic()`` so the ledger
+  is never half-written, calling the Phase-2 audit primitives (``write_audit`` / ``disable``)
+  for the append-only history;
+* recomputes "who owes whom" on read (``compute_trip_balances``) over the ACTIVE ledger,
+  feeding each expense's FROZEN ``overlay_snapshot`` into the engine (CC-23), then folding
+  ``Settlement`` rows in post-engine (the engine has no settlement input — 03-RESEARCH
+  Pattern 5);
+* dedupes composite POSTs via an optional ``Idempotency-Key`` (Task 3).
+
+The engine raises ``DomainValidationError`` (stable ``code``) from here; the Plan-01 global
+``custom_exception_handler`` surfaces it as HTTP 400 ``{code, detail}``.
+
+Because this is the single engine importer, the ``.importlinter`` ``single-engine-importer``
+contract carves THIS module out (``ignore_imports``) while still forbidding the engine modules
+everywhere else under ``apps.expenses.*``.
+"""
+
+from django.db import transaction
+
+from apps.audit.services import serialize_snapshot, write_audit
+from domain import (
+    AlcoholLineInput,
+    AlcoholMode,
+    ExpenseInput,
+    ParticipationInput,
+    PayerOverlay,
+    PaymentInput,
+    compute_expense_breakdown,
+    from_minor,
+    net_balances,
+    to_minor,
+)
+from domain.errors import DomainValidationError
+
+from .models import AlcoholLine, Expense, Participation, Payment
+
+#: re-disable of an already-disabled expense (the view maps this to 409 — CC-71). ``disable()``
+#: itself does NOT guard, so the service guards before calling it.
+ALREADY_DISABLED = "ALREADY_DISABLED"
+
+#: restore/enable of an expense that is not currently disabled (guarded no-op — CC-71).
+NOT_DISABLED = "NOT_DISABLED"
+
+
+# --------------------------------------------------------------------------- #
+# Scale + ORM->DTO mapping (the SOLE place to_minor / the engine DTOs are used).
+# --------------------------------------------------------------------------- #
+def _exponent_for(trip) -> int:
+    """Minor-unit decimal places for the trip's currency.
+
+    v1 is single-currency EUR -> ``2`` (A6). The engine's ``to_minor``/``from_minor`` take an
+    explicit exponent, so multi-currency (v2) only needs a per-trip ``minor_units`` here —
+    there is NEVER a hardcoded divide-by-100 in the money path (CLAUDE.md / CC-29 / CC-54).
+    """
+    return 2  # EUR (A6)
+
+
+def _build_expense_input(expense, exponent: int) -> ExpenseInput:
+    """Map an :class:`Expense` + its child rows into the engine's frozen ``ExpenseInput``.
+
+    ``is_food = expense.category.supports_alcohol`` (Pitfall 4 — the one flag drives the
+    alcohol path); ``qty`` stays ``Decimal`` (CC-47b); each payment line is converted with
+    ``to_minor`` BEFORE the engine sums them (Pitfall 3).
+    """
+    return ExpenseInput(
+        total_minor=to_minor(expense.total, exponent),
+        is_food=expense.category.supports_alcohol,
+        participations=tuple(
+            ParticipationInput(person_id=p.person_id, ate=p.ate, drank=p.drank)
+            for p in expense.participations.all()
+        ),
+        alcohol_lines=tuple(
+            AlcoholLineInput(
+                mode=AlcoholMode.BY_VOLUME if line.kind == "volume" else AlcoholMode.BY_ITEM,
+                unit_price_minor=to_minor(line.unit_price, exponent),
+                qty=line.qty,  # Decimal (litres or count) — never float (CC-47b)
+            )
+            for line in expense.alcohol_lines.all()
+        ),
+        payments=tuple(
+            PaymentInput(
+                payer_person_id=pay.payer_id, amount_minor=to_minor(pay.amount, exponent)
+            )
+            for pay in expense.payments.all()
+        ),
+    )
+
+
+def _capture_overlay_snapshot(trip) -> list:
+    """Freeze the live ``Person.settled_by`` overlay AS-OF now onto the expense (CC-23).
+
+    Returns ``[[person_id, payer_id], ...]`` — only NON-null pairs (a null settled_by means
+    self-settling, which ``PayerOverlay.resolve`` defaults to). A JSON array of 2-int arrays
+    avoids the jsonb int-vs-str-key trap (Pitfall 6).
+    """
+    return [[p.id, p.settled_by_id] for p in trip.persons.all() if p.settled_by_id is not None]
+
+
+def _overlay_from_snapshot(snapshot) -> PayerOverlay:
+    """Reconstruct a ``PayerOverlay`` from the FROZEN snapshot — never from live settled_by.
+
+    This is the CC-23 guarantee: balances read the snapshot stored on the expense at create/
+    edit time, so a later live ``settled_by`` reconfigure cannot rewrite historical balances.
+    ``PayerOverlay.__post_init__`` raises ``OVERLAY_DUPLICATE_PERSON`` on a duplicate person_id.
+    """
+    return PayerOverlay(settled_by=tuple((pid, payer) for pid, payer in snapshot))
+
+
+# --------------------------------------------------------------------------- #
+# Result serialization (used by create, edit, AND idempotency replay — define once).
+# --------------------------------------------------------------------------- #
+def _serialize_breakdown(breakdown, exponent: int) -> dict:
+    """Serialize an ``ExpenseBreakdown`` — every money value an exact decimal STRING (CC-38)."""
+    return {
+        "per_individual": [
+            {"person": pid, "amount": str(from_minor(amt, exponent))}
+            for pid, amt in breakdown.per_individual
+        ],
+        "per_payer_charge": [
+            {"payer": pid, "amount": str(from_minor(amt, exponent))}
+            for pid, amt in breakdown.per_payer_charge
+        ],
+        "per_payer_balance": [
+            {"payer": pid, "amount": str(from_minor(amt, exponent))}
+            for pid, amt in breakdown.per_payer_balance
+        ],
+    }
+
+
+def _serialize_expense_result(expense) -> dict:
+    """Build the standard service return: ``{expense, breakdown, balances}``.
+
+    Used by BOTH the fresh-create path and the idempotency replay (Task 3), so a replay returns
+    the IDENTICAL shape as a fresh create (re-serializing the stored expense). ``balances`` are
+    ALWAYS recomputed live on read (recompute-on-read is the single source of truth) — only the
+    expense identity is deduped on replay. Money is serialized as exact decimal strings (CC-38).
+    """
+    exponent = _exponent_for(expense.trip)
+    e = _build_expense_input(expense, exponent)
+    breakdown = compute_expense_breakdown(e, _overlay_from_snapshot(expense.overlay_snapshot))
+    return {
+        "expense": {
+            "id": expense.id,
+            "trip": expense.trip_id,
+            "category": expense.category_id,
+            "date": str(expense.date),
+            "total": str(expense.total),
+            "status": expense.status,
+        },
+        "breakdown": _serialize_breakdown(breakdown, exponent),
+        "balances": compute_trip_balances(expense.trip),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Recompute-on-read balances (+ settlement fold, Task 2).
+# --------------------------------------------------------------------------- #
+def compute_trip_balances(trip) -> dict:
+    """Recompute "who owes whom" from the ACTIVE ledger — no stored/mutable balance column.
+
+    Folds the engine over ``trip.expenses.all()`` (the default ``objects`` manager = ACTIVE
+    only, so a soft-deleted expense contributes 0 and a netted pair re-opens — CC-67/CC-25),
+    feeding each expense's FROZEN ``overlay_snapshot`` into ``compute_expense_breakdown``.
+    Each expense's ``per_payer_balance`` is one signed balance map; ``Settlement`` rows are
+    folded in post-engine as single-debtor/single-creditor maps (the engine has NO settlement
+    input — 03-RESEARCH Pattern 5), then ``net_balances`` produces the pairwise edges.
+
+    Returns ``{per_payer: [{payer, balance}], edges: [{debtor, creditor, amount}]}`` — money as
+    exact decimal strings (CC-38).
+    """
+    exponent = _exponent_for(trip)
+    per_expense_balances: list[dict] = []
+    accumulated: dict[int, int] = {}
+
+    for expense in trip.expenses.all():  # ACTIVE only (objects manager)
+        e = _build_expense_input(expense, exponent)
+        overlay = _overlay_from_snapshot(expense.overlay_snapshot)
+        bal = dict(compute_expense_breakdown(e, overlay).per_payer_balance)
+        per_expense_balances.append(bal)
+        for payer, amt in bal.items():
+            accumulated[payer] = accumulated.get(payer, 0) + amt
+
+    for s in trip.settlements.all():  # ACTIVE settlements (objects manager)
+        amt = to_minor(s.amount, exponent)
+        # A2 sign convention (Pitfall 2 — the #1 settlement bug): "from_payer paid to_payer
+        # amount" IMPROVES from_payer's net position (owes that much less) and worsens
+        # to_payer's. positive balance = is owed, negative = owes. A single-debtor/
+        # single-creditor map nets UNIQUELY (never AMBIGUOUS_MULTI_PAYER_NETTING).
+        settle_map = {s.from_payer_id: +amt, s.to_payer_id: -amt}
+        per_expense_balances.append(settle_map)
+        for payer, a in settle_map.items():
+            accumulated[payer] = accumulated.get(payer, 0) + a
+
+    edges = net_balances(per_expense_balances)
+    return {
+        "per_payer": [
+            {"payer": pid, "balance": str(from_minor(amt, exponent))}
+            for pid, amt in sorted(accumulated.items())
+        ],
+        "edges": [
+            {
+                "debtor": edge.debtor_payer_id,
+                "creditor": edge.creditor_payer_id,
+                "amount": str(from_minor(edge.amount_minor, exponent)),
+            }
+            for edge in edges
+        ],
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Composite atomic create (EXP-01 / PAY-01/02 / FOOD-01..04 / AUDIT-01).
+# --------------------------------------------------------------------------- #
+@transaction.atomic
+def create_expense(
+    *,
+    trip,
+    actor,
+    category,
+    date,
+    total,
+    participations,
+    alcohol,
+    payments,
+    idempotency_key=None,
+):
+    """Persist an expense + its child rows + a create audit, atomically, and return the
+    engine-computed breakdown + recomputed balances.
+
+    The whole body is one ``transaction.atomic()``:
+
+    1. **Idempotency replay** (Task 3): if ``idempotency_key`` already exists for this trip,
+       return the SAME expense re-serialized (no duplicate).
+    2. Capture the overlay snapshot (CC-23 freeze).
+    3. Persist ``Expense`` + ``Payment[]`` + ``Participation[]`` + ``AlcoholLine[]``. The
+       person/payer/category ids arrive already validated same-trip by the Plan-03 serializer.
+    4. Build the DTO and call ``compute_expense_breakdown`` — THIS VALIDATES the arithmetic
+       (Sigma payments != total, alcohol with no drinker, no participants, negative total, ...)
+       and raises ``DomainValidationError``, which rolls back the step-3 inserts. (persist-then-
+       validate is INTENTIONAL under ``atomic()`` — a rejection persists NOTHING.)
+    5. Write the create audit (create is not accountable -> no reason required).
+    6. Return the standard ``{expense, breakdown, balances}`` shape.
+
+    Raises:
+        DomainValidationError: propagated from the engine on invalid arithmetic (-> 400).
+    """
+    # 1. Idempotency replay hook — wired in Task 3 (IdempotencyKey model + unique(trip, key)).
+    #    Until then this is a no-op so Task 1 is independently green.
+    replay = _idempotency_replay(trip, idempotency_key)
+    if replay is not None:
+        return replay
+
+    # 2. Freeze the overlay AS-OF creation (CC-23).
+    snapshot = _capture_overlay_snapshot(trip)
+
+    # 3. Persist the parent + child rows.
+    expense = Expense.objects.create(
+        trip=trip,
+        category=category,
+        date=date,
+        total=total,
+        overlay_snapshot=snapshot,
+        created_by=actor,
+    )
+    for pay in payments:
+        Payment.objects.create(
+            expense=expense, trip=trip, payer_id=pay["payer"], amount=pay["amount"]
+        )
+    for part in participations:
+        Participation.objects.create(
+            expense=expense,
+            trip=trip,
+            person_id=part["person"],
+            ate=part.get("ate", True),
+            drank=part.get("drank", False),
+        )
+    for line in alcohol:
+        AlcoholLine.objects.create(
+            expense=expense,
+            trip=trip,
+            kind=line["kind"],
+            unit_price=line["unit_price"],
+            qty=line["qty"],
+        )
+
+    # 4. Validate via the engine (raises DomainValidationError -> rolls back the atomic block).
+    exponent = _exponent_for(trip)
+    e = _build_expense_input(expense, exponent)
+    compute_expense_breakdown(e, _overlay_from_snapshot(snapshot))
+
+    # 5. Append-only create audit (create is not an accountable action — no reason required).
+    write_audit(
+        trip=trip,
+        actor=actor,
+        action="create",
+        target=expense,
+        before=None,
+        after=serialize_snapshot(expense),
+        reason="",
+    )
+
+    # 6. Record the idempotency key — wired in Task 3 (no-op until the model exists).
+    replay = _idempotency_record(trip, idempotency_key, expense)
+    if replay is not None:
+        return replay
+
+    return _serialize_expense_result(expense)
+
+
+# --------------------------------------------------------------------------- #
+# Idempotency hooks — no-ops in Task 1; Task 3 fills them with the IdempotencyKey store.
+# --------------------------------------------------------------------------- #
+def _idempotency_replay(trip, idempotency_key):
+    """Return the re-serialized prior expense for ``(trip, idempotency_key)``, or ``None``.
+
+    Task-1 no-op (no key store yet); Task 3 wires the ``IdempotencyKey`` lookup.
+    """
+    return None
+
+
+def _idempotency_record(trip, idempotency_key, expense):
+    """Persist the ``(trip, idempotency_key) -> expense`` mapping; return a replay dict or ``None``.
+
+    Task-1 no-op; Task 3 wires the unique(trip, key) insert + IntegrityError race fallback.
+    """
+    return None
