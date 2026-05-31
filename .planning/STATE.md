@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T20:34:30.572Z"
+last_updated: "2026-05-31T20:58:04.218Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 33
-  completed_plans: 32
+  completed_plans: 33
   percent: 83
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 6 (Close v1 gaps: expense-detail enrichment (HIST-02/RCPT-02) + categories endpoint (EXP-01/03)) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
 Last activity: 2026-05-31
 
-Progress: [██████████] 97%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -84,6 +84,7 @@ Progress: [██████████] 97%
 | Phase 06 P06-01 | 6min | 2 tasks | 3 files |
 | Phase 06 P06-03 | 13min | 2 tasks tasks | 4 files files |
 | Phase 06 P06-02 | 21min | 2 tasks | 2 files |
+| Phase 06 P06-04 | 15min | 3 tasks tasks | 11 files files |
 
 ## Accumulated Context
 
@@ -170,6 +171,8 @@ Recent decisions affecting current work:
 - [Phase ?]: [06-03]: GET /api/categories/?trip= is a ReadOnlyModelViewSet on the flat router scoped by ?trip= AND trip__memberships__user (list-IDOR); missing ?trip= -> [] (none()), writes auto-405, unauth 401. Placed in apps.expenses though Category lives in apps.trips. Both import-linter contracts KEPT (no engine import).
 - [Phase ?]: [06-02]: Enriched the SINGLE shared _serialize_expense_result shape (create/edit/retrieve/replay) for HIST-02/RCPT-02 — breakdown.food_component/alcohol_component nested as str(from_minor(...)) off the Plan-01 engine breakdown (NO alcohol aggregation in the service; single-engine-importer KEPT); TOP-LEVEL participations/payments/alcohol_lines echoed from the STORED children (never derived from shares; a comped eater has share 0 but ate=True); receipt = full ReceiptReadSerializer(active_receipt).data (auth-gated receipt-detail url) or null (null at create -> present after attach -> null after detach). Money/qty are decimal STRINGS end to end.
 - [Phase ?]: [06-02]: ReceiptReadSerializer imported at MODULE scope into services.py (not function-local) — serializers.py provably imports only django/drf/apps.trips.models/domain.errors/.models and models.py imports neither, so no import cycle exists; the receipt sub-object is the FULL ReceiptRead shape (RESEARCH Open-Q1) matching the frontend ReceiptRead zod + ReceiptPanel verbatim (zero adapter), not minimal {id,url}. Test uses all-eat-AND-all-drink so the 6.00 alcohol line is a VALID split (ALCOHOL_REQUIRES_DRINKER) yielding clean food 24.00/alcohol 6.00.
+- [Phase 06-04]: Frontend reconcile parses GET /api/expenses/:id/ through a dedicated ExpenseDetail zod schema at getExpense (required enriched fields, money z.string()); Pitfall-1 fixed page-side — ExpenseDetailPage derives ate/drank from stored participation flags (never shares) + paid from payment rows, composing one SharesBreakdown so SharesTable's interface is unchanged; receipt threads with zero adapter (full ReceiptRead).
+- [Phase 06-04]: Real category names everywhere via a live listCategories(tripId) query (distinct queryKeys.categories key): AUTHORITATIVE for AddExpensePage slug->id resolution (multi-trip 400 fixed) and the id->name map in ExpenseDetailPage/HistoryPage. SEEDED_CATEGORY_IDS retained ONLY as the loading-state fallback (removing it re-introduces a reseed race that seeds categoryId=undefined -> 400).
 
 ### Pending Todos
 
@@ -196,6 +199,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T20:33:58.193Z
-Stopped at: Completed 06-02-PLAN.md (expense-detail enrichment: components + input rows + receipt)
+Last session: 2026-05-31T20:57:50.535Z
+Stopped at: Completed 06-04-PLAN.md (frontend detail/category reconcile — HIST-02/RCPT-02/EXP-01/EXP-03)
 Resume file: None
