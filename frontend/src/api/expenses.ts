@@ -1,0 +1,110 @@
+// expenses.ts — typed wrappers for the composite expense lifecycle.
+//
+// Real routes (backend/apps/expenses/{urls,views,serializers}.py, verified):
+//   POST   /api/expenses/            composite create -> {expense,breakdown,balances} (ExpenseResult)
+//                                    + an Idempotency-Key header (race-safe dedupe; replay => 200)
+//   GET    /api/expenses/?trip=:id   cursor history (active+disabled) -> Paginated(ExpenseRead)
+//   GET    /api/expenses/:id/        detail -> ExpenseResult
+//   PUT    /api/expenses/:id/        composite edit (audited full replace) -> ExpenseResult
+//   DELETE /api/expenses/:id/        soft-delete; body {reason} (required) -> 204
+//   POST   /api/expenses/:id/restore/  body {reason?} -> ExpenseRead
+//
+// The WRITE body uses the REAL field names (NOT the design's): `participations` rows carry BOTH
+// `ate` and `drank` (not two id-arrays), `alcohol[].kind` ∈ {volume,item} (not `mode`), `payments`
+// (not `payers`); `trip` lives in the BODY (the flat router resolves scope); money/qty are strings.
+
+import { z } from "zod";
+
+import { api } from "./client";
+import { ExpenseRead, ExpenseResult, Paginated } from "./dto";
+import type { ExpenseReadT, ExpenseResultT } from "./dto";
+
+/** The cursor page schema for the history feed (Paginated over ExpenseRead). */
+const ExpensePage = Paginated(ExpenseRead);
+export type ExpensePageT = z.infer<typeof ExpensePage>;
+
+/** One participation row — a single included person carrying both the ate and drank flags. */
+export interface ParticipationInput {
+  person: number;
+  ate: boolean;
+  drank: boolean;
+}
+
+/** One alcohol line. `kind` is `volume` | `item` (NOT the design's `mode`/`by-volume`). */
+export interface AlcoholInput {
+  kind: "volume" | "item";
+  unit_price: string; // money = string
+  qty: string;
+}
+
+/** One payment row — a payer and the amount they fronted (money = string). */
+export interface PaymentInput {
+  payer: number;
+  amount: string;
+}
+
+/** The real composite-expense write body (ExpenseWriteSerializer). `trip` is in the body. */
+export interface ExpenseWriteBody {
+  trip: number;
+  category: number;
+  date: string; // YYYY-MM-DD
+  total: string; // money = string
+  participations: ParticipationInput[];
+  alcohol: AlcoholInput[];
+  payments: PaymentInput[];
+}
+
+/**
+ * POST /api/expenses/ — create the composite expense. `idempotencyKey` MUST be stable per submit
+ * ATTEMPT (the caller holds it; see lib/idempotency) so a retry replays (200) instead of
+ * duplicating. The server computes everything and returns {expense, breakdown, balances}.
+ */
+export async function createExpense(
+  body: ExpenseWriteBody,
+  idempotencyKey: string,
+): Promise<ExpenseResultT> {
+  const res = await api.post("/expenses/", body, {
+    headers: { "Idempotency-Key": idempotencyKey },
+  });
+  return ExpenseResult.parse(res.data);
+}
+
+/**
+ * GET /api/expenses/?trip=:id&cursor= — the flat cursor history feed (active + disabled rows,
+ * status-flagged, `-date,-id`). `cursor` is the opaque token read from a prior page's `next` URL.
+ */
+export async function listExpenses(tripId: number, cursor?: string): Promise<ExpensePageT> {
+  const params: Record<string, string | number> = { trip: tripId };
+  if (cursor) params.cursor = cursor;
+  const res = await api.get("/expenses/", { params });
+  return ExpensePage.parse(res.data);
+}
+
+/** GET /api/expenses/:id/ — the full breakdown detail ({expense, breakdown, balances}). */
+export async function getExpense(id: number): Promise<ExpenseResultT> {
+  const res = await api.get(`/expenses/${id}/`);
+  return ExpenseResult.parse(res.data);
+}
+
+/** PUT /api/expenses/:id/ — audited full-replace edit; returns the recomputed ExpenseResult. */
+export async function editExpense(id: number, body: ExpenseWriteBody): Promise<ExpenseResultT> {
+  const res = await api.put(`/expenses/${id}/`, body);
+  return ExpenseResult.parse(res.data);
+}
+
+/**
+ * DELETE /api/expenses/:id/ — soft-delete with a REQUIRED reason (sent in the request body; a
+ * blank reason 400s, a re-delete 409s ALREADY_DISABLED). Returns 204 (no body to parse).
+ */
+export async function deleteExpense(id: number, reason: string): Promise<void> {
+  await api.delete(`/expenses/${id}/`, { data: { reason } });
+}
+
+/**
+ * POST /api/expenses/:id/restore/ — restore a soft-deleted expense (reason optional, defaults
+ * server-side; restoring an active row 409s NOT_DISABLED). Returns the restored ExpenseRead row.
+ */
+export async function restoreExpense(id: number, reason?: string): Promise<ExpenseReadT> {
+  const res = await api.post(`/expenses/${id}/restore/`, reason === undefined ? {} : { reason });
+  return ExpenseRead.parse(res.data);
+}

@@ -166,6 +166,39 @@ export const ReceiptRead = z.object({
   created_at: z.string(),
 });
 
+// Category — minimal shape returned in the trip-setup body. Mirrors apps.expenses.models.Category
+// (id, name, supports_alcohol — supports_alcohol drives the engine's is_food / alcohol sub-split).
+export const Category = z.object({
+  id: z.number(),
+  name: z.string(),
+  supports_alcohol: z.boolean(),
+});
+
+// POST /api/trips/setup/ 201 body — services.setup_trip return (verified verbatim, L1019-1034).
+// IMPORTANT: this is a REDUCED shape, NOT the full Trip/Person DTOs:
+//   - trip    = {id, name, currency, status}            — NO created_at
+//   - persons = [{id, display_name, user, settled_by}]  — NO trip, NO status
+//   - categories = [{id, name, supports_alcohol}]
+// so it has its own schema rather than reusing Trip/Person (which would over-require fields the
+// setup body omits). Subsequent screens re-fetch the full Trip/Person rows via their list endpoints.
+export const TripSetupResult = z.object({
+  trip: z.object({
+    id: z.number(),
+    name: z.string(),
+    currency: z.string(),
+    status: StatusEnum,
+  }),
+  persons: z.array(
+    z.object({
+      id: z.number(),
+      display_name: z.string(),
+      user: z.number().nullable(),
+      settled_by: z.number().nullable(),
+    }),
+  ),
+  categories: z.array(Category),
+});
+
 // POST /api/auth/login/ response — dj-rest-auth JWT body (also delivered as httpOnly cookies).
 // GET /api/auth/user/ returns just the { id, email } user object.
 export const User = z.object({ id: z.number(), email: z.string() });
@@ -196,6 +229,8 @@ export type BalancesT = z.infer<typeof Balances>;
 export type ExpenseResultT = z.infer<typeof ExpenseResult>;
 export type ReportsT = z.infer<typeof Reports>;
 export type SettlementT = z.infer<typeof Settlement>;
+export type CategoryT = z.infer<typeof Category>;
+export type TripSetupResultT = z.infer<typeof TripSetupResult>;
 export type ReceiptReadT = z.infer<typeof ReceiptRead>;
 export type UserT = z.infer<typeof User>;
 export type JwtT = z.infer<typeof Jwt>;

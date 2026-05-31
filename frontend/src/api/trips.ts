@@ -1,0 +1,74 @@
+// trips.ts — typed wrappers for trips, persons, guided setup, balances and reports.
+//
+// Real routes (backend/apps/{trips,expenses}/urls.py, verified):
+//   GET  /api/trips/                 -> Trip[]            (membership-scoped; non-member => [])
+//   GET  /api/trips/:id/             -> Trip
+//   POST /api/trips/setup/           {name,currency,participants:[{display_name,settled_by_index?}]}
+//                                    -> 201 {trip, persons, categories}  (TripSetupResult)
+//   GET  /api/persons/?trip=:id      -> Person[]
+//   GET  /api/trips/:id/balances/    -> {per_payer, edges}
+//   GET  /api/trips/:id/reports/     -> {by_category, by_payer}
+//
+// /trips/ and /persons/ are NOT paginated (no DEFAULT_PAGINATION_CLASS; the cursor pagination is
+// expenses/settlements-only) — they return plain arrays. Every response is zod-parsed at the
+// boundary. `settled_by_index` is an INDEX into the participants array, not a person id.
+
+import { z } from "zod";
+
+import { api } from "./client";
+import { Balances, Person, Reports, Trip, TripSetupResult } from "./dto";
+import type { BalancesT, PersonT, ReportsT, TripSetupResultT, TripT } from "./dto";
+
+const TripList = z.array(Trip);
+const PersonList = z.array(Person);
+
+/** GET /api/trips/ — the viewer's trips (membership-scoped server-side; non-member sees []). */
+export async function listTrips(): Promise<TripT[]> {
+  const res = await api.get("/trips/");
+  return TripList.parse(res.data);
+}
+
+/** GET /api/trips/:id/ — one trip (404 for a non-member; the SPA renders that honestly). */
+export async function getTrip(id: number): Promise<TripT> {
+  const res = await api.get(`/trips/${id}/`);
+  return Trip.parse(res.data);
+}
+
+/** A guided-setup participant: a managed (login-less) person + an optional payer-overlay index. */
+export interface SetupParticipant {
+  display_name: string;
+  /** Index into the participants array of the person who settles for this one (null/omitted = self). */
+  settled_by_index?: number;
+}
+
+/**
+ * POST /api/trips/setup/ — the guided, two-pass atomic build (trip + persons + payer overlay +
+ * default categories). Returns the reduced {trip, persons, categories} body (NOT full Trip/Person
+ * rows — see TripSetupResult). A chained/cross-trip overlay 400s and rolls the whole setup back.
+ */
+export async function setupTrip(payload: {
+  name: string;
+  currency: string;
+  participants: SetupParticipant[];
+}): Promise<TripSetupResultT> {
+  const res = await api.post("/trips/setup/", payload);
+  return TripSetupResult.parse(res.data);
+}
+
+/** GET /api/persons/?trip=:id — the trip's participants (payer nodes have settled_by === null). */
+export async function listPersons(tripId: number): Promise<PersonT[]> {
+  const res = await api.get("/persons/", { params: { trip: tripId } });
+  return PersonList.parse(res.data);
+}
+
+/** GET /api/trips/:id/balances/ — recomputed-on-read net positions + pairwise edges. */
+export async function getBalances(tripId: number): Promise<BalancesT> {
+  const res = await api.get(`/trips/${tripId}/balances/`);
+  return Balances.parse(res.data);
+}
+
+/** GET /api/trips/:id/reports/ — spend by category and by payer (ACTIVE ledger only). */
+export async function getReports(tripId: number): Promise<ReportsT> {
+  const res = await api.get(`/trips/${tripId}/reports/`);
+  return Reports.parse(res.data);
+}
