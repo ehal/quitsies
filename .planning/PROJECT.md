@@ -27,28 +27,32 @@ If everything else fails, the money math must be **provably correct** and the le
 
 ### Validated
 
-<!-- Shipped and confirmed valuable. -->
+<!-- Shipped in a milestone. (Field validation on the real Greek-island trip is the next step — see Current State.) -->
 
-(None yet — greenfield. Ship to validate.)
+- ✓ Trip setup (epoch): participants, payer overlay (who settles for whom), currency via a guided survey — v1.0
+- ✓ User accounts + login; trip membership (managed login-less persons) — v1.0 *(registered-user invite deferred → v2)*
+- ✓ Expense entry with all participants pre-selected (toggle chips); per-individual exclusion — v1.0
+- ✓ Food/restaurant split among eaters + alcohol sub-split (by-volume / by-item) among drinkers; food = bill − alcohol — v1.0
+- ✓ Store/market split + excursion/rental category — v1.0
+- ✓ Multi-payer expenses (1..N payers, each with an amount) — v1.0
+- ✓ Per-individual roll-up to the responsible payer; pairwise net "who owes whom" — v1.0
+- ✓ Full detailed expense history + per-expense breakdown (who ate/drank/paid) — v1.0
+- ✓ Immutable audit log + soft-delete (actor + required reason; struck-through display) — v1.0
+- ✓ Optional receipt photo per expense (auth-gated, EXIF-stripped) — v1.0
+- ✓ Largest-remainder cent rounding (shares sum exactly to the bill total) — v1.0
+- ✓ Backend test coverage of all calculation scenarios (100% domain-engine coverage) — v1.0
+- ✓ Docker-based local deployment — v1.0 *(compose defined; live `docker compose up` smoke = deferred UAT)*
 
 ### Active
 
 <!-- Current scope. Building toward these. All are hypotheses until shipped & validated. -->
 
-- [ ] Trip setup ("epoch"): configure participants, the payer overlay (who settles for whom), and currency via a guided survey
-- [ ] User accounts with login; trip membership and invitations
-- [ ] Expense entry with all participants pre-selected (toggle buttons); any participant can be excluded; participation is per-individual
-- [ ] Food/restaurant expense: split among eaters; alcohol sub-split among drinkers via a toggle — **by-volume** (price per L/half-L × quantity) or **by-item** (price × count: shots, full bottle, etc.); food = (bill total − alcohol)
-- [ ] Store/market expense: split among selected participants
-- [ ] Excursions / rentals expense category
-- [ ] Multi-payer support: any expense can have 1..N payers, each with their own amount
-- [ ] Per-individual share roll-up to the responsible payer; **pairwise net balances** ("who owes whom")
-- [ ] Full, detailed expense history view (every expense, who ate/drank/paid, breakdown)
-- [ ] **Immutable audit log**: every create/edit/delete is recorded; deletion is **soft** — the expense is marked disabled, shown struck-through/greyed in lists and the audit log, with the deleter's identity and a required reason
-- [ ] Optional receipt photo attachment per expense
-- [ ] Largest-remainder cent rounding so split shares sum **exactly** to the bill total
-- [ ] Backend test coverage of all calculation scenarios (partial participation, alcohol split, multi-payer, netting, rounding edge cases)
-- [ ] Docker-based local deployment
+**v1.0 MVP shipped** — all initial requirements moved to Validated above. No active milestone scope
+yet; run `/gsd-new-milestone` to define v1.1. Candidate next requirements (from Out of Scope / backlog):
+
+- [ ] Telegram group bot (entry-focused) — the next surface after responsive web
+- [ ] MEMBER-02: invite **registered** users via a consented invite/link-token endpoint (deferred from v1.0)
+- [ ] Operational hardening: run the deferred Docker/Postgres UAT on a container host — DEL-01 live compose smoke, jsonb overlay-snapshot fidelity, receipt media-volume persistence, concurrent-DELETE serialization, CSRF/400/Intl behavioural assumptions
 
 ### Out of Scope
 
@@ -116,7 +120,16 @@ This document evolves at phase transitions and milestone boundaries.
 
 ## Current State
 
-All 6 v1 phases complete (2026-06-01). The calc engine (Phase 1, 100% covered), persistence/audit/auth (Phase 2), expense service + REST API (Phase 3), receipt upload (Phase 4), the responsive React SPA (Phase 5), and the v1 gap-closure (Phase 6: expense-detail enrichment for HIST-02/RCPT-02 + the `GET /api/categories/?trip=` endpoint for EXP-01/EXP-03) are all shipped and verified. v1 is **feature-complete**, pending the milestone audit + the deferred Docker/Postgres operational UAT (no daemon on the dev host). The full Validated-requirements migration happens at milestone completion.
+**v1.0 MVP shipped (2026-06-01)** — 33 plans, 83 tasks across 6 phases. All verified: the
+100%-covered pure `domain/` calc engine (P1), persistence/audit/auth (P2), expense service + REST
+API (P3), receipt upload (P4), the responsive React SPA (P5), and the v1 gap-closure (P6 —
+expense-detail enrichment for HIST-02/RCPT-02 + the `GET /api/categories/?trip=` endpoint for
+EXP-01/EXP-03). Milestone audit: **`tech_debt`** — all prior gaps closed (39/40 requirements
+satisfied, cross-phase integration 38/38, E2E flows 9/10), with documented deferrals: the
+Docker/Postgres operational UAT (no daemon on this dev host), MEMBER-02 registered-user invite (v2
+backlog), and Nyquist frontmatter drift on P1/P2/P4. Stack: Python/Django/DRF/Postgres backend,
+React 19/Vite/TypeScript SPA. **Next:** field-validate on the real 6-person Greek-island trip, run
+the deferred UAT on a container host, then scope v1.1 (`/gsd-new-milestone`).
 
 ---
-*Last updated: 2026-06-01 after Phase 6 (final v1 phase) completion*
+*Last updated: 2026-06-01 after v1.0 MVP milestone*

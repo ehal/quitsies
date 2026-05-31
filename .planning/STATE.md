@@ -2,16 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: milestone_complete
-last_updated: 2026-05-31T21:57:23.235Z
-last_activity: 2026-05-31
+status: Awaiting next milestone
+last_updated: "2026-05-31T22:10:59.908Z"
+last_activity: 2026-05-31 — Milestone v1.0 completed and archived
 progress:
   total_phases: 6
   completed_phases: 6
   total_plans: 33
   completed_plans: 34
   percent: 100
-stopped_at: Milestone complete (Phase 6 was final phase)
 ---
 
 # Project State
@@ -25,12 +24,10 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 
 ## Current Position
 
-Phase: 6
-Plan: Not started
-Status: Milestone complete
-Last activity: 2026-05-31
-
-Progress: [██████████] 100%
+Phase: Milestone v1.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-05-31 — Milestone v1.0 completed and archived
 
 ## Performance Metrics
 
@@ -202,14 +199,22 @@ None yet.
 
 ## Deferred Items
 
-Items acknowledged and carried forward from previous milestone close:
+Items acknowledged and deferred at the v1.0 milestone close (2026-06-01) — see
+`milestones/v1.0-MILESTONE-AUDIT.md` (status `tech_debt`):
 
 | Category | Item | Status | Deferred At |
 |----------|------|--------|-------------|
-| *(none)* | | | |
+| operational-uat | Docker/Postgres operational UAT (P2–P5): DEL-01 live `docker compose up` smoke, Postgres jsonb overlay-snapshot fidelity, receipt media-volume persistence, concurrent-DELETE serialization, CSRF/400/Intl behavioural — verifies already-passing code on a real container host | deferred (no Docker daemon on dev host) | 2026-06-01 (v1.0 close) |
+| backlog | MEMBER-02 — invite *registered* users via a consented invite/link-token endpoint (managed-participant + any-member-add clauses already delivered) | deferred → v2 | 2026-06-01 (v1.0 close) |
+| nyquist | VALIDATION.md `nyquist_compliant:false` on P1/P2/P4 — frontmatter drift only; suites strongly green | deferred (bookkeeping; run /gsd-validate-phase 1\|2\|4) | 2026-06-01 (v1.0 close) |
+| cosmetic | 3 stale frontend file-header comments (SharesTable.tsx / ExpenseDetailPage.tsx) describing the pre-Phase-6 detail shape | deferred (refresh on next touch) | 2026-06-01 (v1.0 close) |
 
 ## Session Continuity
 
 Last session: 2026-05-31T21:04:29.645Z
 Stopped at: Completed 06-05-PLAN.md (REQUIREMENTS traceability reconciliation — Phase 6 gap closure docs leg)
 Resume file: None
+
+## Operator Next Steps
+
+- Start the next milestone with /gsd-new-milestone
