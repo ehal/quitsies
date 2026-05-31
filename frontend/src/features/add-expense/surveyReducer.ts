@@ -87,6 +87,7 @@ export type SurveyStep = "A" | "B" | "C" | "D" | "E" | "F" | "G";
 // Actions                                                                      //
 // --------------------------------------------------------------------------- //
 export type SurveyAction =
+  | { type: "reseed"; members: SurveyMember[]; date?: string; categoryId?: number }
   | { type: "setCategory"; category: CategorySlug }
   | { type: "setCategoryId"; categoryId: number }
   | { type: "setDate"; date: string }
@@ -160,6 +161,17 @@ export function initialSurveyState(members: SurveyMember[]): SurveyState {
 // --------------------------------------------------------------------------- //
 export function surveyReducer(state: SurveyState, action: SurveyAction): SurveyState {
   switch (action.type) {
+    case "reseed": {
+      // Re-seed the draft from a freshly-loaded roster (the persons query resolves AFTER the lazy
+      // useReducer initializer ran with an empty roster). Preserves the caller's date/categoryId.
+      const seeded = initialSurveyState(action.members);
+      return {
+        ...seeded,
+        date: action.date ?? seeded.date,
+        categoryId: action.categoryId ?? seeded.categoryId,
+      };
+    }
+
     case "setCategory": {
       // Switching OFF food forces the alcohol gate off (no food → no alcohol sub-split, hides C–F).
       const alcohol = action.category === "food" ? state.alcohol : false;

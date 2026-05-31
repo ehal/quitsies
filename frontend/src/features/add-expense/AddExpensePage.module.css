@@ -1,0 +1,501 @@
+/* AddExpensePage.module.css — screen-local LAYOUT for the hero A→H expense-entry survey, ported
+   verbatim from design/add-expense.html's <style> block (the numbered steps, category cards, the
+   ate/drank switch, the alcohol-line repeater + stepper, the trust anchor, the payer rows, the live
+   tally, and the desktop two-column rail + mobile sticky submit bar).
+
+   These selectors are :global() because the markup classes are emitted by the screen's own
+   components (steps.tsx) and AddExpensePage.tsx JSX, NOT by CSS-module-scoped class names — a
+   CSS-module local class would not reach them. NO token redefinition and NO design-system class
+   override; only the screen-local vocabulary design-system.css does not already carry (.chip,
+   .segmented, .field-error, .input, .select, .avatar, .card, .divider, .t-* all live there). The
+   two module-scoped classes (.aeLayout / .toastHost) are layout hooks AddExpensePage references by
+   name. */
+
+/* a module-scoped hook so AddExpensePage can target the layout without a global override */
+.aeLayout {
+  display: block;
+}
+
+:global(.app-main) {
+  padding-bottom: var(--sp-12);
+}
+
+/* numbered survey steps */
+:global(.step) {
+  position: relative;
+  padding-left: 40px;
+}
+:global(.step) + :global(.step) {
+  margin-top: var(--sp-8);
+}
+:global(.step) > :global(.step-num) {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+}
+:global(.step.done) > :global(.step-num) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+:global(.step-head) {
+  margin-bottom: var(--sp-3);
+}
+:global(.step-q) {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+:global(.step-hint) {
+  font-size: 13px;
+  color: var(--fg-subtle);
+  margin-top: 2px;
+}
+
+/* category cards */
+:global(.cat-grid) {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--sp-2);
+}
+:global(.cat) {
+  appearance: none;
+  cursor: pointer;
+  text-align: left;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: var(--r-md);
+  padding: var(--sp-3);
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  color: var(--fg-muted);
+  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+}
+:global(.cat) svg {
+  width: 22px;
+  height: 22px;
+}
+:global(.cat) :global(.cat-name) {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+:global(.cat[aria-pressed="true"]) {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+:global(.cat-add) {
+  border-style: dashed;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-subtle);
+  gap: var(--sp-1);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+:global(.two-col) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+}
+
+/* chip rows */
+:global(.chip-wrap) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* per-person boolean rows (ate / drank) */
+:global(.person-list) {
+  border: 1px solid var(--border);
+  padding: 0 var(--sp-4);
+}
+:global(.person-row) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+  min-height: 48px;
+}
+:global(.person-row) :global(.nm) {
+  flex: 1;
+  font-weight: 500;
+}
+:global(.person-row.excluded) {
+  opacity: 0.4;
+}
+
+/* tiny switch */
+:global(.sw) {
+  appearance: none;
+  cursor: pointer;
+  flex-shrink: 0;
+  width: 44px;
+  height: 26px;
+  border-radius: var(--r-pill);
+  background: var(--border-strong);
+  border: 0;
+  position: relative;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+:global(.sw)::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--e1);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+:global(.sw[aria-checked="true"]) {
+  background: var(--accent);
+}
+:global(.sw[aria-checked="true"])::after {
+  transform: translateX(18px);
+}
+
+/* gate toggle (alcohol yes/no) */
+:global(.gate) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+:global(.gate) :global(.gate-q) {
+  font-weight: 600;
+}
+
+/* alcohol line */
+:global(.liq-line) {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: var(--sp-3);
+  background: var(--surface);
+}
+:global(.liq-line) + :global(.liq-line) {
+  margin-top: var(--sp-2);
+}
+:global(.liq-top) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+:global(.liq-top) :global(.liq-name) {
+  flex: 1;
+}
+:global(.liq-grid) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+  align-items: end;
+}
+:global(.mini-label) {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-subtle);
+  margin-bottom: 4px;
+  display: block;
+}
+:global(.input.sm) {
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  font-size: 15px;
+}
+
+/* stepper */
+:global(.stepper) {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  height: 44px;
+}
+:global(.stepper) button {
+  appearance: none;
+  border: 0;
+  background: var(--surface);
+  width: 40px;
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 18px;
+}
+:global(.stepper) button:hover {
+  background: var(--surface-sunken);
+  color: var(--fg);
+}
+:global(.stepper) input {
+  width: 100%;
+  border: 0;
+  text-align: center;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+}
+:global(.stepper) input:focus {
+  outline: none;
+}
+:global(.stepper) button:first-child {
+  border-right: 1px solid var(--border);
+}
+:global(.stepper) button:last-child {
+  border-left: 1px solid var(--border);
+}
+
+:global(.link-btn) {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 4px;
+}
+:global(.link-btn) svg {
+  width: 16px;
+  height: 16px;
+}
+:global(.x-btn) {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
+  border: 0;
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+:global(.x-btn):hover {
+  background: var(--surface-sunken);
+  color: var(--danger);
+}
+:global(.x-btn) svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* trust anchor (server-confirmed equation) */
+:global(.anchor) {
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: var(--sp-3) var(--sp-4);
+}
+:global(.anchor) :global(.eq) {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+:global(.anchor) :global(.eq) :global(.op) {
+  color: var(--fg-subtle);
+}
+:global(.anchor) :global(.eq) :global(.tot) {
+  font-weight: 700;
+}
+:global(.anchor) :global(.seal) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--credit);
+  margin-top: var(--sp-2);
+}
+:global(.anchor) :global(.seal) svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* payer rows */
+:global(.payer-row) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+:global(.payer-row) + :global(.payer-row) {
+  margin-top: var(--sp-2);
+}
+:global(.payer-row) :global(.avatar) {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+}
+:global(.payer-sel) {
+  flex: 1;
+  min-width: 0;
+}
+:global(.payer-amt) {
+  width: 116px;
+}
+
+/* live tally */
+:global(.tally) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  margin-top: var(--sp-3);
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+:global(.tally) :global(.dot) {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+:global(.tally.exact) {
+  background: var(--credit-weak);
+  border-color: transparent;
+  color: var(--credit);
+}
+:global(.tally.exact) :global(.dot) {
+  background: var(--credit);
+}
+:global(.tally.under) {
+  background: var(--debit-weak);
+  border-color: transparent;
+  color: var(--debit);
+}
+:global(.tally.under) :global(.dot) {
+  background: var(--debit);
+}
+:global(.tally.over) {
+  background: var(--danger-weak);
+  border-color: transparent;
+  color: var(--danger);
+}
+:global(.tally.over) :global(.dot) {
+  background: var(--danger);
+}
+
+/* sticky submit (mobile) */
+:global(.submit-bar) {
+  position: sticky;
+  bottom: 0;
+  margin: var(--sp-8) calc(-1 * var(--sp-4)) 0;
+  padding: var(--sp-3) var(--sp-4) max(var(--sp-3), env(safe-area-inset-bottom));
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+
+/* desktop two-column: survey + sticky summary rail */
+:global(.ae-rail) {
+  display: none;
+}
+:global(.sum-row) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 6px 0;
+  font-size: 14px;
+}
+:global(.sum-row) > span:first-child {
+  color: var(--fg-muted);
+}
+:global(.sum-row) b {
+  font-weight: 700;
+}
+:global(.sum-row.total) > span:first-child {
+  font-weight: 700;
+  color: var(--fg);
+}
+
+/* submit spinner (honours prefers-reduced-motion) */
+@keyframes ae-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+:global(.ae-spin) {
+  animation: ae-spin 0.8s linear infinite;
+  transform-origin: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(.ae-spin) {
+    animation: none;
+  }
+}
+
+/* focus-visible for custom (non-DS) controls */
+:global(.cat):focus-visible,
+:global(.sw):focus-visible,
+:global(.segmented) button:focus-visible,
+:global(.link-btn):focus-visible,
+:global(.x-btn):focus-visible,
+:global(.stepper) button:focus-visible,
+:global(.chip):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+:global(.segmented) button:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+/* the success toast host (bottom-center) */
+.toastHost {
+  position: fixed;
+  left: 50%;
+  bottom: var(--sp-8);
+  transform: translateX(-50%);
+  z-index: 50;
+}
+
+@media (min-width: 1024px) {
+  .aeLayout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: var(--sp-8);
+    align-items: start;
+  }
+  :global(.ae-rail) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+    position: sticky;
+    top: var(--sp-10);
+  }
+  :global(.submit-bar) {
+    display: none;
+  }
+}
