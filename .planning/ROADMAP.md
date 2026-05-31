@@ -29,7 +29,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Persistence, Accounts & Audit Foundation** - Django models, accounts/auth, trips, payer overlay, append-only audit log, soft-delete, Docker (completed 2026-05-30)
 - [x] **Phase 3: Expense Service Layer & REST API** - ORM⇄engine service layer, guided expense entry, recomputed balances, history, soft-delete, reports (completed 2026-05-31)
 - [x] **Phase 4: Receipt Photo Upload** - Optional auth-gated receipt attachment per expense (completed 2026-05-31)
-- [ ] **Phase 5: Responsive React Web App** - First user-facing surface built on Open Design tokens; guided entry, history, balances, reports
+- [x] **Phase 5: Responsive React Web App** - First user-facing surface built on Open Design tokens; guided entry, history, balances, reports (completed 2026-05-31)
 
 ## Phase Details
 
@@ -190,7 +190,7 @@ Plans:
 
 **Wave 6** *(blocked on all Wave-5 screens)*
 
-- [ ] 05-12-PLAN.md — Wire all screens into routes.tsx + cross-cutting states pass (distinct loading/empty/all-settled/error/403/session + SessionExpiredCard) + a11y/responsive sweep + optional frontend docker-compose service (append-only, LAST, deferrable)
+- [x] 05-12-PLAN.md — Wire all screens into routes.tsx + cross-cutting states pass (distinct loading/empty/all-settled/error/403/session + SessionExpiredCard) + a11y/responsive sweep + optional frontend docker-compose service (append-only, LAST, deferrable)
 
 **UI hint**: yes
 
@@ -205,7 +205,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
-| 5. Responsive React Web App | 11/12 | In Progress|  |
+| 5. Responsive React Web App | 12/12 | Complete   | 2026-05-31 |
 
 ---
 *Roadmap created: 2026-05-30*

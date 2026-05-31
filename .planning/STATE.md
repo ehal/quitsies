@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-last_updated: "2026-05-31T16:52:51.206Z"
+status: verifying
+last_updated: "2026-05-31T17:09:45.511Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 5
-  completed_phases: 4
+  completed_phases: 5
   total_plans: 28
-  completed_plans: 28
-  percent: 80
+  completed_plans: 29
+  percent: 100
 ---
 
 # Project State
@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 
 Phase: 5 (Responsive React Web App) — EXECUTING
 Plan: 12 of 12
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-05-31
 
 Progress: [██████████] 100%
@@ -79,6 +79,7 @@ Progress: [██████████] 100%
 | Phase Phase 05 PP05-09 | 11min | 2 tasks tasks | 6 files files |
 | Phase 05 P10 | 14min | 2 tasks | 7 files |
 | Phase 05 P11 | 9min | 2 tasks | 6 files |
+| Phase 05 P12 | 19min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -154,6 +155,8 @@ Recent decisions affecting current work:
 - [Phase 05]: [05-10]: Soft-deleted history rows render struck-through + a «Восстановить» control (restoreExpense → invalidate history+balances+reports); who/reason render from deleted_by_name/delete_reason when present (FOLLOW-UP-1 full-contract shape, proven in HistoryRow.test) with a calm reason-record fallback — the real ExpenseRead list DTO has no audit fields and zod strips unknown keys, and dto.ts is NOT widened (frontend-only + history/-only boundary), so the fallback renders today; live who/reason joins FOLLOW-UP-1 + UAT-1. Settlement rows are a distinct .transfer reading; category label = stable «Категория #id» (never fabricated).
 - [Phase 05]: [05-11]: ReportsPage (RPT-01+RPT-02) joins TWO server queries at render — useQuery(['reports']) for by_category/by_payer totals + useQuery(['balances']) for «Чистый баланс» (per_payer[].balance); the SPA JOINS, never recomputes the net (Оплатил from by_payer and Чистый баланс from balances are two unrelated server numbers). NO client-summed grand total (design's €450.20 has no server field; summing = client money math — OMITTED, reduce-forbidden grep gate enforces it). FOLLOW-UP-2 / T-05-36.
 - [Phase 05]: [05-11]: reportScale.barFraction (total/max, clamped 0..1) is the chart --v width — an explicit PRESENTATION/display ratio, NOT an owed-amount/ledger value and NOT a money value; it is the only numeric touch in the reports path and is isolated+labeled in reportScale.ts (maxTotalOf SELECTS the largest total STRING, never sums). Tabs are URL-driven via useSearchParams (?tab=cat|ppl, default cat) — deep-linkable, no refetch on switch. By-person lists ONLY payer nodes (settled_by===null); non-payers fold via the .wc-sub hint; settled (zero) net = calm grey (Status settled), never an error; net is colorblind-safe (sign+label+color). routes.tsx untouched (05-12 wires it).
+- [Phase 05]: [05-12]: routes.tsx wires every screen with EAGER imports (no React.lazy) so npm run build is a true full-app smoke (279 modules, +38 vs 05-05); exported the routes tree for the createMemoryRouter smoke test while main.tsx keeps consuming router. SessionExpiredCard is a NEW dedicated 401 surface (not ErrorState variant=expired) with «Войти снова»→/login + countdown, reduced-motion-aware.
+- [Phase 05]: [05-12]: a11y.sweep.test.tsx is a static phase gate — matches USAGE not prose (.scrollIntoView( call / dangerouslySetInnerHTML= prop) and self-excludes, so screens may document the ban; codebase has ZERO real offenders (T-05-39/40). states.test.tsx proves the 6 cross-cutting readings are distinct. docker-compose frontend service is APPEND-ONLY (19 ins/0 del; web/db/volumes untouched); full image smoke deferred HUMAN-UAT (UAT-2), docker compose config validates.
 
 ### Pending Todos
 
@@ -180,6 +183,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T16:52:14.375Z
-Stopped at: Completed 05-10-PLAN.md (HistoryPage chronological ledger, HIST-01)
+Last session: 2026-05-31T17:09:45.494Z
+Stopped at: Completed 05-12-PLAN.md (integration close: routes wiring + cross-cutting states + a11y sweep + frontend docker)
 Resume file: None
