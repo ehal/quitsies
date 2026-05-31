@@ -1,0 +1,304 @@
+// HistoryPage.test.tsx — proves HIST-01's load-bearing contracts (RTL + MSW + user-event), all
+// against the verbatim Greek-trip fixtures (reconciled to the REAL DTOs):
+//
+//   1. Paginated normal: a feed with `next` set → rows render GROUPED BY DAY and a «Загрузить ещё»
+//      load-more affordance exists (the cursor drives useInfiniteQuery); fetching the next page
+//      appends its rows. NO per-day money total is rendered (the no-tally guard, FOLLOW-UP-4).
+//   2. Empty: an empty feed → the «Расходов пока нет» empty state — DISTINCT from loading (no spinner).
+//   3. Soft-deleted + restore: a status:"disabled" row → struck-through + who/reason + «Восстановить»;
+//      clicking restore fires POST /restore/ AND re-fetches the history + balances feeds (invalidation).
+//   4. Settlement transfer: a settlement in the separate feed renders as a transfer row interleaved by
+//      date — visually distinct from a shared-cost expense row.
+//
+// The page reads useActiveTrip() (trip + persons + currency) and useSession() (viewer) — so each render
+// wraps it in SessionProvider + an ActiveTripProvider mounted at the real /trips/:tripId/* layout route
+// (both fetch through the shared MSW server). A fresh QueryClient per render isolates the cache; the
+// MemoryRouter carries an expense-detail sentinel so an expense-row Link target is observable.
+
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { server } from "../../test/handlers";
+import * as greek from "../../test/fixtures/greek-trip";
+import { SessionProvider } from "../../app/SessionProvider";
+import { ActiveTripProvider } from "../../app/ActiveTripProvider";
+import { HistoryPage } from "./HistoryPage";
+
+/** An expense-detail sentinel that echoes the :expenseId an expense-row Link routes to. */
+function ExpenseDetailSentinel() {
+  const { expenseId } = useParams<{ expenseId: string }>();
+  return <div data-testid="detail-id">{expenseId}</div>;
+}
+
+function renderHistory(
+  queryClient: QueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <SessionProvider>
+        <MemoryRouter initialEntries={[`/trips/${greek.TRIP_ID}/history`]}>
+          <Routes>
+            <Route
+              path="/trips/:tripId/*"
+              element={
+                <ActiveTripProvider>
+                  <Routes>
+                    <Route path="history" element={<HistoryPage />} />
+                    <Route path="expenses/:expenseId" element={<ExpenseDetailSentinel />} />
+                  </Routes>
+                </ActiveTripProvider>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </SessionProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  // Default: a single (last) page of the expense feed + the settlements feed (the shared handlers).
+  server.resetHandlers();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("HistoryPage — normal (paginated, day-grouped)", () => {
+  it("renders rows grouped by day with a «Загрузить ещё» affordance when the feed has a next cursor", async () => {
+    // A FIRST page with a `next` cursor, then a terminal page (no next) — exercises useInfiniteQuery.
+    const page1 = {
+      next: "https://x/api/expenses/?trip=1&cursor=PAGE2",
+      previous: null,
+      results: [
+        greek.expenseRows.find((e) => e.id === greek.EXPENSE_IDS.catamaran)!, // 2026-05-03
+        greek.expenseRows.find((e) => e.id === greek.EXPENSE_IDS.taverna)!, // 2026-05-02
+      ],
+    };
+    const page2 = {
+      next: null,
+      previous: "https://x/api/expenses/?trip=1",
+      results: [
+        greek.expenseRows.find((e) => e.id === greek.EXPENSE_IDS.market)!, // 2026-05-01
+      ],
+    };
+    let call = 0;
+    server.use(
+      http.get("*/api/expenses/", ({ request }) => {
+        const cursor = new URL(request.url).searchParams.get("cursor");
+        call += 1;
+        return HttpResponse.json(cursor === "PAGE2" ? page2 : page1);
+      }),
+      http.get("*/api/settlements/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
+
+    const { container } = renderHistory();
+
+    // The first page's rows render, grouped by day (two day headers for 05-03 and 05-02).
+    // (The date also appears in each expense row's meta, so scope day assertions to `.day-head .day-n`,
+    // which only exists in the real header — NOT the loading skeleton — so this also waits past loading.)
+    await waitFor(() => expect(container.querySelectorAll(".day-head .day-n").length).toBe(2));
+    const dayKeys = Array.from(container.querySelectorAll(".day-head .day-n")).map(
+      (n) => n.textContent,
+    );
+    expect(dayKeys).toEqual(["2026-05-03", "2026-05-02"]);
+
+    // The cursor affordance is present (hasNextPage) and NOT the terminal hint.
+    const loadMore = screen.getByRole("button", { name: "Загрузить ещё" });
+    expect(loadMore).toBeInTheDocument();
+    expect(screen.queryByText("Это вся история поездки")).not.toBeInTheDocument();
+
+    // Clicking it fetches the next page → the 05-01 row + its day header appear.
+    const user = userEvent.setup();
+    await user.click(loadMore);
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll(".day-head .day-n")).map((n) => n.textContent),
+      ).toContain("2026-05-01"),
+    );
+    expect(call).toBeGreaterThanOrEqual(2);
+
+    // Now the feed is exhausted → the terminal hint replaces the button.
+    await waitFor(() =>
+      expect(screen.getByText("Это вся история поездки")).toBeInTheDocument(),
+    );
+  });
+
+  it("renders NO per-day money total in any day header (the no-tally guard, T-05-32)", async () => {
+    server.use(
+      http.get("*/api/expenses/", () => HttpResponse.json(greek.historyPage)),
+      http.get("*/api/settlements/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
+    const { container } = renderHistory();
+    // Wait for real day headers (`.day-n` exists only in the loaded header, not the skeleton).
+    await waitFor(() => expect(container.querySelectorAll(".day-head .day-n").length).toBeGreaterThan(0));
+
+    // A day header carries the date + an item COUNT, but NEVER a `.money` element (no client sum).
+    const dayHeads = Array.from(container.querySelectorAll(".day-head"));
+    expect(dayHeads.length).toBeGreaterThan(0);
+    for (const head of dayHeads) {
+      expect(head.querySelector(".money")).toBeNull();
+      expect(head.textContent ?? "").not.toMatch(/итого/i);
+    }
+  });
+
+  it("links an active expense row to its detail route (real expense id)", async () => {
+    server.use(
+      http.get("*/api/expenses/", () =>
+        HttpResponse.json({
+          next: null,
+          previous: null,
+          results: [greek.expenseRows.find((e) => e.id === greek.EXPENSE_IDS.taverna)!],
+        }),
+      ),
+      http.get("*/api/settlements/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderHistory();
+
+    const row = await screen.findByText("Категория #" + greek.CATEGORY_IDS.food);
+    await user.click(row);
+
+    const sentinel = await screen.findByTestId("detail-id");
+    expect(sentinel.textContent).toBe(String(greek.EXPENSE_IDS.taverna));
+  });
+});
+
+describe("HistoryPage — empty (distinct from loading)", () => {
+  it("shows the no-expenses empty state when both feeds are empty", async () => {
+    server.use(
+      http.get("*/api/expenses/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+      http.get("*/api/settlements/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
+
+    renderHistory();
+
+    // The empty copy renders (distinct from a loading skeleton) with the «Добавить расход» CTA.
+    expect(await screen.findByText("Расходов пока нет")).toBeInTheDocument();
+    expect(
+      screen.getByText("Добавьте первый общий расход — приложение посчитает, кто кому должен."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Добавить расход/ })).toBeInTheDocument();
+
+    // It is NOT the loading reading (no aria-busy skeleton container).
+    expect(document.querySelector('[data-state="loading"]')).toBeNull();
+  });
+});
+
+describe("HistoryPage — soft-deleted row + restore", () => {
+  it("renders a disabled row struck-through (with the reason-record note) + a «Восстановить» control; restore invalidates history+balances", async () => {
+    // The disabled list row as the REAL feed returns it: the ExpenseRead DTO has no audit who/reason
+    // fields, so the row renders the calm reason-record note (the real who/reason awaits FOLLOW-UP-1,
+    // and the HistoryRow capability to render them is proven separately in HistoryRow.test.tsx).
+    const disabledRow = greek.expenseRows.find((e) => e.id === greek.EXPENSE_IDS.disabledSnacks)!;
+
+    let expensesCalls = 0;
+    let restoreCalls = 0;
+    server.use(
+      http.get("*/api/expenses/", () => {
+        expensesCalls += 1;
+        return HttpResponse.json({ next: null, previous: null, results: [disabledRow] });
+      }),
+      http.get("*/api/settlements/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+      http.post("*/api/expenses/:id/restore/", () => {
+        restoreCalls += 1;
+        return HttpResponse.json({ ...disabledRow, status: "active" }, { status: 200 });
+      }),
+    );
+
+    // Spy on invalidateQueries: balances has no mounted observer on THIS screen, so an immediate
+    // network refetch is not observable — the correct proof of "invalidate balances" is the call
+    // itself (TanStack refetches it when BalancesPage next mounts). History IS observed → it refetches.
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const { container } = renderHistory(queryClient);
+
+    // The struck-through deleted row renders with the reason-record meta + Restore…
+    const deletedRow = await waitFor(() => {
+      const el = container.querySelector('[data-row="expense-deleted"]') as HTMLElement | null;
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    const delMeta = deletedRow.querySelector(".x-del-meta") as HTMLElement;
+    expect(delMeta).toBeTruthy();
+    expect(delMeta.textContent).toMatch(/удал/i); // "Расход удалён · причина записана в историю правок"
+    expect(delMeta.textContent).toMatch(/причина/i);
+
+    // …the name is struck-through (line-through via .x-row.deleted) and the row is NOT a link.
+    expect(deletedRow.tagName).not.toBe("A");
+    expect(deletedRow.querySelector("a")).toBeNull();
+
+    const callsBeforeRestore = expensesCalls;
+
+    // Click «Восстановить» → POST /restore/ fires; history re-fetches; balances+history are invalidated.
+    const user = userEvent.setup();
+    await user.click(within(deletedRow).getByRole("button", { name: /Восстановить/ }));
+
+    await waitFor(() => expect(restoreCalls).toBe(1));
+    // History IS observed here → it actually re-fetches after invalidation.
+    await waitFor(() => expect(expensesCalls).toBeGreaterThan(callsBeforeRestore));
+    // Both the history and balances keys are invalidated (balances has no observer here → intent proof).
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["history", greek.TRIP_ID] }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["balances", greek.TRIP_ID] });
+
+    // A success toast confirms the restore.
+    expect(await screen.findByText("Операция восстановлена")).toBeInTheDocument();
+  });
+});
+
+describe("HistoryPage — settlement transfer row", () => {
+  it("renders a settlement from the separate feed as a distinct transfer row interleaved by date", async () => {
+    server.use(
+      // One expense on 2026-05-02; the settlement (Толя→Женя) is dated 2026-05-04 (newer → first).
+      http.get("*/api/expenses/", () =>
+        HttpResponse.json({
+          next: null,
+          previous: null,
+          results: [greek.expenseRows.find((e) => e.id === greek.EXPENSE_IDS.taverna)!],
+        }),
+      ),
+      http.get("*/api/settlements/", () => HttpResponse.json(greek.settlementsPage)),
+    );
+
+    const { container } = renderHistory();
+
+    // The transfer row renders, visually distinct (.transfer) with the «{from} → {to}» edge.
+    const transfer = await waitFor(() => {
+      const el = container.querySelector('[data-row="settlement"]') as HTMLElement | null;
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    expect(transfer.className).toContain("transfer");
+    // The «{from} → {to}» edge text is split by the arrow span → assert on the edge textContent.
+    const edge = transfer.querySelector(".transfer-edge") as HTMLElement;
+    expect(edge).toBeTruthy();
+    expect(edge.textContent).toContain("Толя"); // from_payer (debtor)
+    expect(edge.textContent).toContain("Женя"); // to_payer (creditor)
+    expect(within(transfer).getByText(/Перевод/)).toBeInTheDocument();
+
+    // The settlement (2026-05-04) groups under its own day, ahead of the 2026-05-02 expense day.
+    const dayKeys = Array.from(container.querySelectorAll(".day-head .day-n")).map(
+      (n) => n.textContent,
+    );
+    expect(dayKeys).toEqual(["2026-05-04", "2026-05-02"]);
+  });
+});

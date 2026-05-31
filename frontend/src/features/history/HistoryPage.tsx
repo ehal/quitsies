@@ -1,0 +1,376 @@
+// HistoryPage.tsx — the chronological ledger (route /trips/:tripId/history, HIST-01). One job: show
+// the trip's complete history — every expense AND every settle-up transfer — as a date-grouped,
+// cursor-paginated browse surface. Soft-deleted expenses stay VISIBLE (struck-through) with a Restore.
+//
+// The real API is TWO flat cursor feeds with no server day-grouping/tally (05-RESEARCH "History";
+// FOLLOW-UP-4): GET /api/expenses/?trip=&cursor= (active+disabled ExpenseRead, `-date,-id`) via
+// useInfiniteQuery, and a SEPARATE GET /api/settlements/?trip=. The SPA MERGES + SORTS + DAY-GROUPS
+// client-side (historyMerge — PRESENTATION ONLY). There is NO per-day money tally: summing row totals
+// would be client money math (banned, CLAUDE.md §5). The day header shows the date + a NON-money item
+// count; row totals are server strings via <Money>. No element scroll-into-view API — the cursor is
+// driven by an explicit «Загрузить ещё» button (history.md keeps a tappable affordance, no auto-scroll).
+//
+// Lifecycle (shared error/state pattern), mutually exclusive + visually distinct:
+//   isLoading            → a ledger-shaped Skeleton (day-head + sk-rows)
+//   success && empty     → EmptyState («Расходов пока нет» + CTA «Добавить расход» → expenses/new)
+//                          — DISTINCT from loading (an empty feed is not a spinner)
+//   success && rows      → day-grouped <HistoryRow> sections + a load-more affordance while hasNextPage
+//   isError              → 403 no-access (no retry) / 401 session line / 5xx retryable
+//
+// A restore mutation invalidates ['history',id] + ['balances',id] (+ ['reports',id]) so the refetched
+// feed + balances reflect server truth — the SPA never recomputes a day total after a restore.
+
+import { useMemo, useState } from "react";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+
+import { listExpenses, restoreExpense } from "../../api/expenses";
+import { listSettlements } from "../../api/settlements";
+import { queryKeys } from "../../api/queryKeys";
+import { toUiError } from "../../lib/errors";
+import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { useSession } from "../../app/SessionProvider";
+import {
+  AppShell,
+  Banner,
+  Button,
+  EmptyState,
+  EMPTY_NO_EXPENSES,
+  ErrorState,
+  Icon,
+  Skeleton,
+  Toast,
+} from "../../components";
+import type { NavItem } from "../../components";
+import type { ExpenseReadT, PersonT, SettlementT } from "../../api/dto";
+import { groupByDay, mergeLedger } from "./historyMerge";
+import { HistoryRow } from "./HistoryRow";
+import styles from "./HistoryPage.module.css";
+
+const TRIPS_ROUTE = "/trips";
+const RESTORED_TOAST = "Операция восстановлена";
+
+/** Build the per-tripId nav href map for AppShell (history stays active here). */
+function tripHrefFor(tripId: number) {
+  return (item: NavItem): string => {
+    switch (item) {
+      case "trips":
+        return TRIPS_ROUTE;
+      case "add":
+        return `/trips/${tripId}/expenses/new`;
+      default:
+        return `/trips/${tripId}/${item}`;
+    }
+  };
+}
+
+/**
+ * Extract the opaque `cursor` token from a DRF cursor-pagination `next` URL (the page hands back a
+ * full URL like `https://…/api/expenses/?trip=1&cursor=cD0yMDI2…`). Returns undefined when there is
+ * no next page (so useInfiniteQuery stops). Parsing a query param is structural, not money math.
+ */
+function cursorFromNextUrl(next: string | null): string | undefined {
+  if (!next) return undefined;
+  try {
+    // Tolerate a relative URL by giving URL() a base; only the cursor param matters.
+    const url = new URL(next, "http://local");
+    return url.searchParams.get("cursor") ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Resolve a person id → display name from the trip persons (fallback to a stable «#id»). */
+function nameResolver(persons: PersonT[]): (id: number) => string {
+  const byId = new Map(persons.map((p) => [p.id, p.display_name]));
+  return (id: number) => byId.get(id) ?? `#${id}`;
+}
+
+/**
+ * Resolve a category id → a display label. The history list row carries only the category id (no name
+ * — 05-RESEARCH "History"), so we render a stable «Категория #id». Never fabricated to a design name.
+ */
+function categoryResolver(): (categoryId: number) => string {
+  return (categoryId: number) => `Категория #${categoryId}`;
+}
+
+export function HistoryPage() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { tripId, trip, persons, currency, minorUnits } = useActiveTrip();
+  const { user } = useSession();
+
+  const [toast, setToast] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<number | null>(null);
+
+  const enabled = Number.isFinite(tripId);
+
+  // The expense cursor feed (active + disabled, status-flagged). pageParam = the opaque cursor.
+  const historyQuery = useInfiniteQuery({
+    queryKey: queryKeys.history(tripId),
+    queryFn: ({ pageParam }) => listExpenses(tripId, pageParam as string | undefined),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => cursorFromNextUrl(lastPage.next),
+    enabled,
+  });
+
+  // The settlement feed — a SEPARATE list, merged client-side into the chronological ledger.
+  const settlementsQuery = useQuery({
+    queryKey: queryKeys.settlements(tripId),
+    queryFn: () => listSettlements(tripId),
+    enabled,
+  });
+
+  // Restore a soft-deleted expense → invalidate the server-owned ledger + balances (+ reports).
+  const restore = useMutation({
+    mutationFn: (expenseId: number) => restoreExpense(expenseId),
+    onMutate: (expenseId: number) => setRestoringId(expenseId),
+    onSettled: () => setRestoringId(null),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
+      ]);
+      setToast(RESTORED_TOAST);
+    },
+  });
+
+  // Merge the flattened expense pages + the settlements into one day-grouped ledger (presentation).
+  const expenses: ExpenseReadT[] = useMemo(
+    () => (historyQuery.data?.pages ?? []).flatMap((p) => p.results),
+    [historyQuery.data],
+  );
+  const settlements: SettlementT[] = settlementsQuery.data?.results ?? [];
+
+  const groups = useMemo(
+    () => groupByDay(mergeLedger(expenses, settlements)),
+    [expenses, settlements],
+  );
+
+  const tripName = trip?.name;
+  const hrefFor = tripHrefFor(tripId);
+
+  // The success render needs the trip currency for <Money>; the history query can resolve before the
+  // trip query, leaving currency "" (Intl would throw). Treat "loading OR no currency yet" as loading.
+  const showLoading =
+    historyQuery.isLoading || settlementsQuery.isLoading || (!historyQuery.isError && !currency);
+
+  const isEmpty = !showLoading && !historyQuery.isError && groups.length === 0;
+
+  return (
+    <AppShell
+      active="history"
+      title="История"
+      subtitle={
+        tripName
+          ? `Хронология трат и переводов по поездке ${tripName}`
+          : "Хронология трат и переводов"
+      }
+      tripName={tripName}
+      currency={currency || undefined}
+      tripMeta={currency ? `${currency} · ${persons.length} участников` : undefined}
+      accountName="Аккаунт"
+      accountEmail={user?.email}
+      hrefFor={hrefFor}
+    >
+      {showLoading ? (
+        <LedgerSkeleton />
+      ) : historyQuery.isError ? (
+        <HistoryError
+          error={historyQuery.error}
+          onRetry={() => historyQuery.refetch()}
+          retrying={historyQuery.isFetching}
+        />
+      ) : isEmpty ? (
+        <section data-state="empty" className={styles.stateCentered}>
+          <EmptyState
+            title={EMPTY_NO_EXPENSES.title}
+            action={
+              <Button variant="primary" onClick={() => navigate(hrefFor("add"))}>
+                <Icon name="add" size={18} /> {EMPTY_NO_EXPENSES.cta}
+              </Button>
+            }
+          >
+            {EMPTY_NO_EXPENSES.body}
+          </EmptyState>
+        </section>
+      ) : (
+        <LedgerList
+          groups={groups}
+          persons={persons}
+          tripId={tripId}
+          currency={currency}
+          minorUnits={minorUnits}
+          hasNextPage={!!historyQuery.hasNextPage}
+          isFetchingNextPage={historyQuery.isFetchingNextPage}
+          onLoadMore={() => historyQuery.fetchNextPage()}
+          onRestore={(id) => restore.mutate(id)}
+          restoringId={restoringId}
+        />
+      )}
+
+      {toast ? (
+        <div className={styles.toastHost}>
+          <Toast onDismiss={() => setToast(null)}>{toast}</Toast>
+        </div>
+      ) : null}
+    </AppShell>
+  );
+}
+
+// --------------------------------------------------------------------------- //
+// Normal — day-grouped sections + a cursor "load more" affordance.            //
+// --------------------------------------------------------------------------- //
+function LedgerList({
+  groups,
+  persons,
+  tripId,
+  currency,
+  minorUnits,
+  hasNextPage,
+  isFetchingNextPage,
+  onLoadMore,
+  onRestore,
+  restoringId,
+}: {
+  groups: ReturnType<typeof groupByDay>;
+  persons: PersonT[];
+  tripId: number;
+  currency: string;
+  minorUnits: number;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  onLoadMore: () => void;
+  onRestore: (expenseId: number) => void;
+  restoringId: number | null;
+}) {
+  const categoryName = categoryResolver();
+  const personName = nameResolver(persons);
+
+  return (
+    <div className={styles.ledgerShell} data-state="normal">
+      <div className="ledger">
+        {groups.map((group) => (
+          <section key={group.dayKey} className={styles.dayGroup}>
+            {/* Day header: the calendar date + a NON-money item count (NO money tally, FOLLOW-UP-4). */}
+            <div className="day-head">
+              <span className="day-n">{group.dayKey}</span>
+              <span className="day-dot" aria-hidden="true" />
+              <span className="day-date">
+                {group.rows.length} {pluralOps(group.rows.length)}
+              </span>
+            </div>
+            <div className="day-list">
+              {group.rows.map((row) => (
+                <HistoryRow
+                  key={`${row.kind}-${row.id}`}
+                  row={row}
+                  tripId={tripId}
+                  currency={currency}
+                  minorUnits={minorUnits}
+                  categoryName={categoryName}
+                  personName={personName}
+                  onRestore={onRestore}
+                  restoring={row.kind === "expense" && restoringId === row.id}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
+
+        {/* cursor affordance — a tappable button (no auto-scroll, no element scroll-into-view API). */}
+        <div className="load-more">
+          {hasNextPage ? (
+            <Button variant="secondary" block onClick={onLoadMore} disabled={isFetchingNextPage}>
+              {isFetchingNextPage ? "Загрузка ещё…" : "Загрузить ещё"}
+            </Button>
+          ) : (
+            <div className="load-hint">Это вся история поездки</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Russian plural for "операция" (1 операция / 2-4 операции / 5+ операций). Non-money count only. */
+function pluralOps(n: number): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return "операция";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "операции";
+  return "операций";
+}
+
+// --------------------------------------------------------------------------- //
+// Loading — a ledger-shaped skeleton (same geometry, greyed; not empty/error). //
+// --------------------------------------------------------------------------- //
+function LedgerSkeleton() {
+  return (
+    <div className={styles.ledgerShell} aria-busy="true" data-state="loading">
+      <div className="ledger">
+        {[0, 1].map((d) => (
+          <section key={d} className={styles.dayGroup}>
+            <div className="day-head" style={{ position: "static" }}>
+              <Skeleton width={64} height={14} />
+              <Skeleton width={48} height={11} />
+            </div>
+            <div className="day-list">
+              <Skeleton variant="balance-row" rows={2} />
+            </div>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// --------------------------------------------------------------------------- //
+// Error — forbidden (no retry) / session / retryable.                          //
+// --------------------------------------------------------------------------- //
+function HistoryError({
+  error,
+  onRetry,
+  retrying,
+}: {
+  error: unknown;
+  onRetry: () => void;
+  retrying: boolean;
+}) {
+  const navigate = useNavigate();
+  const ui = toUiError(error);
+
+  if (ui.kind === "forbidden") {
+    return (
+      <div className="page-narrow">
+        <ErrorState variant="forbidden" onBack={() => navigate(TRIPS_ROUTE)} />
+      </div>
+    );
+  }
+
+  if (ui.kind === "unauthorized") {
+    // The axios interceptor refresh-then-redirects to /login globally; render a calm line.
+    return (
+      <div className="page-narrow">
+        <Banner kind="info">Сессия истекла. Перенаправляем на вход…</Banner>
+      </div>
+    );
+  }
+
+  // 5xx / network → retryable.
+  return (
+    <div className="page-narrow">
+      <ErrorState variant="retry" onRetry={onRetry} retrying={retrying}>
+        Не удалось загрузить историю.
+      </ErrorState>
+    </div>
+  );
+}
+
+export default HistoryPage;

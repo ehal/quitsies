@@ -1,0 +1,325 @@
+/* HistoryPage.module.css — screen-local LAYOUT for the chronological ledger. Ported from
+   design/history.html's <style> block (the ledger column, day headers, the .x-row family, the
+   load-more affordance, skeleton rows), MINUS:
+     - the .demo-band review state-switcher (review-only chrome — history.md "Gotchas"),
+     - the per-day money `.day-tally` (there is NO server day tally; summing would be client money
+       math — FOLLOW-UP-4 / T-05-32; the day header shows a NON-money item count instead),
+     - the desktop `.day-jump` scroll-spy rail (it depends on a fabricated "День N" mapping; HIST-01
+       does not need it and its absence does not block the requirement).
+
+   The .x-row / .day-head / .day-list / .transfer / .deleted / .comped markup classes are emitted by
+   the HistoryRow + HistoryPage components as plain class strings, so these selectors are :global()
+   (a CSS-module local class would not reach them) — mirroring BalancesPage.module.css. NO token
+   redefinition and NO core design-system class override; only the screen-local layout vocabulary. */
+
+.ledgerShell {
+  width: 100%;
+}
+.dayGroup {
+  display: block;
+}
+
+/* the ledger column */
+:global(.ledger) {
+  width: 100%;
+}
+
+/* sticky day-group headers (date + NON-money item count) */
+:global(.day-head) {
+  position: sticky;
+  z-index: 10;
+  top: 68px; /* sits below the mobile app-header (≈12+44+12) */
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-4) var(--sp-2);
+  background: color-mix(in oklab, var(--bg) 92%, transparent);
+  backdrop-filter: saturate(1.1) blur(8px);
+}
+:global(.day-head) :global(.day-n) {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+:global(.day-head) :global(.day-date) {
+  font-size: 13px;
+  color: var(--fg-subtle);
+  font-weight: 500;
+}
+:global(.day-head) :global(.day-dot) {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  align-self: center;
+}
+
+/* day rows framed as one continuous surface */
+:global(.day-list) {
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+/* expense row — denser than .row default but calm */
+:global(.x-row) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  text-align: left;
+  padding: var(--sp-3) var(--sp-4);
+  min-height: 60px;
+  background: var(--surface);
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+  color: inherit;
+  text-decoration: none;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+:global(.x-row):hover {
+  background: var(--surface-sunken);
+}
+:global(.x-row) + :global(.x-row) {
+  border-top: 1px solid var(--border);
+}
+:global(.x-row):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent-ring);
+}
+
+:global(.x-cat) {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--r-sm);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+:global(.x-cat) svg {
+  width: 19px;
+  height: 19px;
+}
+
+:global(.x-main) {
+  flex: 1;
+  min-width: 0;
+}
+:global(.x-name) {
+  font-weight: 600;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.x-meta) {
+  font-size: 13px;
+  color: var(--fg-subtle);
+  margin-top: 1px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+:global(.x-meta) :global(.paid-by) {
+  color: var(--fg-muted);
+  font-weight: 500;
+}
+
+:global(.x-right) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+:global(.x-chev) {
+  color: var(--fg-subtle);
+  display: grid;
+  place-items: center;
+  width: 20px;
+}
+:global(.x-chev) svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* comped €0.00 — calm, faintly noted, NOT an error */
+:global(.x-row.comped) :global(.money) {
+  color: var(--fg-muted);
+}
+:global(.x-comp-note) {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-subtle);
+}
+
+/* soft-deleted row — struck-through + greyed, still visible (NOT navigable) */
+:global(.x-row.deleted) {
+  background: var(--surface-sunken);
+  cursor: default;
+}
+:global(.x-row.deleted):hover {
+  background: var(--surface-sunken);
+}
+:global(.x-row.deleted) :global(.x-cat) {
+  opacity: 0.55;
+}
+:global(.x-row.deleted) :global(.x-name) {
+  text-decoration: line-through;
+  color: var(--fg-subtle);
+  text-decoration-thickness: 1px;
+  font-weight: 600;
+}
+:global(.x-row.deleted) :global(.money) {
+  text-decoration: line-through;
+  color: var(--fg-subtle);
+}
+:global(.x-del-meta) {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  margin-top: 2px;
+}
+:global(.x-del-meta) b {
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+:global(.restore-btn) {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: var(--r-sm);
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+:global(.restore-btn):hover {
+  background: var(--surface-sunken);
+  color: var(--fg);
+  border-color: var(--fg-subtle);
+}
+:global(.restore-btn):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+:global(.restore-btn):disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+:global(.restore-btn) svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* settle-up transfer row — visually distinct from a shared cost */
+:global(.x-row.transfer) {
+  background: var(--accent-weak);
+  cursor: default;
+}
+:global(.x-row.transfer) :global(.x-cat) {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+:global(.transfer-edge) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+:global(.transfer-edge) :global(.arrow) {
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+:global(.transfer-edge) :global(.arrow) svg {
+  width: 16px;
+  height: 16px;
+}
+:global(.x-row.transfer) :global(.x-meta) {
+  color: var(--accent-hover);
+  font-weight: 500;
+}
+:global(.x-row.transfer) :global(.money) {
+  color: var(--fg);
+}
+
+/* infinite-scroll / cursor affordance (a tappable button — no auto-scroll-into-view) */
+:global(.load-more) {
+  padding: var(--sp-4);
+}
+:global(.load-hint) {
+  text-align: center;
+  font-size: 13px;
+  color: var(--fg-subtle);
+  font-weight: 600;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+}
+
+/* empty / loading use the read column, centered, no dead rail */
+.stateCentered {
+  max-width: 720px;
+  margin-inline: auto;
+  padding: var(--sp-6) var(--sp-4) 0;
+}
+
+/* the success toast host (bottom-anchored, above the bottom-nav) */
+.toastHost {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--sp-8) + 56px);
+  transform: translateX(-50%);
+  z-index: 60;
+}
+
+/* ============ DESKTOP ============ */
+@media (min-width: 1024px) {
+  .ledgerShell {
+    max-width: 720px;
+    margin-inline: auto;
+  }
+  :global(.ledger) {
+    max-width: 720px;
+  }
+  :global(.day-list) {
+    border-radius: var(--r-md);
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    overflow: hidden;
+    box-shadow: var(--e1);
+  }
+  :global(.day-head) {
+    top: 0;
+    border-radius: var(--r-sm);
+    background: color-mix(in oklab, var(--bg) 88%, transparent);
+    padding: var(--sp-4) var(--sp-2) var(--sp-2);
+  }
+  :global(.x-row) {
+    padding: var(--sp-3) var(--sp-5);
+  }
+  .stateCentered {
+    padding-top: var(--sp-8);
+  }
+  .toastHost {
+    bottom: var(--sp-8);
+  }
+}
