@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-31T14:29:04.705Z"
+last_updated: "2026-05-31T14:46:43.130Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 28
-  completed_plans: 20
-  percent: 71
+  completed_plans: 21
+  percent: 75
 ---
 
 # Project State
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 ## Current Position
 
 Phase: 5 (Responsive React Web App) — EXECUTING
-Plan: 4 of 12
+Plan: 5 of 12
 Status: Ready to execute
 Last activity: 2026-05-31
 
-Progress: [███████░░░] 71%
+Progress: [████████░░] 75%
 
 ## Performance Metrics
 
@@ -71,6 +71,7 @@ Progress: [███████░░░] 71%
 | Phase Phase 05 P05-01 | 11min | 3 tasks tasks | 16 files files |
 | Phase Phase 05 P05-02 | 10min | 3 tasks tasks | 8 files files |
 | Phase Phase 05 PP05-04 | 12min | 3 tasks tasks | 23 files files |
+| Phase Phase 05 PP05-03 | 20min | 3 tasks tasks | 14 files files |
 
 ## Accumulated Context
 
@@ -131,6 +132,9 @@ Recent decisions affecting current work:
 - [Phase Phase 05]: 05-02: errors.ts toUiError maps status/shape->UiError (409+code->conflict, 400+code->domain, 400->fields, 403/401, 5xx/network->retry); isLoginCredentialsError treats a /auth/login/ 400 as invalid-credentials inline (never refresh, Pitfall 2); domainCodeToStep maps real domain codes to the survey step (AMBIGUOUS_MULTI_PAYER_NETTING->G, never auto-decompose). idempotency mints crypto.randomUUID, caller holds it stable per submit attempt.
 - [Phase Phase 05]: 05-04: ~20 primitives are THIN wrappers over design-system.css classes (radius by role; pill ONLY on .chip); Money is the single renderer (.cur/.minor via lib/money.ts, zero arithmetic, data-driven minor units); Icon is a hand-ported inline line-SVG set (1.75 stroke, zero dependency).
 - [Phase Phase 05]: 05-04: AppShell renders all three chromes (side-rail/app-header/bottom-nav) + page-head with default/rootless/form-back variants; active nav is CONTROLLED via the active prop using react-router Link + explicit aria-current (NOT NavLink, whose URL-match would clobber it). DebtEdge reproduces the balances.html gold-standard .edge-row DOM, colorblind-safe (arrow+text+sign).
+- [Phase Phase 05]: 05-03: shared axios client = ONE instance (baseURL /api, withCredentials); request interceptor echoes csrftoken->X-CSRFToken on unsafe methods; response interceptor refreshes ONCE on a protected 401 (single shared promise dedupes concurrent), retries, redirects /login on failure; auth endpoints (login/registration/token-refresh) EXCLUDED from refresh (Pitfall 2). setRedirectToLogin test seam.
+- [Phase Phase 05]: 05-03: typed wrappers parse every response through the zod DTOs at the boundary (real field names: participations ate+drank, alcohol kind volume/item, payments, from_payer/to_payer, password1/2, no note/no register name, trip in body, Idempotency-Key header, receipts via auth-gated /api/receipts/:id/). TripSetupResult is a REDUCED schema (no created_at/trip/status) mirroring setup_trip's 201. Cursor lists return z.infer of Paginated(Row).
+- [Phase Phase 05]: 05-03: MSW harness = ONE shared server (test/handlers.ts) whose lifecycle setup.ts owns (listen/reset/close, onUnhandledRequest bypass); tests override via server.use; client.test.ts uses the shared server (a 2nd file-local setupServer resolved handlers non-deterministically). Handler URLs use the */api/... wildcard host (relative /api resolves against the jsdom origin). Greek-trip fixtures reconciled to the REAL DTOs (+all-settled edges:[], €0.00, legacy negative); Wave 0 complete (nyquist_compliant true).
 
 ### Pending Todos
 
@@ -157,6 +161,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-31T14:28:54.783Z
+Last session: 2026-05-31T14:46:22.846Z
 Stopped at: Completed 05-04-PLAN.md (primitive components + AppShell)
 Resume file: None

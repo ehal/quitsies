@@ -173,7 +173,7 @@ Plans:
 
 **Wave 3** *(blocked on 05-01 + 05-02)*
 
-- [ ] 05-03-PLAN.md — axios client (CSRF + single 401→refresh→login) + typed endpoint wrappers (zod-parsed) + queryKeys + the MSW harness (setup + handlers + reconciled Greek-trip fixtures); closes the Wave-0 gaps
+- [x] 05-03-PLAN.md — axios client (CSRF + single 401→refresh→login) + typed endpoint wrappers (zod-parsed) + queryKeys + the MSW harness (setup + handlers + reconciled Greek-trip fixtures); closes the Wave-0 gaps
 
 **Wave 4** *(blocked on 05-03 + 05-04)*
 
@@ -205,7 +205,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Persistence, Accounts & Audit Foundation | 4/4 | Complete    | 2026-05-30 |
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
-| 5. Responsive React Web App | 3/12 | In Progress|  |
+| 5. Responsive React Web App | 4/12 | In Progress|  |
 
 ---
 *Roadmap created: 2026-05-30*
