@@ -15,9 +15,11 @@
 //      FIRST 401 from a NON-auth route, call POST /auth/token/refresh/ exactly once (concurrent
 //      401s share ONE in-flight refresh promise), then retry the original request with the new
 //      access cookie. If refresh fails, the session is truly gone -> redirect to /login. A
-//      401/400 from an AUTH endpoint (/auth/login/, /auth/registration/, /auth/token/refresh/) is
-//      NEVER refreshed — it is surfaced to the caller (a login 400 = invalid credentials, handled
-//      via lib/errors.isLoginCredentialsError), preventing a refresh/redirect loop.
+//      401/400 from an AUTH endpoint (/auth/login/, /auth/registration/, /auth/token/refresh/,
+//      /auth/user/) is NEVER refreshed — it is surfaced to the caller (a login 400 = invalid
+//      credentials, handled via lib/errors.isLoginCredentialsError; the /auth/user/ bootstrap
+//      probe's 401 is handled by ProtectedRoute's client-side <Navigate to="/login">), which
+//      prevents a refresh/redirect (and full-page reload) loop.
 //
 // No JWT is ever read or stored in JS — the httpOnly `tbp-access`/`tbp-refresh` cookies ride along
 // via `withCredentials: true`.
@@ -32,10 +34,23 @@ export const REFRESH_PATH = "/auth/token/refresh/";
 
 /**
  * Auth endpoints whose 401/400 must be surfaced to the caller, NEVER refreshed (Pitfall 2):
- * the login/registration forms own their own error UX, and the refresh endpoint failing IS the
- * session-expired signal (refreshing a failed refresh would loop).
+ *   - /auth/login/, /auth/registration/ — the forms own their own error UX (a 400 = bad creds).
+ *   - /auth/token/refresh/ — the refresh endpoint failing IS the session-expired signal
+ *     (refreshing a failed refresh would loop).
+ *   - /auth/user/ — the BOOTSTRAP session probe (SessionProvider/ProtectedRoute). Its 401 means
+ *     "no session" and is handled by ProtectedRoute with a CLIENT-SIDE <Navigate to="/login">.
+ *     It must NOT be refreshed here: refreshing then hard-redirecting (window.location.assign)
+ *     reloads the whole SPA, which re-fires the probe -> refresh -> reload … an INFINITE reload
+ *     loop on every unauthenticated visit. (Bug surfaced by the Docker unauthenticated first-load:
+ *     the documented invariant in ProtectedRoute.tsx — "/auth/user/ is NOT in the refresh path" —
+ *     was not actually enforced here.)
  */
-const AUTH_NO_REFRESH_FRAGMENTS = ["/auth/login/", "/auth/registration/", REFRESH_PATH];
+const AUTH_NO_REFRESH_FRAGMENTS = [
+  "/auth/login/",
+  "/auth/registration/",
+  "/auth/user/",
+  REFRESH_PATH,
+];
 
 /** True iff this request URL targets an auth endpoint that must be excluded from the refresh path. */
 function isAuthEndpoint(url: string | undefined): boolean {
