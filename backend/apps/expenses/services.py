@@ -25,10 +25,13 @@ everywhere else under ``apps.expenses.*``.
 """
 
 import hashlib
+import io
 import json
 from decimal import Decimal
 
+from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
+from PIL import Image, UnidentifiedImageError
 
 from apps.audit.services import disable, serialize_snapshot, write_audit
 from apps.trips.models import Category, Person
@@ -47,7 +50,15 @@ from domain import (
 )
 from domain.errors import DomainValidationError
 
-from .models import AlcoholLine, Expense, IdempotencyKey, Participation, Payment, Settlement
+from .models import (
+    AlcoholLine,
+    Expense,
+    IdempotencyKey,
+    Participation,
+    Payment,
+    ReceiptPhoto,
+    Settlement,
+)
 
 #: re-disable of an already-disabled expense (the view maps this to 409 — CC-71). ``disable()``
 #: itself does NOT guard, so the service guards before calling it.
@@ -62,6 +73,29 @@ NOT_DISABLED = "NOT_DISABLED"
 #: NEVER a silent replay of the wrong expense. Defined here (not in domain/errors.py) because
 #: idempotency is a Phase-3 service concern, mirroring ALREADY_DISABLED/NOT_DISABLED above.
 IDEMPOTENCY_KEY_PAYLOAD_MISMATCH = "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+
+#: an uploaded receipt exceeded the 10 MB size cap (checked BEFORE decoding — DoS guard, T-04-06).
+#: Defined here (not in domain/errors.py): receipt I/O validation is a Phase-4 SERVICE concern,
+#: same placement rationale as ALREADY_DISABLED. The view maps it to a clean 400 {code, detail}.
+RECEIPT_TOO_LARGE = "RECEIPT_TOO_LARGE"
+
+#: the uploaded bytes are not a decodable image, or a decompression bomb failed to fully decode
+#: (verify()/load() raised — T-04-05/T-04-06). A SERVICE concern; the global handler maps it to 400.
+RECEIPT_INVALID_IMAGE = "RECEIPT_INVALID_IMAGE"
+
+#: a decodable image whose SNIFFED ``Image.format`` is not in the allowlist (e.g. GIF — T-04-05).
+#: A SERVICE concern; the global handler maps it to 400. The format is the decoded one, never the
+#: client filename/Content-Type.
+RECEIPT_UNSUPPORTED_FORMAT = "RECEIPT_UNSUPPORTED_FORMAT"
+
+#: the receipt formats accepted by the sniff gate. The DECODED ``Image.format`` (what Pillow
+#: actually parsed) is matched against this set — never the client filename/Content-Type (T-04-05).
+ALLOWED_RECEIPT_FORMATS = {"JPEG", "PNG", "WEBP"}
+
+#: the upload size cap (CONTEXT "~10 MB"). Checked first/cheapest, before any decode. 04-01 raised
+#: ``DATA_UPLOAD_MAX_MEMORY_SIZE`` to 11 MB so THIS service cap is the binding limit (clean 400,
+#: not an opaque RequestDataTooBig — T-04-06).
+MAX_RECEIPT_BYTES = 10 * 1024 * 1024
 
 
 # --------------------------------------------------------------------------- #
@@ -682,6 +716,139 @@ def restore_settlement(*, settlement, actor, reason):
         reason=reason,
     )
     return settlement
+
+
+# --------------------------------------------------------------------------- #
+# Receipt photos (RCPT-01) — the authoritative image gate + atomic attach + detach.
+#
+# This is where RCPT-01's security core lives ("thin views -> fat services"): the upload gate
+# is single-sourced HERE so it is fully testable and cannot be bypassed by a future caller.
+# ``sanitize_image`` runs the locked order size -> verify -> sniff -> bomb-guard -> EXIF-strip
+# (04-RESEARCH Pattern 2); ``attach_receipt`` persists + audits atomically (mirroring
+# ``create_settlement``); ``detach_receipt`` soft-deletes via the Phase-2 ``disable`` primitive
+# (mirroring ``disable_settlement``). Receipts carry NO money and import NO engine module — only
+# ``domain.errors.DomainValidationError`` (the shared seam) + PIL (domain purity preserved,
+# .importlinter Contract 2).
+# --------------------------------------------------------------------------- #
+def sanitize_image(uploaded_file):
+    """THE authoritative server-side image gate for an uploaded receipt (RCPT-01 security core).
+
+    The ORDER below IS the security contract (04-RESEARCH Pattern 2) — do NOT reorder:
+
+    1. **Size cap FIRST** (cheapest, before any decode): ``uploaded_file.size > MAX_RECEIPT_BYTES``
+       -> ``RECEIPT_TOO_LARGE`` (a DoS guard — never decode a hostile multi-GB upload; T-04-06).
+    2. **verify()**: ``Image.open(BytesIO(raw)).verify()`` proves the bytes are a real, decodable
+       image; a non-image / truncated / bomb payload raises ``UnidentifiedImageError`` / ``OSError``
+       / ``DecompressionBombError`` -> ``RECEIPT_INVALID_IMAGE``. verify() CONSUMES the stream
+       (Pitfall 1), so the image is unusable afterwards — we MUST re-open from ``raw`` next.
+    3. **Re-open + sniff**: ``Image.open(BytesIO(raw)).format`` is the format Pillow ACTUALLY parsed
+       from the bytes — THIS is the content sniff. Matched against ``ALLOWED_RECEIPT_FORMATS``;
+       anything else (e.g. GIF) -> ``RECEIPT_UNSUPPORTED_FORMAT``. The client filename / content
+       type is NEVER consulted (T-04-05 — content-type spoof / polyglot defense).
+    4. **Force decode (bomb guard)**: ``im.load()`` forces the full pixel decode so Pillow's
+       ``MAX_IMAGE_PIXELS`` fires ``DecompressionBombError`` on a tiny-file/huge-pixel bomb
+       -> ``RECEIPT_INVALID_IMAGE`` (T-04-06).
+    5. **EXIF/GPS strip**: re-encode the decoded pixels passing NO metadata argument — Pillow drops
+       all metadata when none is passed explicitly (Pitfall 4; the deprecated pixel-copy strip idiom
+       is NOT used — it was removed in Pillow 14). Only these fresh, metadata-free bytes are ever
+       stored (T-04-07 — no original retention, neutralizes any polyglot payload).
+
+    Returns:
+        tuple[bytes, str]: ``(clean_bytes, fmt)`` — the re-encoded EXIF-stripped bytes and the
+        sniffed (allowlisted) format, so ``attach_receipt`` can pick a correct extension WITHOUT
+        trusting the client filename.
+
+    Raises:
+        DomainValidationError: ``RECEIPT_TOO_LARGE`` / ``RECEIPT_INVALID_IMAGE`` /
+            ``RECEIPT_UNSUPPORTED_FORMAT`` — each a stable code the global handler maps to 400.
+    """
+    # 1. Size cap FIRST (cheapest) — bound the byte side before decoding anything (T-04-06).
+    if uploaded_file.size > MAX_RECEIPT_BYTES:
+        raise DomainValidationError(RECEIPT_TOO_LARGE, "file exceeds 10 MB")
+
+    raw = uploaded_file.read()
+
+    # 2. verify() proves it is a real decodable image; it leaves the image UNUSABLE (Pitfall 1).
+    try:
+        Image.open(io.BytesIO(raw)).verify()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise DomainValidationError(RECEIPT_INVALID_IMAGE, "not a decodable image") from exc
+
+    # 3. Re-open (verify() consumed the stream) + sniff the DECODED format against the allowlist.
+    #    ``im.format`` is what Pillow PARSED — the content sniff; never the filename/Content-Type.
+    im = Image.open(io.BytesIO(raw))
+    if im.format not in ALLOWED_RECEIPT_FORMATS:
+        raise DomainValidationError(
+            RECEIPT_UNSUPPORTED_FORMAT, f"format {im.format} not allowed"
+        )
+
+    # 4. Force a full decode (bomb guard) — DecompressionBombError fires here on a huge-pixel image.
+    try:
+        im.load()
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise DomainValidationError(RECEIPT_INVALID_IMAGE, "image failed to decode") from exc
+
+    # 5. EXIF/GPS strip — re-encode the decoded pixels and pass NO metadata argument, so Pillow
+    #    drops all EXIF/GPS (Pitfall 4 — metadata only survives a re-save when explicitly passed).
+    out = io.BytesIO()
+    save_format = im.format  # keep the original (allowlisted) format
+    im.save(out, format=save_format)  # fresh, metadata-free bytes (T-04-07)
+    return out.getvalue(), save_format
+
+
+@transaction.atomic
+def attach_receipt(*, expense, actor, uploaded_file):
+    """Persist a sanitized receipt + a create audit, atomically (mirrors ``create_settlement``).
+
+    Runs the authoritative gate (``sanitize_image``) FIRST — a rejection raises ``before`` any
+    persist, so a hostile upload never writes a row. The stored file uses a SERVER-generated name
+    derived from the SNIFFED format (never the client filename — T-04-08 path-traversal defense);
+    ``FileField.upload_to`` + the storage's ``get_valid_name`` finalize the actual storage key.
+    Writes an append-only ``action="create"`` audit (create is not an accountable action — empty
+    reason, exactly like ``create_settlement``). Returns the persisted ``ReceiptPhoto``.
+
+    Raises:
+        DomainValidationError: from ``sanitize_image`` (``RECEIPT_*`` -> 400) on a bad upload.
+    """
+    # Run the gate (size -> verify -> sniff -> bomb -> EXIF-strip); a rejection raises here.
+    clean_bytes, fmt = sanitize_image(uploaded_file)
+
+    # Server-generated name from the sniffed format — the client filename never becomes the key.
+    ext = fmt.lower()  # jpeg / png / webp
+    content = ContentFile(clean_bytes, name=f"receipt.{ext}")
+
+    receipt = ReceiptPhoto.objects.create(expense=expense, uploaded_by=actor, file=content)
+
+    # Append-only create audit (create is not accountable — no reason, like create_settlement).
+    write_audit(
+        trip=expense.trip,
+        actor=actor,
+        action="create",
+        target=receipt,
+        before=None,
+        after=serialize_snapshot(receipt),
+        reason="",
+    )
+    return receipt
+
+
+def detach_receipt(*, receipt, actor, reason):
+    """Soft-delete a receipt via the Phase-2 ``disable`` primitive (mirrors ``disable_settlement``).
+
+    GUARDS re-detach first (CC-71): an already-disabled receipt raises
+    ``DomainValidationError(ALREADY_DISABLED)`` (the view maps it to 409) — ``disable()`` itself
+    does NOT guard. Otherwise delegates to ``disable(receipt, actor=, reason=)`` (flips status ->
+    disabled + writes the append-only disable audit atomically; a blank reason raises
+    ``REASON_REQUIRED``). Because ``disable()`` calls ``_trip_of(receipt)`` which reads
+    ``receipt.trip``, the 04-01 ``trip`` property is what makes this work unchanged. Returns the
+    disabled receipt.
+    """
+    if receipt.status == receipt.Status.DISABLED:
+        raise DomainValidationError(
+            ALREADY_DISABLED,
+            "receipt is already disabled.",
+        )
+    return disable(receipt, actor=actor, reason=reason)
 
 
 # --------------------------------------------------------------------------- #
