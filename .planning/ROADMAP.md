@@ -197,13 +197,27 @@ Plans:
 
 ### Phase 6: Close v1 gaps: expense-detail enrichment (HIST-02/RCPT-02) + categories endpoint (EXP-01/03)
 
-**Goal**: [To be planned — run /gsd-plan-phase 6]
+**Goal**: The three end-to-end gaps the v1.0 milestone audit flagged partial are closed: `GET /api/expenses/:id/` is enriched to carry the food/alcohol split + who-ate/drank/paid input rows + the active receipt reference (HIST-02 full breakdown + RCPT-02 receipt-on-reload), and a read-only `GET /api/categories/?trip=` endpoint lets the SPA resolve real per-trip category ids and names (EXP-01/EXP-03 cross-trip safety + real names) — all additive, zero-migration, with the money math kept inside the proven engine and the frontend reconciled field-for-field to the backend shape.
 **Depends on**: Phase 5
 **Requirements**: HIST-02, RCPT-02, EXP-01, EXP-03 (in-scope v1 requirements the milestone audit flagged partial)
-**Plans**: 0 plans
+**Plans**: 5 plans
 
-Plans:
-- [ ] TBD (run /gsd-plan-phase 6 to break down)
+**Wave 1** *(parallel — disjoint files: engine vs categories endpoint)*
+
+- [ ] 06-01-PLAN.md — Engine: surface the already-computed food/alcohol components on `ExpenseBreakdown` (recompute via the engine-internal `_resolve_alcohol_component`; `split_expense` byte-identical) + exact-equality property (HIST-02)
+- [ ] 06-03-PLAN.md — Categories endpoint: read-only `CategoryViewSet` (`?trip=` + membership scoped, `[]`/405/401) on the flat router + IDOR test matrix (EXP-01/EXP-03)
+
+**Wave 2** *(blocked on 06-01 — needs the engine component fields)*
+
+- [ ] 06-02-PLAN.md — Detail enrichment: `_serialize_expense_result` carries `breakdown.food/alcohol_component` (strings) + participations/payments/alcohol_lines rows + the full ReceiptRead receipt (null→present→null) (HIST-02/RCPT-02)
+
+**Wave 3** *(blocked on 06-02 + 06-03 — needs the locked backend shape)*
+
+- [ ] 06-04-PLAN.md — Frontend wiring + the Pitfall-1 reconciliation: ExpenseDetail dto + listCategories + enriched fixtures, then SharesTable/ExpenseDetailPage/AddExpensePage/HistoryPage aligned field-for-field (HIST-02/RCPT-02/EXP-01/EXP-03)
+
+**Wave 4** *(blocked on all code — docs match reality)*
+
+- [ ] 06-05-PLAN.md — Reconcile REQUIREMENTS.md traceability (HIST-02/RCPT-02/EXP-01/EXP-03 closed/hardened in Phase 6; MEMBER-02 stays `[~]`)
 
 ## Progress
 
@@ -217,7 +231,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Expense Service Layer & REST API | 4/4 | Complete   | 2026-05-31 |
 | 4. Receipt Photo Upload | 3/3 | Complete   | 2026-05-31 |
 | 5. Responsive React Web App | 12/12 | Complete    | 2026-05-31 |
-| 6. Close v1 gaps (HIST-02/RCPT-02, EXP-01/03) | — | Not planned | — |
+| 6. Close v1 gaps (HIST-02/RCPT-02, EXP-01/03) | 0/5 | Planned | — |
 
 ---
 *Roadmap created: 2026-05-30*
