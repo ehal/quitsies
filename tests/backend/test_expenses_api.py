@@ -424,3 +424,221 @@ def test_member_can_add_and_edit(api_client, user):
     edit_body["reason"] = "member edit"
     patch = api_client.patch(f"/api/expenses/{eid}/", edit_body, format="json")
     assert patch.status_code == 200, patch.content
+
+
+# --------------------------------------------------------------------------- #
+# Task 3 — the CC-rejection matrix: every engine code -> 400 {code} + nothing persists
+#
+# Each test asserts status 400 AND resp.json()["code"] == "<EXACT_CODE>" (the Plan-01 global
+# handler body — never a string-matched message) AND that NO expense persisted (the atomic
+# write rolled back). Codes are referenced from domain/errors.py via their literal strings.
+# All unmarked (sqlite-fast): correctness + security checks (CLAUDE.md — never @pytest.mark.postgres).
+# --------------------------------------------------------------------------- #
+def _assert_rejected(client, trip, body, code):
+    """POST ``body`` and assert a 400 with the exact engine ``code`` and no expense persisted."""
+    from apps.expenses.models import Expense
+
+    before = Expense.all_objects.filter(trip=trip).count()
+    resp = client.post("/api/expenses/", body, format="json")
+    assert resp.status_code == 400, resp.content
+    assert resp.json()["code"] == code, resp.content
+    after = Expense.all_objects.filter(trip=trip).count()
+    assert after == before, "a rejected expense must NOT persist (atomic rollback)"
+
+
+def test_reject_payments_mismatch(authenticated_client, user):
+    """Σpayments != total -> PAYMENTS_SUM_MISMATCH (CC-17/51/53)."""
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [{"person": a.id, "ate": True}],
+        "payments": [{"payer": a.id, "amount": "5.00"}],  # Σ=5 != 30
+    }
+    _assert_rejected(authenticated_client, trip, body, "PAYMENTS_SUM_MISMATCH")
+
+
+def test_reject_payment_amount_not_positive(authenticated_client, user):
+    """A zero payment line -> PAYMENT_AMOUNT_NOT_POSITIVE (CC-53) (fires before the sum check)."""
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [{"person": a.id, "ate": True}],
+        "payments": [{"payer": a.id, "amount": "0.00"}],  # not strictly positive
+    }
+    _assert_rejected(authenticated_client, trip, body, "PAYMENT_AMOUNT_NOT_POSITIVE")
+
+
+def test_reject_alcohol_no_drinker(authenticated_client, user):
+    """Alcohol component > 0 with no drinker -> ALCOHOL_REQUIRES_DRINKER (CC-11/CC-09)."""
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [{"person": a.id, "ate": True, "drank": False}],  # no drinker
+        "alcohol": [{"kind": "volume", "unit_price": "10.00", "qty": "1"}],  # alcohol=10 > 0
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    _assert_rejected(authenticated_client, trip, body, "ALCOHOL_REQUIRES_DRINKER")
+
+
+def test_reject_alcohol_exceeds_total(authenticated_client, user):
+    """Alcohol component > bill total -> ALCOHOL_EXCEEDS_TOTAL (CC-11)."""
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "5.00",
+        "participations": [{"person": a.id, "ate": True, "drank": True}],
+        "alcohol": [{"kind": "volume", "unit_price": "10.00", "qty": "1"}],  # alcohol=10 > total 5
+        "payments": [{"payer": a.id, "amount": "5.00"}],
+    }
+    _assert_rejected(authenticated_client, trip, body, "ALCOHOL_EXCEEDS_TOTAL")
+
+
+def test_reject_no_participants(authenticated_client, user):
+    """Positive total with zero participations -> NO_PARTICIPANTS (CC-34)."""
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [],  # none at all
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    _assert_rejected(authenticated_client, trip, body, "NO_PARTICIPANTS")
+
+
+def test_reject_food_requires_eater(authenticated_client, user):
+    """Rows exist but all toggled off, food > 0 -> FOOD_REQUIRES_EATER (CC-72)."""
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [{"person": a.id, "ate": False, "drank": False}],  # row present, no eater
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    _assert_rejected(authenticated_client, trip, body, "FOOD_REQUIRES_EATER")
+
+
+def test_reject_negative_total(authenticated_client, user):
+    """total < 0 -> NEGATIVE_TOTAL (CC-46) (clean 400 at the serializer boundary, not a 500)."""
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "-30.00",
+        "participations": [{"person": a.id, "ate": True}],
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    _assert_rejected(authenticated_client, trip, body, "NEGATIVE_TOTAL")
+
+
+def test_reject_alcohol_line_invalid(authenticated_client, user):
+    """A by-item alcohol line with a non-whole qty -> ALCOHOL_LINE_INVALID (CR-03/WR-02)."""
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [{"person": a.id, "ate": True, "drank": True}],
+        "alcohol": [{"kind": "item", "unit_price": "10.00", "qty": "2.5"}],  # by-item count not whole
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    _assert_rejected(authenticated_client, trip, body, "ALCOHOL_LINE_INVALID")
+
+
+def test_reject_ambiguous_multipayer(authenticated_client, user):
+    """A single expense netting to >=2 creditors AND >=2 debtors -> AMBIGUOUS_MULTI_PAYER_NETTING.
+
+    4 equal eaters (charge 25 each on 100); A and B each pay 50 -> A,B creditors(+25),
+    C,D debtors(-25): the debtor->creditor decomposition is not unique (CC-50).
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "A")
+    b = _person(trip, "B")
+    c = _person(trip, "C")
+    d = _person(trip, "D")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "100.00",
+        "participations": [{"person": p.id, "ate": True} for p in (a, b, c, d)],
+        "payments": [{"payer": a.id, "amount": "50.00"}, {"payer": b.id, "amount": "50.00"}],
+    }
+    _assert_rejected(authenticated_client, trip, body, "AMBIGUOUS_MULTI_PAYER_NETTING")
+
+
+# --------------------------------------------------------------------------- #
+# Task 3 — money-as-string (CC-38) on create + breakdown + balances
+# --------------------------------------------------------------------------- #
+def test_money_is_string_everywhere(authenticated_client, user):
+    """Every money value on the create response (expense.total + breakdown + balances) is a STRING.
+
+    The COERCE_DECIMAL_TO_STRING contract + the service's str(from_minor(...)) — never a JSON
+    number (which JS would float-parse). Asserts on the breakdown amounts AND the balances edges.
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+
+    # a pays the whole 30; both eat -> b owes a 15 (an edge with a money amount).
+    body = _valid_expense_body(trip, cat, a, [a, b], total="30.00")
+    resp = authenticated_client.post("/api/expenses/", body, format="json")
+    assert resp.status_code == 201, resp.content
+    data = resp.json()
+
+    assert isinstance(data["expense"]["total"], str)
+    for row in data["breakdown"]["per_individual"]:
+        assert isinstance(row["amount"], str), row
+    for row in data["breakdown"]["per_payer_charge"]:
+        assert isinstance(row["amount"], str), row
+    for row in data["breakdown"]["per_payer_balance"]:
+        assert isinstance(row["amount"], str), row
+    for row in data["balances"]["per_payer"]:
+        assert isinstance(row["balance"], str), row
+    for edge in data["balances"]["edges"]:
+        assert isinstance(edge["amount"], str), edge
+    # And specifically NOT a number anywhere.
+    assert not isinstance(data["expense"]["total"], (int, float))
+
+
+# --------------------------------------------------------------------------- #
+# Task 3 — idempotency replay (A4 / Pitfall 7)
+# --------------------------------------------------------------------------- #
+def test_idempotency_replay_same_key_no_duplicate(authenticated_client, user):
+    """Two POSTs with the SAME Idempotency-Key -> exactly one Expense; the 2nd references it."""
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = _valid_expense_body(trip, cat, a, [a], total="30.00")
+
+    r1 = authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="abc-123")
+    assert r1.status_code == 201, r1.content
+    r2 = authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="abc-123")
+    assert r2.status_code == 201, r2.content
+
+    # Exactly ONE expense persisted, and the replay references the same id (no duplicate).
+    assert Expense.objects.filter(trip=trip).count() == 1
+    assert r1.json()["expense"]["id"] == r2.json()["expense"]["id"]
+
+
+def test_idempotency_different_key_creates_two(authenticated_client, user):
+    """A different key (or none) -> a second expense (the key scopes the dedupe)."""
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = _valid_expense_body(trip, cat, a, [a], total="30.00")
+
+    authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="key-1")
+    authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="key-2")
+    assert Expense.objects.filter(trip=trip).count() == 2

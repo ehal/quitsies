@@ -24,6 +24,8 @@ automatically via ``COERCE_DECIMAL_TO_STRING = True`` (base.py) — never hand-`
 
 from rest_framework import serializers
 
+from domain.errors import NEGATIVE_TOTAL, DomainValidationError
+
 from .models import Expense
 
 
@@ -77,6 +79,27 @@ class ExpenseWriteSerializer(serializers.Serializer):
     participations = _ParticipationField(many=True)
     alcohol = _AlcoholLineField(many=True, required=False, default=list)
     payments = _PaymentField(many=True)
+
+    def validate_total(self, value):
+        """Reject a negative total at the HTTP boundary with the engine's stable code.
+
+        ``total < 0`` is a pure FIELD-domain / data-quality guard (the same class as the
+        blank-name guard) — NOT engine arithmetic that needs resolved components — so the
+        serializer is the right layer. Without it, a negative total would persist FIRST in
+        ``create_expense`` (persist-then-validate) and trip the model's ``ck_expense_total_nonneg``
+        DB CHECK, surfacing as an unhandled 500 + stack-trace leak (T-03-01) BEFORE the engine's
+        own ``NEGATIVE_TOTAL`` guard could run. Raising ``DomainValidationError(NEGATIVE_TOTAL)``
+        here yields the SAME uniform ``{code, detail}`` 400 the engine path produces (the global
+        handler catches it from ``is_valid(raise_exception=True)``), keeping the rejection matrix's
+        ``resp.json()["code"]`` assertion uniform. This is defense-in-depth (serializer 400 / DB
+        CHECK / engine guard all enforce ``total >= 0``), not arithmetic duplication.
+        """
+        if value < 0:
+            raise DomainValidationError(
+                NEGATIVE_TOTAL,
+                "expense total must be >= 0; model a refund as a separate entry, not a negative split",
+            )
+        return value
 
     def validate(self, attrs):
         """Non-arithmetic data-quality checks ONLY (the validation split is locked).
