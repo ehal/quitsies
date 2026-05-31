@@ -29,6 +29,8 @@ from decimal import Decimal
 from django.db import IntegrityError, transaction
 
 from apps.audit.services import disable, serialize_snapshot, write_audit
+from apps.trips.models import Category, Membership, Person
+from apps.trips.services import create_trip, validate_overlay
 from domain import (
     AlcoholLineInput,
     AlcoholMode,
@@ -631,6 +633,111 @@ def restore_settlement(*, settlement, actor, reason):
         reason=reason,
     )
     return settlement
+
+
+# --------------------------------------------------------------------------- #
+# Guided trip-setup (TRIP-02 + the participant-add half of MEMBER-02) — Plan 04 Task 3.
+#
+# ONE atomic call that configures a brand-new trip: the trip + its owner Membership (reusing the
+# Phase-2 create_trip primitive — never reimplemented), the participant Persons with the payer
+# overlay wired (validated via the Phase-2 validate_overlay — same-trip + single-level, no chains),
+# a Membership for each invited registered user (so they can later add/edit — MEMBER-02), and the
+# three default categories (only Food supports_alcohol). Any overlay violation raises
+# OVERLAY_INVALID and rolls the WHOLE setup back (the @transaction.atomic guarantee).
+# --------------------------------------------------------------------------- #
+
+#: The three default categories seeded per trip; only Food supports the alcohol sub-split path
+#: (Runtime State line 474 / Pitfall 4 — supports_alcohol drives ExpenseInput.is_food).
+_DEFAULT_CATEGORIES = (("Food", True), ("Store", False), ("Excursion", False))
+
+
+@transaction.atomic
+def setup_trip(*, actor, name, currency, participants):
+    """Atomically create a fully-configured trip from a guided-setup payload (TRIP-02).
+
+    ``participants`` is a list of dicts ``{display_name, user?, settled_by_index?}`` (already
+    shape-validated by ``TripSetupSerializer``). Steps, all inside one ``transaction.atomic()`` so
+    an invalid overlay rolls EVERYTHING back (no half-configured trip ever commits):
+
+    1. ``create_trip`` — the Phase-2 atomic trip + owner Membership primitive (never reimplemented).
+    2. First pass: create each ``Person`` (carrying an optional ``user`` FK for an invited
+       registered user); remember the created rows by input index.
+    3. Second pass: wire the payer overlay — for each participant with a ``settled_by_index``, set
+       ``person.settled_by`` to the indexed person and run ``validate_overlay`` (the same-trip +
+       single-level acyclic guard — a chain/cross-trip ref raises ``OVERLAY_INVALID`` -> 400 and
+       rolls the whole setup back). For an invited registered user, ``get_or_create`` a Membership
+       so they can later add/edit (MEMBER-02).
+    4. Seed the three default categories (only Food ``supports_alcohol``).
+    5. Write the create audit for the trip.
+    6. Return ``{trip, persons, categories}`` (ids + flat fields) for the 201 body.
+
+    Raises:
+        DomainValidationError: ``OVERLAY_INVALID`` from ``validate_overlay`` on a bad overlay
+            (chain / cross-trip / self-pointer) — rolls back the entire setup.
+    """
+    # 1. Atomic trip + owner Membership (Phase-2 primitive).
+    trip = create_trip(name=name, created_by=actor, currency=currency)
+
+    # 2. First pass — create the Persons, indexed by their position in the input list.
+    persons: list[Person] = []
+    for spec in participants:
+        person = Person.objects.create(
+            trip=trip,
+            display_name=spec["display_name"],
+            user_id=spec.get("user"),  # optional invited registered-user FK (None = managed person)
+        )
+        persons.append(person)
+
+    # 3. Second pass — wire the overlay (validated) + grant invited users a Membership.
+    for idx, spec in enumerate(participants):
+        settled_by_index = spec.get("settled_by_index")
+        if settled_by_index is not None:
+            person = persons[idx]
+            person.settled_by = persons[settled_by_index]
+            person.save(update_fields=["settled_by"])
+            # Same-trip + single-level (no chains) — raises OVERLAY_INVALID, rolling back the setup.
+            validate_overlay(person)
+
+        # MEMBER-02: an invited registered user becomes a trip member (can add/edit expenses).
+        if spec.get("user") is not None:
+            Membership.objects.get_or_create(
+                user_id=spec["user"], trip=trip, defaults={"role": "member"}
+            )
+
+    # 4. Seed the three default categories (only Food supports the alcohol sub-split).
+    categories: list[Category] = [
+        Category.objects.create(trip=trip, name=cat_name, supports_alcohol=supports_alcohol)
+        for cat_name, supports_alcohol in _DEFAULT_CATEGORIES
+    ]
+
+    # 5. Append-only create audit for the trip (create is not accountable — no reason required).
+    write_audit(
+        trip=trip,
+        actor=actor,
+        action="create",
+        target=trip,
+        before=None,
+        after=serialize_snapshot(trip),
+        reason="",
+    )
+
+    # 6. Flat result for the 201 body.
+    return {
+        "trip": {"id": trip.id, "name": trip.name, "currency": trip.currency, "status": trip.status},
+        "persons": [
+            {
+                "id": p.id,
+                "display_name": p.display_name,
+                "user": p.user_id,
+                "settled_by": p.settled_by_id,
+            }
+            for p in persons
+        ],
+        "categories": [
+            {"id": c.id, "name": c.name, "supports_alcohol": c.supports_alcohol}
+            for c in categories
+        ],
+    }
 
 
 # --------------------------------------------------------------------------- #

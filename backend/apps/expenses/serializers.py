@@ -229,3 +229,90 @@ class SettlementSerializer(serializers.ModelSerializer):
             )
 
         return attrs
+
+
+# --------------------------------------------------------------------------- #
+# Guided trip-setup serializer (TRIP-02) — a plain Serializer (NOT ModelSerializer): the view
+# hands validated_data to setup_trip, which builds the trip + persons + overlay + categories.
+# --------------------------------------------------------------------------- #
+class _SetupParticipantField(serializers.Serializer):
+    """One participant in the guided setup: a display name + optional invited-user + payer index.
+
+    ``user`` is the id of an invited REGISTERED user (a managed login-less person omits it).
+    ``settled_by_index`` is an index INTO the participants list — the payer this participant rolls
+    up onto (the overlay), validated for range here and for same-trip/acyclic in ``setup_trip`` via
+    ``validate_overlay``.
+    """
+
+    display_name = serializers.CharField()
+    user = serializers.IntegerField(required=False, allow_null=True)
+    settled_by_index = serializers.IntegerField(required=False, allow_null=True)
+
+    def validate_display_name(self, value):
+        """Reject whitespace-only / blank display names (mirrors the trips blank-name guard)."""
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Display name must not be blank.")
+        return name
+
+
+class TripSetupSerializer(serializers.Serializer):
+    """Validate the guided trip-setup payload (TRIP-02): name + currency + participants.
+
+    A plain ``serializers.Serializer`` (NOT a ``ModelSerializer``) — ``validated_data`` (name,
+    currency, a list of participant dicts) is handed straight to the ``setup_trip`` service, which
+    creates the trip + persons + overlay + default categories atomically. Currency is validated
+    against the same ISO-4217 allowlist as ``TripSerializer`` (a junk code can never mislead the
+    Phase-3 minor-unit conversion — Pitfall 13). ``settled_by_index`` range is checked here; the
+    same-trip/acyclic overlay guard is the service's ``validate_overlay`` (a chain -> 400 rollback).
+    """
+
+    #: Mirror TripSerializer's allowlist (WR-05) — keep them in lockstep.
+    _ALLOWED_CURRENCIES = frozenset(
+        {"EUR", "USD", "GBP", "JPY", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "CAD", "AUD"}
+    )
+
+    name = serializers.CharField()
+    currency = serializers.CharField(required=False, default="EUR")
+    participants = _SetupParticipantField(many=True)
+
+    def validate_name(self, value):
+        """Reject whitespace-only / blank trip names (IN-04 data-quality guard)."""
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Trip name must not be blank.")
+        return name
+
+    def validate_currency(self, value):
+        """Validate an ISO-4217 currency CODE against the known allowlist (WR-05 / Pitfall 13)."""
+        code = (value or "EUR").upper()
+        if len(code) != 3 or not code.isalpha():
+            raise serializers.ValidationError("Currency must be a 3-letter ISO-4217 code.")
+        if code not in self._ALLOWED_CURRENCIES:
+            raise serializers.ValidationError(f"Unsupported currency code: {code}.")
+        return code
+
+    def validate_participants(self, value):
+        """At least one participant, and every ``settled_by_index`` in range + not self-pointing.
+
+        The range/self checks are pure shape validation (an out-of-range index is a 400 here, not a
+        500 in the service); the same-trip + single-level acyclic overlay rules are enforced in
+        ``setup_trip`` via ``validate_overlay`` (the canonical guard).
+        """
+        if not value:
+            raise serializers.ValidationError("At least one participant is required.")
+        n = len(value)
+        for i, participant in enumerate(value):
+            idx = participant.get("settled_by_index")
+            if idx is None:
+                continue
+            if idx < 0 or idx >= n:
+                raise serializers.ValidationError(
+                    f"settled_by_index {idx} is out of range (0..{n - 1})."
+                )
+            if idx == i:
+                raise serializers.ValidationError(
+                    "settled_by_index must not point at the participant themselves "
+                    "(omit it for self-settling)."
+                )
+        return value

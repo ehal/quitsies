@@ -18,14 +18,24 @@ and require authentication.
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
-from .views import BalancesView, ExpenseViewSet, ReportsView, SettlementViewSet
+from .views import (
+    BalancesView,
+    ExpenseViewSet,
+    ReportsView,
+    SettlementViewSet,
+    TripSetupView,
+)
 
 router = DefaultRouter()
 router.register("expenses", ExpenseViewSet, basename="expense")
 router.register("settlements", SettlementViewSet, basename="settlement")
 
-# Nested singleton reads (Plan 04) — appended AFTER the router routes; do not clobber them.
+# Nested singleton reads + the guided trip-setup CREATE (Plan 04) — appended AFTER the router
+# routes; do not clobber them. ``trips/setup/`` is listed before the ``trips/<int:trip_id>/...``
+# patterns; an ``<int:trip_id>`` converter never matches the literal "setup", so order is safe
+# either way, but the explicit-route-first ordering keeps intent obvious.
 urlpatterns = router.urls + [
+    path("trips/setup/", TripSetupView.as_view(), name="trip-setup"),
     path("trips/<int:trip_id>/balances/", BalancesView.as_view(), name="trip-balances"),
     path("trips/<int:trip_id>/reports/", ReportsView.as_view(), name="trip-reports"),
 ]

@@ -42,7 +42,12 @@ from domain.errors import DomainValidationError
 
 from .models import Expense, Settlement
 from .pagination import LedgerCursorPagination
-from .serializers import ExpenseReadSerializer, ExpenseWriteSerializer, SettlementSerializer
+from .serializers import (
+    ExpenseReadSerializer,
+    ExpenseWriteSerializer,
+    SettlementSerializer,
+    TripSetupSerializer,
+)
 from .services import (
     ALREADY_DISABLED,
     NOT_DISABLED,
@@ -56,6 +61,7 @@ from .services import (
     edit_expense,
     restore_expense,
     restore_settlement,
+    setup_trip,
 )
 
 #: The soft-delete / restore guard codes the service raises (CC-71). The global handler would
@@ -427,3 +433,25 @@ class ReportsView(APIView):
             Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
         )
         return Response(compute_trip_reports(trip))
+
+
+class TripSetupView(APIView):
+    """``POST /api/trips/setup/`` — the guided trip-setup endpoint (TRIP-02 + MEMBER-02).
+
+    Unlike the other Plan-04 views this is a CREATE that builds a BRAND-NEW trip owned by the
+    requester, so ``permission_classes = [IsAuthenticated]`` ONLY (there is no pre-existing trip
+    to be a member of — ``IsTripMember`` would be nonsensical here; the new trip's owner Membership
+    is created by ``create_trip`` inside ``setup_trip``).
+
+    ``setup_trip`` configures the trip + participants + payer overlay + currency + the three
+    default categories atomically; a chain/cross-trip overlay raises ``OVERLAY_INVALID`` ->
+    400 via the Plan-01 global handler, rolling the whole setup back (nothing persisted).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        s = TripSetupSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        result = setup_trip(actor=request.user, **s.validated_data)
+        return Response(result, status=http_status.HTTP_201_CREATED)
