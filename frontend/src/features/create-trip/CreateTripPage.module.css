@@ -1,0 +1,313 @@
+/* CreateTripPage.module.css — screen-local LAYOUT only for the guided trip-setup (create-trip.md
+   "Design-system classes"). Ported from design/create-trip.html's <style> block, MINUS the
+   demo-band state switcher (review-only scaffolding), MINUS the date-range fields, and MINUS the
+   invite add-row (no backend field — managed persons only, CR-03). NO token redefinition, NO
+   design-system class override — every selector below is a FLAT module-scoped class (CSS Modules
+   hashes them); the JSX references each via styles.X. field/select/btn/card/avatar visuals come
+   from the global design-system.css. */
+
+/* ---- guided sections ---- */
+.stepSec + .stepSec {
+  margin-top: var(--sp-8);
+}
+.stepHead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-1);
+}
+.idx {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.stepHead h2 {
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.stepNote {
+  color: var(--fg-muted);
+  font-size: 14px;
+  margin-bottom: var(--sp-4);
+  line-height: 1.5;
+}
+
+/* currency: select with prefix glyph */
+.curRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.curGlyph {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: var(--r-sm);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  background: var(--accent-weak);
+  color: var(--accent-hover);
+}
+
+/* ---- people editor (flat survey rows; preview shows the grouping) ---- */
+.people {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.prow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4);
+  min-height: 60px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--e1);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+.prow:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.pname {
+  flex: 1;
+  min-width: 120px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fg);
+  padding: 0;
+}
+.pname:focus {
+  outline: none;
+}
+.pname::placeholder {
+  color: var(--fg-subtle);
+  font-weight: 400;
+}
+.settledWrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.lab {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg-muted);
+}
+.settled {
+  flex-shrink: 0;
+  min-height: 44px;
+  max-width: 168px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.rm {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-subtle);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.rm:hover,
+.rm:focus-visible {
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+.rm:focus-visible {
+  outline: none;
+}
+.rm svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* add-person button (managed only — invite row dropped) */
+.addRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 52px;
+  padding: 0 var(--sp-4);
+  margin-top: var(--sp-4);
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--accent-hover);
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
+}
+.addRow:hover {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+.addRow:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.addRow svg {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+}
+.sub {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-subtle);
+}
+
+/* ---- live preview (right rail on desktop, simple card on mobile) ---- */
+.previewCol {
+  margin-top: var(--sp-6);
+}
+.previewHead {
+  padding: var(--sp-4) var(--sp-4) 0;
+}
+.pvTitle {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+.pvSub {
+  font-size: 13px;
+  color: var(--fg-subtle);
+  margin-top: 1px;
+}
+.previewBody {
+  padding: var(--sp-2) var(--sp-4) var(--sp-4);
+}
+
+.pvGroup {
+  padding: var(--sp-3) 0;
+}
+.pvGroup + .pvGroup {
+  border-top: 1px solid var(--border);
+}
+.pvPayer {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.pvName {
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+.pvRole {
+  font-size: 12px;
+  color: var(--accent-hover);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.pvDeps {
+  margin: var(--sp-2) 0 0;
+  padding-left: var(--sp-5);
+}
+.pvDep {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 0;
+  min-height: 40px;
+}
+.pvArrow {
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.pvArrow svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.pvDname {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.pvVia {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  margin-left: 4px;
+}
+.pvFoot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--sp-3);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  background: var(--surface-sunken);
+  border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3);
+}
+
+/* create footer */
+.ctFooter {
+  margin-top: var(--sp-8);
+  padding-top: var(--sp-5);
+  border-top: 1px solid var(--border);
+}
+.summary {
+  font-size: 13px;
+  color: var(--fg-muted);
+  margin-bottom: var(--sp-3);
+}
+.summary b {
+  color: var(--fg);
+  font-weight: 700;
+}
+
+/* toast host — fixed above the bottom-nav so it never overlaps the sticky footer */
+.toastHost {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 96px;
+  z-index: 40;
+  width: calc(100% - 32px);
+  max-width: 408px;
+}
+
+/* ============ DESKTOP ============ */
+@media (min-width: 1024px) {
+  .toastHost {
+    bottom: var(--sp-8);
+  }
+}
