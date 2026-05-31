@@ -1,0 +1,16 @@
+# Keep the frontend build context lean and reproducible. node_modules is reinstalled in-image via
+# `npm ci` (never copy the host's, which may be platform-specific); dist is rebuilt in-image.
+node_modules
+dist
+.vite
+coverage
+
+# Editor / OS noise
+.DS_Store
+*.log
+npm-debug.log*
+
+# The image installs from package.json + package-lock.json and builds fresh; no env files belong
+# in the build context (secrets enter at runtime, never baked into the image).
+.env
+.env.*

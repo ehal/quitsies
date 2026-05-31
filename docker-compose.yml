@@ -70,6 +70,25 @@ services:
       - media:/app/backend/media
     restart: unless-stopped
 
+  # frontend : the responsive React SPA (surface #1), built multi-stage (Node build → nginx static
+  #   serve) from frontend/Dockerfile. nginx serves the compiled SPA on :80 and reverse-proxies
+  #   /api/* to the `web` service (same Docker network) so the browser sees ONE origin and the
+  #   httpOnly cookie-JWT is first-party (no CORS in this topology). Published on host :5173.
+  #
+  #   DEFERRED HUMAN-UAT (UAT-2): the FULL image smoke (build + up + serve the SPA + proxy a live
+  #   /api call) is manual — the Docker daemon is absent on the dev host (mirrors the Phase-4
+  #   deferred media-persistence smoke). `docker compose config` validates this wiring; the SPA dev
+  #   flow meanwhile uses the Vite dev-server proxy (vite.config.ts), which already works.
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    depends_on:
+      - web
+    ports:
+      - "5173:80"
+    restart: unless-stopped
+
 volumes:
   pgdata:
   media:
