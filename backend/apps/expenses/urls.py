@@ -20,6 +20,7 @@ from rest_framework.routers import DefaultRouter
 
 from .views import (
     BalancesView,
+    CategoryViewSet,
     ExpenseViewSet,
     ReceiptDetailView,
     ReceiptUploadView,
@@ -31,6 +32,9 @@ from .views import (
 router = DefaultRouter()
 router.register("expenses", ExpenseViewSet, basename="expense")
 router.register("settlements", SettlementViewSet, basename="settlement")
+# Phase 6 — read-only categories list (EXP-01/EXP-03): GET /api/categories/?trip=<id>.
+# ReadOnlyModelViewSet routes only list/retrieve (writes auto-405); membership-scoped to ?trip=.
+router.register("categories", CategoryViewSet, basename="category")
 
 # Nested singleton reads + the guided trip-setup CREATE (Plan 04) — appended AFTER the router
 # routes; do not clobber them. ``trips/setup/`` is listed before the ``trips/<int:trip_id>/...``
