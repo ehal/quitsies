@@ -1,0 +1,202 @@
+// dto.ts — hand-written zod schemas mirroring the REAL Phase 2-4 DRF serializers.
+//
+// THE GROUND-TRUTH CONTRACT (NOT the design docs). Field names are verified verbatim from:
+//   - backend/apps/trips/serializers.py     TripSerializer L42, PersonSerializer L88
+//   - backend/apps/expenses/serializers.py  ExpenseReadSerializer L209, SettlementSerializer L237,
+//                                            ReceiptReadSerializer L415
+//   - backend/apps/expenses/services.py      compute_trip_balances L268-281 (per_payer/balance,
+//                                            edges/debtor/creditor), compute_trip_reports L318-336
+//                                            (by_category/by_payer), _serialize_breakdown L177-190
+//                                            (per_individual/per_payer_charge/per_payer_balance),
+//                                            _serialize_expense_result L214-225
+//
+// Two invariants baked in here:
+//   1. MONEY IS A STRING, never a number. DRF serializes Decimal as a JSON string via
+//      COERCE_DECIMAL_TO_STRING=True (config/settings/base.py). z.number() for an amount is
+//      the banned float-over-the-wire antipattern (CLAUDE.md "What NOT to Use"). All money
+//      fields below are z.string().
+//   2. NO PHANTOM FIELDS. The design docs invent minorUnits/members/payerNodes on Trip, a
+//      settlement `note`, a SplitResult{foodComponent,...}, reports pct/count/net. None exist
+//      in the real backend — they are deliberately absent here so a legacy-shaped payload that
+//      omits the real required fields fails .parse() at the boundary ("don't trust the wire").
+//
+// zod's z.infer<typeof X> types are the single source of DTO types for the whole SPA.
+
+import { z } from "zod";
+
+// SoftDeleteModel.status — every ledger row carries this (active | disabled).
+export const StatusEnum = z.enum(["active", "disabled"]);
+
+// GET /api/trips/, GET /api/trips/:id/ — TripSerializer fields = [id,name,currency,status,created_at].
+// NO minorUnits (derive from currency via Intl), NO members[] (GET /api/persons/?trip=:id),
+// NO payerNodes[] (persons with settled_by === null).
+export const Trip = z.object({
+  id: z.number(),
+  name: z.string(),
+  currency: z.string(), // ISO-4217 code, e.g. "EUR"
+  status: StatusEnum,
+  created_at: z.string(),
+});
+
+// GET /api/persons/?trip=:id — PersonSerializer fields = [id,trip,display_name,user,settled_by,status].
+// user nullable (managed login-less person, MEMBER-01); settled_by nullable (null = self-settling
+// payer node, CC-21).
+export const Person = z.object({
+  id: z.number(),
+  trip: z.number(),
+  display_name: z.string(),
+  user: z.number().nullable(),
+  settled_by: z.number().nullable(),
+  status: StatusEnum,
+});
+
+// History list rows + restore body — ExpenseReadSerializer fields
+// = [id,trip,category,date,total,status,created_by,created_at]. total is a STRING.
+export const ExpenseRead = z.object({
+  id: z.number(),
+  trip: z.number(),
+  category: z.number(),
+  date: z.string(),
+  total: z.string(), // MONEY = string
+  status: StatusEnum,
+  created_by: z.number(),
+  created_at: z.string(),
+});
+
+// services._serialize_breakdown — per_individual = each person's TOTAL share; per_payer_charge =
+// rolled-up onto the payer; per_payer_balance = signed. There is NO per-person food/alcohol split
+// and NO reconciliation object (the design's SplitResult does not exist in this API).
+export const Breakdown = z.object({
+  per_individual: z.array(
+    z.object({
+      person: z.number(),
+      amount: z.string(), // MONEY = string
+    }),
+  ),
+  per_payer_charge: z.array(
+    z.object({
+      payer: z.number(),
+      amount: z.string(), // MONEY = string
+    }),
+  ),
+  per_payer_balance: z.array(
+    z.object({
+      payer: z.number(),
+      amount: z.string(), // MONEY = string (signed)
+    }),
+  ),
+});
+
+// GET /api/trips/:id/balances/ — compute_trip_balances. Keys: per_payer[].payer/balance,
+// edges[].debtor/creditor/amount (NOT perPayer/payerId/net/fromPayerId/toPayerId). All strings.
+// Empty edges => all settled.
+export const Balances = z.object({
+  per_payer: z.array(
+    z.object({
+      payer: z.number(),
+      balance: z.string(), // MONEY = string (signed net)
+    }),
+  ),
+  edges: z.array(
+    z.object({
+      debtor: z.number(),
+      creditor: z.number(),
+      amount: z.string(), // MONEY = string
+    }),
+  ),
+});
+
+// Composite create (POST /api/expenses/) + detail (GET /api/expenses/:id/) — _serialize_expense_result.
+// breakdown is recomputed from the FROZEN overlay snapshot; balances is LIVE (not idempotent).
+export const ExpenseResult = z.object({
+  expense: z.object({
+    id: z.number(),
+    trip: z.number(),
+    category: z.number(),
+    date: z.string(),
+    total: z.string(),
+    status: StatusEnum,
+  }),
+  breakdown: Breakdown,
+  balances: Balances,
+});
+
+// GET /api/trips/:id/reports/ — compute_trip_reports. ONLY by_category[].{category,name,total}
+// + by_payer[].{payer,total}. NO grand total, NO pct/count/comped, NO net/name on payer (the
+// "Чистый баланс" column composes balances.per_payer[].balance client-side).
+export const Reports = z.object({
+  by_category: z.array(
+    z.object({
+      category: z.number(),
+      name: z.string(),
+      total: z.string(), // MONEY = string
+    }),
+  ),
+  by_payer: z.array(
+    z.object({
+      payer: z.number(),
+      total: z.string(), // MONEY = string
+    }),
+  ),
+});
+
+// /api/settlements/ — SettlementSerializer fields
+// = [id,trip,from_payer,to_payer,amount,date,status,created_by,created_at]. NO `note` field.
+export const Settlement = z.object({
+  id: z.number(),
+  trip: z.number(),
+  from_payer: z.number(),
+  to_payer: z.number(),
+  amount: z.string(),
+  date: z.string(),
+  status: StatusEnum,
+  created_by: z.number(),
+  created_at: z.string(),
+});
+
+// POST /api/expenses/:id/receipts/ 201 body + serve meta — ReceiptReadSerializer fields
+// = [id,expense,url,status,uploaded_by,created_at]. url = reverse('receipt-detail') (auth-gated
+// endpoint, never a raw storage/media path).
+export const ReceiptRead = z.object({
+  id: z.number(),
+  expense: z.number(),
+  url: z.string(),
+  status: StatusEnum,
+  uploaded_by: z.number(),
+  created_at: z.string(),
+});
+
+// POST /api/auth/login/ response — dj-rest-auth JWT body (also delivered as httpOnly cookies).
+// GET /api/auth/user/ returns just the { id, email } user object.
+export const User = z.object({ id: z.number(), email: z.string() });
+export const Jwt = z.object({
+  access: z.string(),
+  refresh: z.string(),
+  user: User,
+});
+
+// DRF cursor/page envelope (LedgerCursorPagination + the default paginators):
+// { next, previous, results }. Generic over the row schema.
+export const Paginated = <T extends z.ZodTypeAny>(row: T) =>
+  z.object({
+    next: z.string().nullable(),
+    previous: z.string().nullable(),
+    results: z.array(row),
+  });
+
+// --------------------------------------------------------------------------- //
+// Inferred TS types — the single source of DTO types for the whole SPA.
+// --------------------------------------------------------------------------- //
+export type Status = z.infer<typeof StatusEnum>;
+export type TripT = z.infer<typeof Trip>;
+export type PersonT = z.infer<typeof Person>;
+export type ExpenseReadT = z.infer<typeof ExpenseRead>;
+export type BreakdownT = z.infer<typeof Breakdown>;
+export type BalancesT = z.infer<typeof Balances>;
+export type ExpenseResultT = z.infer<typeof ExpenseResult>;
+export type ReportsT = z.infer<typeof Reports>;
+export type SettlementT = z.infer<typeof Settlement>;
+export type ReceiptReadT = z.infer<typeof ReceiptRead>;
+export type UserT = z.infer<typeof User>;
+export type JwtT = z.infer<typeof Jwt>;
+export type PaginatedT<T> = { next: string | null; previous: string | null; results: T[] };

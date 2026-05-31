@@ -1,0 +1,282 @@
+// dto.test.ts — RED-first spec for the zod DTOs that mirror the REAL Phase 2-4 serializers.
+//
+// The single highest-divergence point of the phase: the Open Design docs describe an
+// idealized API (perPayer/payerId/net, fromPayerId/toPayerId, SplitResult, minorUnits on
+// Trip, settlement `note`, money as numbers). The REAL backend (verified from
+// backend/apps/{expenses,trips}/serializers.py + services.py dict-builders) uses snake_case
+// field names and serializes money as STRINGS (COERCE_DECIMAL_TO_STRING=True). These tests
+// prove (a) real-shaped fixtures parse cleanly and (b) design/legacy-shaped payloads FAIL
+// parse — "don't trust the wire" (T-05-03, ASVS V5).
+
+import { describe, expect, it } from "vitest";
+
+import {
+  Balances,
+  Breakdown,
+  ExpenseRead,
+  ExpenseResult,
+  Jwt,
+  Paginated,
+  Person,
+  ReceiptRead,
+  Reports,
+  Settlement,
+  Trip,
+} from "./dto";
+
+// --------------------------------------------------------------------------- //
+// REAL-shaped fixtures (the Greek-trip 6-person data, snake_case, money strings).
+// --------------------------------------------------------------------------- //
+const tripFixture = {
+  id: 1,
+  name: "Greek Island 2026",
+  currency: "EUR",
+  status: "active",
+  created_at: "2026-05-01T10:00:00Z",
+};
+
+const personFixture = {
+  id: 10,
+  trip: 1,
+  display_name: "Толя",
+  user: null,
+  settled_by: 11, // rolls up onto person 11 (the couple's payer)
+  status: "active",
+};
+
+const payerNodeFixture = {
+  id: 11,
+  trip: 1,
+  display_name: "Женя",
+  user: 42, // a registered user
+  settled_by: null, // self-settling payer node
+  status: "active",
+};
+
+const expenseReadFixture = {
+  id: 100,
+  trip: 1,
+  category: 5,
+  date: "2026-05-02",
+  total: "186.40", // MONEY = string
+  status: "active",
+  created_by: 42,
+  created_at: "2026-05-02T20:15:00Z",
+};
+
+const balancesFixture = {
+  per_payer: [
+    { payer: 11, balance: "142.50" },
+    { payer: 12, balance: "-100.00" },
+    { payer: 13, balance: "-42.50" },
+  ],
+  edges: [
+    { debtor: 12, creditor: 11, amount: "100.00" },
+    { debtor: 13, creditor: 11, amount: "42.50" },
+  ],
+};
+
+const allSettledBalancesFixture = {
+  per_payer: [{ payer: 11, balance: "0.00" }],
+  edges: [], // empty edges => all settled
+};
+
+const reportsFixture = {
+  by_category: [
+    { category: 5, name: "Еда", total: "186.40" },
+    { category: 6, name: "Магазин", total: "54.00" },
+  ],
+  by_payer: [
+    { payer: 11, total: "120.20" },
+    { payer: 12, total: "120.20" },
+  ],
+};
+
+const breakdownFixture = {
+  per_individual: [
+    { person: 10, amount: "31.07" },
+    { person: 11, amount: "31.07" },
+    { person: 12, amount: "31.06" },
+  ],
+  per_payer_charge: [
+    { payer: 11, amount: "62.14" },
+    { payer: 12, amount: "31.06" },
+  ],
+  per_payer_balance: [
+    { payer: 11, amount: "124.26" },
+    { payer: 12, amount: "-62.14" },
+  ],
+};
+
+const expenseResultFixture = {
+  expense: {
+    id: 100,
+    trip: 1,
+    category: 5,
+    date: "2026-05-02",
+    total: "186.40",
+    status: "active",
+  },
+  breakdown: breakdownFixture,
+  balances: balancesFixture,
+};
+
+const settlementFixture = {
+  id: 200,
+  trip: 1,
+  from_payer: 12,
+  to_payer: 11,
+  amount: "100.00",
+  date: "2026-05-05",
+  status: "active",
+  created_by: 42,
+  created_at: "2026-05-05T09:00:00Z",
+};
+
+const receiptReadFixture = {
+  id: 300,
+  expense: 100,
+  url: "/api/receipts/300/", // reverse('receipt-detail') — auth-gated, never raw storage
+  status: "active",
+  uploaded_by: 42,
+  created_at: "2026-05-02T20:16:00Z",
+};
+
+const jwtFixture = {
+  access: "header.payload.sig",
+  refresh: "header.payload.sig",
+  user: { id: 42, email: "REDACTED-EMAIL" },
+};
+
+// --------------------------------------------------------------------------- //
+// Table-driven PASS cases: every real fixture parses cleanly.
+// --------------------------------------------------------------------------- //
+const passCases: Array<{ name: string; schema: { parse: (v: unknown) => unknown }; fixture: unknown }> = [
+  { name: "Trip", schema: Trip, fixture: tripFixture },
+  { name: "Person (dependent)", schema: Person, fixture: personFixture },
+  { name: "Person (self-settling payer node)", schema: Person, fixture: payerNodeFixture },
+  { name: "ExpenseRead", schema: ExpenseRead, fixture: expenseReadFixture },
+  { name: "Balances", schema: Balances, fixture: balancesFixture },
+  { name: "Balances (all settled, empty edges)", schema: Balances, fixture: allSettledBalancesFixture },
+  { name: "Reports", schema: Reports, fixture: reportsFixture },
+  { name: "Breakdown", schema: Breakdown, fixture: breakdownFixture },
+  { name: "ExpenseResult", schema: ExpenseResult, fixture: expenseResultFixture },
+  { name: "Settlement", schema: Settlement, fixture: settlementFixture },
+  { name: "ReceiptRead", schema: ReceiptRead, fixture: receiptReadFixture },
+  { name: "Jwt", schema: Jwt, fixture: jwtFixture },
+];
+
+describe("dto — real-shaped fixtures parse", () => {
+  it.each(passCases)("$name parses cleanly", ({ schema, fixture }) => {
+    expect(() => schema.parse(fixture)).not.toThrow();
+  });
+
+  it("ExpenseRead.total is a string (money is never a number)", () => {
+    const parsed = ExpenseRead.parse(expenseReadFixture);
+    expect(typeof parsed.total).toBe("string");
+  });
+
+  it("Person.settled_by and Person.user are nullable", () => {
+    expect(Person.parse(payerNodeFixture).settled_by).toBeNull();
+    expect(Person.parse(personFixture).user).toBeNull();
+  });
+
+  it("Paginated(ExpenseRead) parses a cursor page (next/previous nullable, results array)", () => {
+    const page = {
+      next: "http://localhost/api/expenses/?cursor=abc",
+      previous: null,
+      results: [expenseReadFixture],
+    };
+    expect(() => Paginated(ExpenseRead).parse(page)).not.toThrow();
+    const emptyPage = { next: null, previous: null, results: [] };
+    expect(() => Paginated(ExpenseRead).parse(emptyPage)).not.toThrow();
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// Table-driven FAIL cases: design-doc / legacy / wrong-type payloads MUST fail
+// parse. This is the "don't trust the wire" gate (T-05-03).
+// --------------------------------------------------------------------------- //
+const failCases: Array<{ name: string; schema: { safeParse: (v: unknown) => { success: boolean } }; payload: unknown }> = [
+  {
+    // Design shape: {perPayer:[{payerId,net}], edges:[{fromPayerId,toPayerId,amount}]}
+    name: "Balances — design shape (perPayer/payerId/net, fromPayerId/toPayerId)",
+    schema: Balances,
+    payload: {
+      perPayer: [{ payerId: 11, net: "142.50" }],
+      edges: [{ fromPayerId: 12, toPayerId: 11, amount: "100.00" }],
+    },
+  },
+  {
+    // Money sent as a NUMBER must fail (field is z.string()).
+    name: "ExpenseRead — total as a number (142.5)",
+    schema: ExpenseRead,
+    payload: { ...expenseReadFixture, total: 142.5 },
+  },
+  {
+    // Balances edge amount as a number must fail.
+    name: "Balances — edge amount as a number",
+    schema: Balances,
+    payload: {
+      per_payer: [{ payer: 11, balance: "142.50" }],
+      edges: [{ debtor: 12, creditor: 11, amount: 100.0 }],
+    },
+  },
+  {
+    // Design Reports shape with pct/count/net — wrong field names; real has by_category/by_payer.
+    name: "Reports — design shape (byCategory/pct/count, byPayer/net)",
+    schema: Reports,
+    payload: {
+      total: "240.40",
+      byCategory: [{ category: 5, amount: "186.40", pct: 0.77, count: 3 }],
+      byPayer: [{ payerId: 11, name: "Женя", paid: "120.20", net: "142.50" }],
+    },
+  },
+  {
+    // Design Settlement with a `note` and camelCase ids — real has no note + snake_case.
+    name: "Settlement — design shape (fromPayerId/toPayerId/note)",
+    schema: Settlement,
+    payload: {
+      id: 200,
+      trip: 1,
+      fromPayerId: 12,
+      toPayerId: 11,
+      amount: "100.00",
+      note: "dinner repay",
+      date: "2026-05-05",
+      status: "active",
+      created_by: 42,
+      created_at: "2026-05-05T09:00:00Z",
+    },
+  },
+  {
+    // Trip with the phantom design fields and NO required real fields.
+    name: "Trip — design shape (minorUnits/members/payerNodes, missing status)",
+    schema: Trip,
+    payload: {
+      id: 1,
+      name: "Greek Island 2026",
+      currency: "EUR",
+      minorUnits: 2,
+      members: [10, 11],
+      payerNodes: [11],
+    },
+  },
+  {
+    // Legacy SplitResult breakdown shape — real breakdown has per_individual/per_payer_charge/per_payer_balance.
+    name: "Breakdown — legacy SplitResult shape (foodComponent/alcoholComponent/perPersonShares)",
+    schema: Breakdown,
+    payload: {
+      foodComponent: "120.00",
+      alcoholComponent: "66.40",
+      perPersonShares: [{ memberId: 10, food: "20.00", alcohol: "11.07", share: "31.07" }],
+      reconciliation: { ok: true },
+    },
+  },
+];
+
+describe("dto — design/legacy/wrong-type payloads fail parse (don't trust the wire)", () => {
+  it.each(failCases)("$name → safeParse.success === false", ({ schema, payload }) => {
+    expect(schema.safeParse(payload).success).toBe(false);
+  });
+});
