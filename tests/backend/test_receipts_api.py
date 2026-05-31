@@ -259,3 +259,56 @@ def test_upload_writes_create_audit(api_client):
         target_type="expenses.receiptphoto", target_id=rid, action="create"
     )
     assert entry.target_id == rid
+
+
+# --------------------------------------------------------------------------- #
+# WR-01 — DELETE/detach IDOR: a non-member DELETE is 404 (NOT 403, NOT 409), even on a
+# DISABLED foreign receipt. The DELETE path resolves through ``all_objects`` (the unscoped base
+# manager), so this is the riskiest branch — it mirrors test_expenses_idor.py's
+# test_nonmember_404_on_disabled_foreign_expense_delete_and_restore.
+# --------------------------------------------------------------------------- #
+def test_nonmember_404_on_receipt_delete(api_client):
+    """A non-member DELETE of another trip's (active) receipt -> 404 (not 403/409); row untouched.
+
+    The only thing keeping a stranger from detaching another trip's receipt via the ``all_objects``
+    DELETE branch is the ``expense__trip__memberships__user`` filter — this pins it.
+    """
+    owner = UserFactory()
+    outsider = UserFactory()
+    _trip, _cat, _a, expense = _trip_with_expense(owner)
+    api_client.force_authenticate(user=owner)
+    rid = _upload(api_client, expense).json()["id"]
+
+    api_client.force_authenticate(user=outsider)
+    resp = api_client.delete(_detail_url(rid), {"reason": "hijack"}, format="json")
+    assert resp.status_code == 404  # existence never leaked — not 403, not a successful 204
+    # Untouched: still active, never detached by the outsider.
+    assert ReceiptPhoto.all_objects.get(pk=rid).status == "active"
+
+
+def test_nonmember_404_on_disabled_foreign_receipt_delete(api_client):
+    """An outsider DELETEing another trip's DISABLED receipt -> 404, NOT 409 (the all_objects trap).
+
+    The DELETE branch uses ``all_objects`` so a re-detach returns the CC-71 409 to a MEMBER. A
+    non-member must NEVER resolve the disabled foreign row — they get 404, never the 409 (which
+    would leak the disabled receipt's existence to a stranger). Pins that the ``all_objects`` branch
+    never widens cross-trip visibility for tombstoned rows (mirrors test_expenses_idor.py:114).
+    """
+    owner = UserFactory()
+    outsider = UserFactory()
+    _trip, _cat, _a, expense = _trip_with_expense(owner)
+    api_client.force_authenticate(user=owner)
+    rid = _upload(api_client, expense).json()["id"]
+
+    # Owner detaches their own receipt (now a tombstoned row, resolvable only via all_objects).
+    assert api_client.delete(
+        _detail_url(rid), {"reason": "owner detaches"}, format="json"
+    ).status_code in (200, 204)
+    assert ReceiptPhoto.all_objects.get(pk=rid).status == "disabled"
+
+    # The outsider probes DELETE of that DISABLED foreign receipt -> 404 (NOT 409).
+    api_client.force_authenticate(user=outsider)
+    resp = api_client.delete(_detail_url(rid), {"reason": "hijack"}, format="json")
+    assert resp.status_code == 404
+    # Still disabled — never re-flipped or re-audited by the outsider.
+    assert ReceiptPhoto.all_objects.get(pk=rid).status == "disabled"
