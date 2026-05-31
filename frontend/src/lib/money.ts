@@ -76,7 +76,12 @@ export function formatParts(
 
   // Parse the string for DISPLAY ONLY (feed Intl) — never for arithmetic that feeds a total.
   // Math.abs so WE own the sign glyph (via kind), not Intl's locale-specific minusSign.
-  const magnitude = Math.abs(Number(value));
+  // Guard a malformed money string (WR-06): the zod layer guarantees a STRING but not a numeric
+  // decimal, so a stray "—" / grouped "1,234.50" / "" coerces to NaN. Feeding NaN to Intl renders
+  // a garbage "€NaN"; instead fall back to a neutral 0-magnitude so the UI shows a calm "€0.00"
+  // (or the currency's zero) rather than NaN. This is a display fallback, never a computed value.
+  const parsed = Number(value);
+  const magnitude = Number.isFinite(parsed) ? Math.abs(parsed) : 0;
 
   const nf = new Intl.NumberFormat(locale, {
     style: "currency",
