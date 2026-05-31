@@ -48,6 +48,7 @@ from .services import (
     NOT_DISABLED,
     _serialize_expense_result,
     compute_trip_balances,
+    compute_trip_reports,
     create_expense,
     create_settlement,
     disable_expense,
@@ -408,3 +409,21 @@ class BalancesView(APIView):
             Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
         )
         return Response(compute_trip_balances(trip))
+
+
+class ReportsView(APIView):
+    """``GET /api/trips/{trip_id}/reports/`` — spend-by-category + spend-by-payer (RPT-01/02).
+
+    Mirrors ``BalancesView``: a singleton-per-trip read, membership-scoped from the ``trip_id``
+    kwarg so a NON-MEMBER 404s (T-03-17); ``IsTripMember`` set for defense-in-depth.
+    ``compute_trip_reports`` aggregates from the ACTIVE ledger (a soft-deleted expense is excluded
+    from both aggregations); money is returned as decimal strings (CC-38).
+    """
+
+    permission_classes = [IsAuthenticated, IsTripMember]
+
+    def get(self, request, trip_id):
+        trip = get_object_or_404(
+            Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
+        )
+        return Response(compute_trip_reports(trip))

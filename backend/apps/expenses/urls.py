@@ -18,7 +18,7 @@ and require authentication.
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
-from .views import BalancesView, ExpenseViewSet, SettlementViewSet
+from .views import BalancesView, ExpenseViewSet, ReportsView, SettlementViewSet
 
 router = DefaultRouter()
 router.register("expenses", ExpenseViewSet, basename="expense")
@@ -27,4 +27,5 @@ router.register("settlements", SettlementViewSet, basename="settlement")
 # Nested singleton reads (Plan 04) — appended AFTER the router routes; do not clobber them.
 urlpatterns = router.urls + [
     path("trips/<int:trip_id>/balances/", BalancesView.as_view(), name="trip-balances"),
+    path("trips/<int:trip_id>/reports/", ReportsView.as_view(), name="trip-reports"),
 ]

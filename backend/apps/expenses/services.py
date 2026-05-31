@@ -24,6 +24,8 @@ contract carves THIS module out (``ignore_imports``) while still forbidding the 
 everywhere else under ``apps.expenses.*``.
 """
 
+from decimal import Decimal
+
 from django.db import IntegrityError, transaction
 
 from apps.audit.services import disable, serialize_snapshot, write_audit
@@ -215,6 +217,61 @@ def compute_trip_balances(trip) -> dict:
             for edge in edges
         ],
     }
+
+
+# --------------------------------------------------------------------------- #
+# Spend reports (RPT-01 spend-by-category, RPT-02 spend-by-payer) — Plan 04 Task 2.
+# --------------------------------------------------------------------------- #
+def compute_trip_reports(trip) -> dict:
+    """Aggregate spend-by-category and spend-by-payer from the ACTIVE ledger.
+
+    Both aggregations iterate ``trip.expenses.all()`` (the default ``objects`` manager = ACTIVE
+    only), so a soft-deleted expense is excluded from BOTH (CC-25). Money stays exact:
+
+    * ``by_category`` SUMS each category's stored Decimal ``total`` and serializes the Decimal as
+      a STRING (CC-38). A plain sum of stored major-unit totals needs NO minor-unit round-trip
+      (these are not split results — there is no penny-distribution to do), and ``Decimal`` never
+      goes through ``float`` (CLAUDE.md). A category with no active expenses is omitted (a 0-spend
+      category is not "spend").
+    * ``by_payer`` is the rolled-up CHARGE per payer across the ledger: for each ACTIVE expense,
+      ``compute_expense_breakdown(e, overlay).per_payer_charge`` gives what each payer was charged
+      (their dependents' shares rolled up onto them via the FROZEN overlay snapshot — CC-23);
+      accumulate in integer minor units per payer, then ``from_minor -> str``. This is the "what
+      each payer's group consumed" spend view (RPT-02), distinct from the net balance.
+
+    Returns ``{by_category: [{category, name, total}], by_payer: [{payer, total}]}`` — money as
+    exact decimal strings, both lists id-sorted for a deterministic response.
+    """
+    exponent = _exponent_for(trip)
+
+    # --- by_category: sum stored Decimal totals per category (no minor-unit round-trip). ---
+    category_totals: dict[int, Decimal] = {}
+    category_names: dict[int, str] = {}
+    for expense in trip.expenses.all():  # ACTIVE only (objects manager)
+        category_totals[expense.category_id] = (
+            category_totals.get(expense.category_id, Decimal("0")) + expense.total
+        )
+        category_names[expense.category_id] = expense.category.name
+
+    by_category = [
+        {"category": cat_id, "name": category_names[cat_id], "total": str(category_totals[cat_id])}
+        for cat_id in sorted(category_totals)
+    ]
+
+    # --- by_payer: accumulate the rolled-up per_payer_charge across the active ledger. ---
+    charge_minor: dict[int, int] = {}
+    for expense in trip.expenses.all():  # ACTIVE only
+        e = _build_expense_input(expense, exponent)
+        overlay = _overlay_from_snapshot(expense.overlay_snapshot)
+        for payer, amt in compute_expense_breakdown(e, overlay).per_payer_charge:
+            charge_minor[payer] = charge_minor.get(payer, 0) + amt
+
+    by_payer = [
+        {"payer": pid, "total": str(from_minor(amt, exponent))}
+        for pid, amt in sorted(charge_minor.items())
+    ]
+
+    return {"by_category": by_category, "by_payer": by_payer}
 
 
 # --------------------------------------------------------------------------- #
