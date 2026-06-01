@@ -127,7 +127,7 @@ describe("toPayload — excluded members produce no rows", () => {
 });
 
 describe("toPayload — store/excursion (no food/alcohol branch)", () => {
-  it("a store expense emits an empty alcohol array and participations with ate/drank all false", () => {
+  it("a store expense emits an empty alcohol array and every included member shares (ate:true, drank:false)", () => {
     let s = initialSurveyState(ROSTER);
     s = surveyReducer(s, { type: "setCategoryId", categoryId: 8 });
     s = surveyReducer(s, { type: "setCategory", category: "store" });
@@ -136,8 +136,10 @@ describe("toPayload — store/excursion (no food/alcohol branch)", () => {
     s = surveyReducer(s, { type: "setPayerAmount", index: 0, amount: "23.80" });
     const body = toPayload(s, TRIP_ID);
     expect(body.alcohol).toEqual([]); // no alcohol lines submitted for a store run
-    // Store has no "ate" question — every participation row is ate:false, drank:false.
-    expect(body.participations.every((p) => p.ate === false && p.drank === false)).toBe(true);
+    // Store has no «кто ел» question — every INCLUDED member shares the bill, so ate:true / drank:false.
+    // The domain splits the whole non-alcohol total over the eater set, so ate:false for all would be
+    // rejected server-side with FOOD_REQUIRES_EATER (the real 400 this guards against).
+    expect(body.participations.every((p) => p.ate === true && p.drank === false)).toBe(true);
     expect(body.participations.length).toBe(3);
   });
 });

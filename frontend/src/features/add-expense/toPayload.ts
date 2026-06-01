@@ -29,8 +29,9 @@ import type { SurveyState } from "./surveyReducer";
  *
  * - `participations`: one row per INCLUDED member, merging the ate + drank flags (a member who is
  *   included but neither ate nor drank is still a row with both false). Excluded members produce no
- *   row at all. ate/drank are gated on the visible branch — a store/excursion expense (no food
- *   question) submits ate:false for everyone, and drank is false unless the alcohol gate is on.
+ *   row at all. `ate` is the «кто ел» eater set for food; a store/excursion expense (no food
+ *   question) has EVERY included member share the bill (ate:true for all — the engine splits the
+ *   whole non-alcohol component over the eater set). `drank` is false unless the alcohol gate is on.
  * - `alcohol`: lines are submitted ONLY when the alcohol branch is active (food + gate on); each is
  *   mapped to the server `kind` ('by-volume'→'volume', else 'item'); unit_price + qty are the typed
  *   strings. A non-alcohol expense submits an empty array.
@@ -51,7 +52,11 @@ export function toPayload(state: SurveyState, tripId: number): ExpenseWriteBody 
 
   const participations: ParticipationInput[] = includedMembers(state).map((m) => ({
     person: m.id,
-    ate: isFood ? !!state.ate[m.id] : false,
+    // Food: only the «кто ел» eaters share the food component. Non-food (store/excursion): there is
+    // no «кто ел» question, so EVERY included member shares the bill. The engine splits the whole
+    // (food) component over the EATER set, so for a non-food expense every included member must be
+    // ate:true — sending ate:false for all is rejected server-side with FOOD_REQUIRES_EATER (400).
+    ate: isFood ? !!state.ate[m.id] : true,
     drank: hasAlcohol ? !!state.drank[m.id] : false,
   }));
 
