@@ -82,7 +82,11 @@ export async function listExpenses(tripId: number, cursor?: string): Promise<Exp
   const params: Record<string, string | number> = { trip: tripId };
   if (cursor) params.cursor = cursor;
   const res = await api.get("/expenses/", { params });
-  return ExpensePage.parse(res.data);
+  const page = ExpensePage.parse(res.data);
+  // Defensive trip-scoping (see listPersons): the /expenses/ feed is membership-scoped but does NOT
+  // honor the ?trip= filter server-side, so a page can carry rows from OTHER trips — surfacing as a
+  // foreign expense in this trip's history (e.g. a stray "#<foreign-category-id>" row). Drop them.
+  return { ...page, results: page.results.filter((e) => e.trip === tripId) };
 }
 
 /**

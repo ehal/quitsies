@@ -59,7 +59,11 @@ export async function setupTrip(payload: {
 /** GET /api/persons/?trip=:id — the trip's participants (payer nodes have settled_by === null). */
 export async function listPersons(tripId: number): Promise<PersonT[]> {
   const res = await api.get("/persons/", { params: { trip: tripId } });
-  return PersonList.parse(res.data);
+  // Defensive trip-scoping: the /persons/ endpoint is membership-scoped but does NOT honor the
+  // ?trip= query filter server-side, so it can return persons from ALL the viewer's trips. Filter
+  // to THIS trip so the rail participant count, balances/settle pickers and the add-expense
+  // participant chips never bleed across trips (a person always carries its own trip id).
+  return PersonList.parse(res.data).filter((p) => p.trip === tripId);
 }
 
 /**

@@ -23,7 +23,10 @@ export type SettlementPageT = z.infer<typeof SettlementPage>;
 /** GET /api/settlements/?trip=:id — the trip's recorded payments (cursor feed, active+disabled). */
 export async function listSettlements(tripId: number): Promise<SettlementPageT> {
   const res = await api.get("/settlements/", { params: { trip: tripId } });
-  return SettlementPage.parse(res.data);
+  const page = SettlementPage.parse(res.data);
+  // Defensive trip-scoping (see listPersons): the settlements feed ignores the ?trip= filter
+  // server-side, so drop any rows that belong to another of the viewer's trips.
+  return { ...page, results: page.results.filter((s) => s.trip === tripId) };
 }
 
 /** The real settlement write body. `date` is REQUIRED; the design's annotation field does not exist. */
