@@ -112,7 +112,7 @@ function tripHrefFor(tripId: number) {
 export function AddExpensePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { tripId, persons, currency, minorUnits } = useActiveTrip();
+  const { tripId, trip, persons, currency, minorUnits } = useActiveTrip();
 
   // Build the survey roster from the trip's persons (presentation facts; isPayerNode = settled_by null).
   const members: SurveyMember[] = useMemo(
@@ -335,7 +335,7 @@ export function AddExpensePage() {
       active="add"
       title="Новый расход"
       subtitle="Запишите расход — доли и кто-кому-должен посчитает сервер"
-      tripName={undefined}
+      tripName={trip?.name}
       currency={currency || "EUR"}
       hrefFor={tripHrefFor(tripId)}
       onBack={() => navigate(-1)}
