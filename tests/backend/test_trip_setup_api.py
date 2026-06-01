@@ -83,7 +83,7 @@ def test_setup_seeds_three_default_categories(api_client):
     trip = Trip.objects.get(id=resp.json()["trip"]["id"])
 
     cats = {c.name: c.supports_alcohol for c in Category.objects.filter(trip=trip)}
-    assert cats == {"Food": True, "Store": False, "Excursion": False}
+    assert cats == {"Еда": True, "Магазин": False, "Экскурсия": False}
 
 
 def test_setup_defaults_currency_to_eur(api_client):

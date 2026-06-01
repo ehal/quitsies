@@ -1053,7 +1053,7 @@ def detach_receipt(*, receipt, actor, reason):
 
 #: The three default categories seeded per trip; only Food supports the alcohol sub-split path
 #: (Runtime State line 474 / Pitfall 4 — supports_alcohol drives ExpenseInput.is_food).
-_DEFAULT_CATEGORIES = (("Food", True), ("Store", False), ("Excursion", False))
+_DEFAULT_CATEGORIES = (("Еда", True), ("Магазин", False), ("Экскурсия", False))
 
 
 @transaction.atomic
