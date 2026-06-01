@@ -23,6 +23,7 @@ import { useNavigate } from "react-router-dom";
 import { getBalances } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
+import { participantsWord } from "../../lib/plural";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import { AppShell, Banner, DebtEdge, ErrorState, Skeleton } from "../../components";
@@ -93,7 +94,7 @@ export function BalancesPage() {
       subtitle={tripName ? `Кто кому должен по поездке ${tripName}` : "Кто кому должен"}
       tripName={tripName}
       currency={currency || undefined}
-      tripMeta={currency ? `${currency} · ${persons.length} участников` : undefined}
+      tripMeta={currency ? `${currency} · ${persons.length} ${participantsWord(persons.length)}` : undefined}
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}

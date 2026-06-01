@@ -28,6 +28,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { getBalances, getReports } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
+import { participantsWord } from "../../lib/plural";
+import { categoryLabel } from "../../lib/categoryLabel";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import {
@@ -173,7 +175,7 @@ export function ReportsPage() {
       }
       tripName={tripName}
       currency={currency || undefined}
-      tripMeta={currency ? `${currency} · ${persons.length} участников` : undefined}
+      tripMeta={currency ? `${currency} · ${persons.length} ${participantsWord(persons.length)}` : undefined}
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
@@ -268,7 +270,7 @@ function CategoryPanel({
     const isZero = Number(r.total) <= 0;
     return {
       key: r.category,
-      label: r.name,
+      label: categoryLabel(r.name),
       total: r.total,
       lead: leadCategoryId === r.category,
       zero: isZero,
@@ -317,7 +319,7 @@ function CategoryPanel({
                     <td>
                       <span className="cat-name">
                         <span className="swatch" aria-hidden="true" />
-                        {r.name}
+                        {categoryLabel(r.name)}
                       </span>
                     </td>
                     <td className="num">

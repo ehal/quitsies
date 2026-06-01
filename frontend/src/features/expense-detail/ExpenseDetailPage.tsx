@@ -24,6 +24,8 @@ import { getExpense, restoreExpense } from "../../api/expenses";
 import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
+import { participantsWord } from "../../lib/plural";
+import { categoryLabel } from "../../lib/categoryLabel";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import {
@@ -122,7 +124,7 @@ export function ExpenseDetailPage() {
       subtitle="Разбор счёта — как сумма разошлась по людям и плательщикам"
       tripName={tripName}
       currency={currency || undefined}
-      tripMeta={currency ? `${currency} · ${persons.length} участников` : undefined}
+      tripMeta={currency ? `${currency} · ${persons.length} ${participantsWord(persons.length)}` : undefined}
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
@@ -318,7 +320,10 @@ function categoryNameResolver(
   categories: CategoryT[] | undefined,
 ): (categoryId: number) => string {
   const byId = new Map((categories ?? []).map((c) => [c.id, c.name]));
-  return (categoryId) => byId.get(categoryId) ?? `#${categoryId}`;
+  return (categoryId) => {
+    const name = byId.get(categoryId);
+    return name != null ? categoryLabel(name) : `#${categoryId}`;
+  };
 }
 
 // --------------------------------------------------------------------------- //

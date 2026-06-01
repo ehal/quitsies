@@ -34,6 +34,8 @@ import { listSettlements } from "../../api/settlements";
 import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
+import { participantsWord } from "../../lib/plural";
+import { categoryLabel } from "../../lib/categoryLabel";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import {
@@ -100,7 +102,10 @@ function nameResolver(persons: PersonT[]): (id: number) => string {
  */
 function categoryResolver(categories: CategoryT[] | undefined): (categoryId: number) => string {
   const byId = new Map((categories ?? []).map((c) => [c.id, c.name]));
-  return (categoryId: number) => byId.get(categoryId) ?? `#${categoryId}`;
+  return (categoryId: number) => {
+    const name = byId.get(categoryId);
+    return name != null ? categoryLabel(name) : `#${categoryId}`;
+  };
 }
 
 export function HistoryPage() {
@@ -185,7 +190,7 @@ export function HistoryPage() {
       }
       tripName={tripName}
       currency={currency || undefined}
-      tripMeta={currency ? `${currency} · ${persons.length} участников` : undefined}
+      tripMeta={currency ? `${currency} · ${persons.length} ${participantsWord(persons.length)}` : undefined}
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}

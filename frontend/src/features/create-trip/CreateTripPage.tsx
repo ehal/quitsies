@@ -26,6 +26,7 @@ import { useNavigate } from "react-router-dom";
 import { setupTrip } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
+import { pluralRu } from "../../lib/plural";
 import {
   AppShell,
   Banner,
@@ -281,8 +282,10 @@ export function CreateTripPage() {
             {/* create footer */}
             <div className={styles.ctFooter}>
               <p className={styles.summary}>
-                <b>{draft.participants.length}</b> участников · <b>{payerCount}</b> плательщика ·{" "}
-                <b>{currency}</b>
+                <b>{draft.participants.length}</b>{" "}
+                {pluralRu(draft.participants.length, "участник", "участника", "участников")} ·{" "}
+                <b>{payerCount}</b>{" "}
+                {pluralRu(payerCount, "плательщик", "плательщика", "плательщиков")} · <b>{currency}</b>
               </p>
               <Button type="submit" variant="primary" block disabled={mutation.isPending}>
                 {mutation.isPending ? "Создаём…" : "Создать поездку"}
@@ -402,7 +405,8 @@ function PayerPreview({
       <div className={styles.previewHead}>
         <div className={styles.pvTitle}>Как сложатся плательщики</div>
         <div className={styles.pvSub}>
-          {participantCount} человек · {groups.length} кошелька
+          {participantCount} {pluralRu(participantCount, "человек", "человека", "человек")} ·{" "}
+          {groups.length} {pluralRu(groups.length, "кошелёк", "кошелька", "кошельков")}
         </div>
       </div>
       <div className={styles.previewBody}>
@@ -441,7 +445,8 @@ function PayerPreview({
         ))}
         <div className={styles.pvFoot}>
           <span>
-            Балансы сводятся к <b>{groups.length}</b> плательщикам
+            Балансы сводятся к <b>{groups.length}</b>{" "}
+            {pluralRu(groups.length, "плательщику", "плательщикам", "плательщикам")}
           </span>
         </div>
       </div>
