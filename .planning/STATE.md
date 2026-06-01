@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 Phase: Milestone v1.0 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-05-31 — Milestone v1.0 completed and archived
+Last activity: 2026-06-01 — Completed quick task 260601-hoi: backend ?trip= list filtering + Russian category seeding
 
 ## Performance Metrics
 
@@ -196,6 +196,7 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 260601-0m9 | Add [socialaccount] extra to django-allauth in requirements.txt (fixes missing requests/oauthlib/pyjwt in clean Docker/prod builds) | 2026-05-31 | 9329814 | [260601-0m9-add-socialaccount-extra-to-django-allaut](./quick/260601-0m9-add-socialaccount-extra-to-django-allaut/) |
+| 260601-hoi | Backend follow-ups: server-side ?trip= list filtering (Person/Expense/Settlement viewsets) + Russian default category seeding | 2026-06-01 | b60c6d8 | [260601-hoi-backend-follow-ups-server-side-trip-list](./quick/260601-hoi-backend-follow-ups-server-side-trip-list/) |
 
 ## Deferred Items
 
