@@ -10,6 +10,12 @@
    would not reach them. NO token redefinition and NO design-system class override — only the
    screen-local layout vocabulary the design-system.css does not already carry. */
 
+/* Local anchor (PROD-BUILD FIX): this module is otherwise ALL :global() and was imported purely for
+   its side effect, so the production bundler (Rollup) tree-shook it out — the balances answer card
+   and edge list lost their layout in the BUILT app (dev/HMR masked it). A default-imported, USED
+   local class keeps the module (and every :global rule below) in the prod CSS bundle. Layout-neutral. */
+.home { width: 100%; }
+
 /* --- the answer card (net position + per-payer) --- */
 :global(.bal-answer) {
   overflow: hidden;

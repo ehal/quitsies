@@ -31,7 +31,7 @@ import type { PersonT } from "../../api/dto";
 import { AllSettled } from "./AllSettled";
 import { BalanceAnswerCard } from "./BalanceAnswerCard";
 import type { PayerNet } from "./BalanceAnswerCard";
-import "./BalancesPage.module.css";
+import styles from "./BalancesPage.module.css";
 
 const TRIPS_ROUTE = "/trips";
 
@@ -156,7 +156,7 @@ function BalancesNormal({
   const edgeCount = balances.edges.length;
 
   return (
-    <div className="dash-2col">
+    <div className={`dash-2col ${styles.home}`}>
       <BalanceAnswerCard viewer={viewer} perPayer={perPayer} currency={currency} minorUnits={minorUnits} />
 
       <section>
