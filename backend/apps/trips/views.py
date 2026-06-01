@@ -99,6 +99,22 @@ class PersonViewSet(_SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.M
     trip_lookup = "trip__memberships__user"
     permission_classes = [IsAuthenticated, IsTripMember]
 
+    def get_queryset(self):
+        """Membership scope (IDOR guard) + an ADDITIVE ``?trip=`` narrowing (mirrors CategoryViewSet).
+
+        ``super().get_queryset()`` resolves to ``TripScopedQuerysetMixin`` (``_SoftDeleteDestroyMixin``
+        defines no ``get_queryset``), keeping the membership scope as the IDOR guard in EVERY branch.
+        When the ``?trip=`` query param is present we narrow by ``trip_id`` so a user who belongs to
+        ≥2 trips sees only the requested trip's Persons (the participant-leak fix); without it the
+        scope is unchanged. The filter carries no ``?trip=`` on pk-based detail actions
+        (retrieve/update/destroy/restore), so it is a no-op there.
+        """
+        qs = super().get_queryset()
+        trip_id = self.request.query_params.get("trip")
+        if trip_id is not None:
+            qs = qs.filter(trip_id=trip_id)
+        return qs
+
     def _scoped_trip(self):
         """Resolve the create-target trip from the request, membership-checked (cached).
 

@@ -268,3 +268,25 @@ def test_mass_assignment_ignored(api_client):
     # created_by is the REQUEST user (server-set), not the forged id; status is active.
     assert expense.created_by_id == owner.id
     assert expense.status == "active"
+
+
+# --------------------------------------------------------------------------- #
+# Server-side ?trip= list filtering — a two-trip user gets only the requested trip's expenses
+# --------------------------------------------------------------------------- #
+def test_expense_list_trip_filter_isolates_to_requested_trip(api_client):
+    """A user in BOTH trip A and B gets ONLY A's expenses on GET /api/expenses/?trip=A.
+
+    Before the additive ?trip= narrowing the list was scoped by membership alone, so a multi-trip
+    user saw every trip's expenses (leaking into the history feed + breaking cursor pagination). The
+    membership scope (IDOR guard) is preserved — the filter only narrows within the user's own trips.
+    """
+    owner = UserFactory()
+    trip_a, _cat_a, _a, exp_a = _trip_with_expense(owner, name="A")
+    trip_b, _cat_b, _b, exp_b = _trip_with_expense(owner, name="B")
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.get(f"/api/expenses/?trip={trip_a.id}")
+    assert resp.status_code == 200, resp.content
+    ids = {row["id"] for row in resp.json()["results"]}
+    assert exp_a.id in ids
+    assert exp_b.id not in ids

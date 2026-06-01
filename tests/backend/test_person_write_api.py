@@ -339,3 +339,27 @@ def test_member_cannot_reference_own_person_into_another_trip(api_client):
     )
     assert resp.status_code == 400, resp.content
     assert not Person.objects.filter(trip=trip_a, display_name="New-A").exists()
+
+
+# --------------------------------------------------------------------------- #
+# Server-side ?trip= list filtering — a two-trip user gets only the requested trip's persons
+# --------------------------------------------------------------------------- #
+def test_person_list_trip_filter_isolates_to_requested_trip(api_client):
+    """A user in BOTH trip A and B gets ONLY A's persons on GET /api/persons/?trip=A.
+
+    Before the additive ?trip= narrowing the list was scoped by membership alone, so a multi-trip
+    user saw every trip's persons (leaking into participant counts / payer pickers). The membership
+    scope (IDOR guard) is preserved — the filter only narrows within the user's own trips.
+    """
+    member = UserFactory()
+    trip_a = _trip_owned_by(member, "A")
+    trip_b = _trip_owned_by(member, "B")  # same member owns both -> fully authorized.
+    a_person = Person.objects.create(trip=trip_a, display_name="A-person")
+    b_person = Person.objects.create(trip=trip_b, display_name="B-person")
+    api_client.force_authenticate(user=member)
+
+    resp = api_client.get(f"/api/persons/?trip={trip_a.id}")
+    assert resp.status_code == 200, resp.content
+    ids = {row["id"] for row in resp.json()}
+    assert a_person.id in ids
+    assert b_person.id not in ids

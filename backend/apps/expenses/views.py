@@ -156,7 +156,14 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         (the ``all_objects`` branch never widens visibility beyond the user's own trips).
         """
         base = Expense.all_objects if self.action in self._ALL_OBJECTS_ACTIONS else Expense.objects
-        return base.filter(trip__memberships__user=self.request.user).distinct()
+        qs = base.filter(trip__memberships__user=self.request.user).distinct()
+        # ADDITIVE ?trip= narrowing (mirrors CategoryViewSet): a user in ≥2 trips sees only the
+        # requested trip's expenses. The membership scope above stays the IDOR guard; the manager
+        # switch is untouched. No-op on pk-based detail actions (they carry no ?trip=).
+        trip_id = self.request.query_params.get("trip")
+        if trip_id is not None:
+            qs = qs.filter(trip_id=trip_id)
+        return qs
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -383,7 +390,14 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             if self.action in self._ALL_OBJECTS_ACTIONS
             else Settlement.objects
         )
-        return base.filter(trip__memberships__user=self.request.user).distinct()
+        qs = base.filter(trip__memberships__user=self.request.user).distinct()
+        # ADDITIVE ?trip= narrowing (mirrors CategoryViewSet): a user in ≥2 trips sees only the
+        # requested trip's settlements. The membership scope above stays the IDOR guard; the manager
+        # switch is untouched. No-op on pk-based detail actions (they carry no ?trip=).
+        trip_id = self.request.query_params.get("trip")
+        if trip_id is not None:
+            qs = qs.filter(trip_id=trip_id)
+        return qs
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()

@@ -374,3 +374,33 @@ def test_mass_assignment_ignored_on_settlement(api_client):
     s = Settlement.objects.get(id=resp.json()["id"])
     assert s.created_by_id == owner.id
     assert s.status == "active"
+
+
+# --------------------------------------------------------------------------- #
+# Server-side ?trip= list filtering — a two-trip user gets only the requested trip's settlements
+# --------------------------------------------------------------------------- #
+def test_settlement_list_trip_filter_isolates_to_requested_trip(api_client):
+    """A user in BOTH trip A and B gets ONLY A's settlements on GET /api/settlements/?trip=A.
+
+    Before the additive ?trip= narrowing the list was scoped by membership alone, so a multi-trip
+    user saw every trip's settlements. The membership scope (IDOR guard) is preserved — the filter
+    only narrows within the user's own trips.
+    """
+    owner = UserFactory()
+    trip_a, _cat_a, a_a, b_a, _exp_a = _trip_a_owes_b(owner, total="40.00")
+    trip_b, _cat_b, a_b, b_b, _exp_b = _trip_a_owes_b(owner, total="40.00")
+    s_a = Settlement.objects.create(
+        trip=trip_a, from_payer=a_a, to_payer=b_a, amount="10.00",
+        date=datetime.date.today(), created_by=owner,
+    )
+    s_b = Settlement.objects.create(
+        trip=trip_b, from_payer=a_b, to_payer=b_b, amount="10.00",
+        date=datetime.date.today(), created_by=owner,
+    )
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.get(f"/api/settlements/?trip={trip_a.id}")
+    assert resp.status_code == 200, resp.content
+    ids = {row["id"] for row in resp.json()["results"]}
+    assert s_a.id in ids
+    assert s_b.id not in ids
