@@ -750,9 +750,14 @@ def test_idempotency_reorders_payload_still_replays(authenticated_client, user):
     assert Expense.objects.filter(trip=trip).count() == 1
 
 
-def test_idempotency_softdeleted_original_keeps_key_occupied(authenticated_client, user):
-    """G4: create with key K, soft-delete that expense, re-submit with K -> the SAME (now disabled)
-    expense is returned, NO new expense is created, and it is NOT resurrected."""
+def test_idempotency_softdeleted_original_returns_conflict(authenticated_client, user):
+    """EXPENSES-SERVICES-3: create with key K, soft-delete that expense, re-submit with K -> 409.
+
+    Echoing the soft-deleted (tombstoned) expense as a 200 would falsely tell the client "your
+    re-submit succeeded" while the expense contributes nothing to the ledger. The corrected
+    contract surfaces a 409 (IDEMPOTENCY_KEY_PAYLOAD_MISMATCH) instructing the client to rotate
+    the key; the tombstone is NOT resurrected and NO duplicate is created.
+    """
     from apps.expenses.models import Expense
 
     trip = _trip_owned_by(user)
@@ -769,14 +774,13 @@ def test_idempotency_softdeleted_original_keeps_key_occupied(authenticated_clien
     assert delete.status_code in (200, 204), delete.content
     assert Expense.all_objects.get(id=eid).status == "disabled"
 
-    # Re-submit with the SAME key + payload -> replays the SAME (disabled) expense, no new row.
+    # Re-submit with the SAME key + payload -> 409 (the key maps to a now-deleted expense).
     r2 = authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="soft-key")
-    assert r2.status_code == 200, r2.content
-    assert r2.json()["expense"]["id"] == eid
+    assert r2.status_code == 409, r2.content
+    assert r2.json()["code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
     # Still exactly ONE expense ever (no duplicate), and it is STILL disabled (NOT resurrected).
     assert Expense.all_objects.filter(trip=trip).count() == 1
     assert Expense.all_objects.get(id=eid).status == "disabled"
-    assert r2.json()["expense"]["status"] == "disabled"
 
 
 def test_idempotency_different_key_creates_two(authenticated_client, user):

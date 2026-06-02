@@ -6,9 +6,23 @@ is exercised in 02-02). DB-touching fixtures depend on pytest-django's ``db`` fi
 """
 
 import pytest
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from tests.backend.factories import UserFactory
+
+
+@pytest.fixture(autouse=True)
+def _reset_throttle_cache():
+    """Clear the (LocMemCache-backed) DRF throttle history between tests (CONFIG-INFRA-1).
+
+    Throttle counters live in the default cache and persist across tests within a process run, so
+    without this the per-IP auth-endpoint scopes would accumulate across the suite and spuriously
+    429 later tests. Clearing before each test gives every test a fresh throttle budget.
+    """
+    cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture
