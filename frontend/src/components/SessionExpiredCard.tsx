@@ -94,7 +94,10 @@ export function SessionExpiredCard({
         <Button as="button" variant="primary" block onClick={() => navigate(loginPath, { replace: true })}>
           Войти снова
         </Button>
-        {remaining != null ? (
+        {/* FE-STATE-1: only show the "redirecting in N s" caption when a timer is actually running —
+            under reduced motion (or with no redirectIn) the countdown never ticks/navigates, so the
+            promise would be false. The «Войти снова» button still works in every case. */}
+        {remaining != null && redirectIn != null && !prefersReducedMotion() ? (
           <div className="redirect-note" style={{ fontSize: 13, color: "var(--fg-subtle)" }} role="status">
             Переход на вход через {remaining} с
           </div>

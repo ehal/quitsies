@@ -57,6 +57,9 @@ import styles from "./HistoryPage.module.css";
 
 const TRIPS_ROUTE = "/trips";
 const RESTORED_TOAST = "Операция восстановлена";
+// A descriptive, accountable reason for a one-click restore from History (ACCOUNTS-AUDIT-COMMON-2:
+// restore is an accountable enable that requires a non-blank reason server-side).
+const RESTORE_REASON = "Восстановлено из истории";
 
 /** Build the per-tripId nav href map for AppShell (history stays active here). */
 function tripHrefFor(tripId: number) {
@@ -144,7 +147,7 @@ export function HistoryPage() {
 
   // Restore a soft-deleted expense → invalidate the server-owned ledger + balances (+ reports).
   const restore = useMutation({
-    mutationFn: (expenseId: number) => restoreExpense(expenseId),
+    mutationFn: (expenseId: number) => restoreExpense(expenseId, RESTORE_REASON),
     onMutate: (expenseId: number) => setRestoringId(expenseId),
     onSettled: () => setRestoringId(null),
     onSuccess: async () => {
@@ -155,6 +158,16 @@ export function HistoryPage() {
       ]);
       setToast(RESTORED_TOAST);
     },
+    // FE-FEATURES-REST-3: a failed restore (5xx / network / a 409 NOT_DISABLED) was silent — the
+    // row just re-enabled with no feedback. Surface a calm toast instead.
+    onError: (e) => {
+      const ui = toUiError(e);
+      setToast(
+        ui.kind === "conflict"
+          ? "Операция уже восстановлена — повторять не нужно."
+          : "Не удалось восстановить. Попробуйте ещё раз.",
+      );
+    },
   });
 
   // Merge the flattened expense pages + the settlements into one day-grouped ledger (presentation).
@@ -164,9 +177,25 @@ export function HistoryPage() {
   );
   const settlements: SettlementT[] = settlementsQuery.data?.results ?? [];
 
+  // FE-FEATURES-REST-2: settlements load in full immediately while expenses paginate, so a
+  // settlement dated on an older day would surface (in a day whose item count is still incomplete)
+  // BEFORE that day's expenses load. While more expense pages remain, clamp the rendered
+  // settlements to the loaded expense window — drop those strictly older than the oldest loaded
+  // expense (expenses are -date,-id ordered, so the last loaded is the oldest). Pure date-string
+  // comparison; no money math; historyMerge stays untouched.
+  const oldestLoadedExpenseDate =
+    expenses.length > 0 ? expenses[expenses.length - 1].date : null;
+  const visibleSettlements = useMemo(
+    () =>
+      historyQuery.hasNextPage && oldestLoadedExpenseDate
+        ? settlements.filter((s) => s.date >= oldestLoadedExpenseDate)
+        : settlements,
+    [settlements, historyQuery.hasNextPage, oldestLoadedExpenseDate],
+  );
+
   const groups = useMemo(
-    () => groupByDay(mergeLedger(expenses, settlements)),
-    [expenses, settlements],
+    () => groupByDay(mergeLedger(expenses, visibleSettlements)),
+    [expenses, visibleSettlements],
   );
 
   const tripName = trip?.name;

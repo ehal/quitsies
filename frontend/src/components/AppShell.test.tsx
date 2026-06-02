@@ -58,18 +58,24 @@ describe("AppShell", () => {
     expect(screen.queryByLabelText("Настройки поездки")).toBeNull();
   });
 
-  it('default variant shows the trip-switch + cog, not the back/cancel controls', () => {
+  it('default variant shows the trip-switch (a real link), no cog, no back/cancel controls', () => {
     const { container } = renderShell({
       variant: "default",
       tripName: "Greek Islands",
       currency: "EUR",
       children: <div>content</div>,
     });
-    // "Сменить поездку" labels two controls per the mockup: the desktop rail trip-card link
-    // and the mobile header trip-switch button (CSS shows one per breakpoint).
-    expect(screen.getAllByLabelText("Сменить поездку").length).toBeGreaterThanOrEqual(1);
+    // "Сменить поездку" labels two controls (desktop rail trip-card + mobile header), BOTH now real
+    // links to /trips (FE-SHELL-1: the mobile control was an inert button before).
+    const switchControls = screen.getAllByLabelText("Сменить поездку");
+    expect(switchControls.length).toBeGreaterThanOrEqual(1);
+    for (const el of switchControls) {
+      expect(el.tagName).toBe("A"); // a <Link>, not an inert <button>
+      expect(el.getAttribute("href")).toBe("/trips");
+    }
     expect(container.querySelector(".rail-trip")).not.toBeNull();
-    expect(screen.getByLabelText("Настройки поездки")).toBeInTheDocument();
+    // FE-SHELL-1: the inert "Настройки поездки" cog (no route) was removed.
+    expect(screen.queryByLabelText("Настройки поездки")).toBeNull();
     expect(screen.queryByLabelText("Назад")).toBeNull();
     expect(screen.queryByLabelText("Отмена")).toBeNull();
   });

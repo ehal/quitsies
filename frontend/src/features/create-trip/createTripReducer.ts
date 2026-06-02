@@ -211,3 +211,39 @@ export function toPayload(state: CreateTripState): TripSetupPayload {
     }),
   };
 }
+
+/**
+ * Like {@link toPayload} but DROPS blank-name participant rows and RE-INDEXES the overlay so the
+ * remaining `settled_by_index` values still point at the right kept rows (FE-CREATE-TRIP-1).
+ *
+ * The initial draft seeds two blank rows and «Добавить человека» appends a fresh blank row, so a
+ * user who fills only some rows would otherwise send `display_name:""` rows that the server rejects
+ * (`Display name must not be blank.`) — surfacing as the literal "[object Object]" from the many=True
+ * nested 400. Stripping them here makes the happy path submit only real people. A `settled_by_index`
+ * that pointed at a DROPPED row becomes self-settling (omitted); a self-pointer after re-indexing is
+ * likewise omitted (defensive). The submit guard still rejects an all-blank draft before this runs.
+ */
+export function toPayloadNamed(state: CreateTripState): TripSetupPayload {
+  const keptOldIndices: number[] = [];
+  state.participants.forEach((p, i) => {
+    if (p.display_name.trim().length > 0) keptOldIndices.push(i);
+  });
+  const oldToNew = new Map<number, number>();
+  keptOldIndices.forEach((oldIdx, newIdx) => oldToNew.set(oldIdx, newIdx));
+
+  const participants: SetupParticipant[] = keptOldIndices.map((oldIdx) => {
+    const p = state.participants[oldIdx];
+    const out: SetupParticipant = { display_name: p.display_name.trim() };
+    if (p.settledByIndex !== null) {
+      const mappedTarget = oldToNew.get(p.settledByIndex);
+      const mappedSelf = oldToNew.get(oldIdx);
+      // Keep the edge only if its target survived AND is not this row itself after re-indexing.
+      if (mappedTarget !== undefined && mappedTarget !== mappedSelf) {
+        out.settled_by_index = mappedTarget;
+      }
+    }
+    return out;
+  });
+
+  return { name: state.name.trim(), currency: state.currency, participants };
+}

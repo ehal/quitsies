@@ -20,13 +20,39 @@ import type { SettlementT } from "./dto";
 const SettlementPage = Paginated(Settlement);
 export type SettlementPageT = z.infer<typeof SettlementPage>;
 
-/** GET /api/settlements/?trip=:id — the trip's recorded payments (cursor feed, active+disabled). */
+/** Extract the opaque `cursor` token from a DRF cursor-pagination `next` URL (structural, not money). */
+function cursorFromNextUrl(next: string | null): string | undefined {
+  if (!next) return undefined;
+  try {
+    return new URL(next, "http://local").searchParams.get("cursor") ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * GET /api/settlements/?trip=:id — the trip's recorded payments (cursor feed, active+disabled).
+ *
+ * FE-FEATURES-REST-1: the settlement feed is cursor-paginated (page_size=50), so this DRAINS every
+ * page (follows `next`) before returning — otherwise a trip with >50 settlements would silently lose
+ * the older ones from History and its day grouping, and «Это вся история поездки» would lie. The
+ * server now ALSO applies the ?trip= filter (SettlementViewSet.get_queryset), but the client-side
+ * `.filter()` stays as a cheap belt-and-braces guard (membership scope is the real IDOR boundary).
+ */
 export async function listSettlements(tripId: number): Promise<SettlementPageT> {
-  const res = await api.get("/settlements/", { params: { trip: tripId } });
-  const page = SettlementPage.parse(res.data);
-  // Defensive trip-scoping (see listPersons): the settlements feed ignores the ?trip= filter
-  // server-side, so drop any rows that belong to another of the viewer's trips.
-  return { ...page, results: page.results.filter((s) => s.trip === tripId) };
+  let page = SettlementPage.parse(
+    (await api.get("/settlements/", { params: { trip: tripId } })).data,
+  );
+  const all: SettlementT[] = [...page.results];
+  let cursor = cursorFromNextUrl(page.next);
+  while (cursor) {
+    page = SettlementPage.parse(
+      (await api.get("/settlements/", { params: { trip: tripId, cursor } })).data,
+    );
+    all.push(...page.results);
+    cursor = cursorFromNextUrl(page.next);
+  }
+  return { ...page, next: null, results: all.filter((s) => s.trip === tripId) };
 }
 
 /** The real settlement write body. `date` is REQUIRED; the design's annotation field does not exist. */
@@ -44,8 +70,12 @@ export async function createSettlement(body: SettlementWriteBody): Promise<Settl
   return Settlement.parse(res.data);
 }
 
-/** POST /api/settlements/:id/restore/ — restore a soft-deleted settlement (re-opens its edge). */
-export async function restoreSettlement(id: number): Promise<SettlementT> {
-  const res = await api.post(`/settlements/${id}/restore/`);
+/**
+ * POST /api/settlements/:id/restore/ — restore a soft-deleted settlement (re-opens its edge).
+ * `reason` is REQUIRED: restore is an accountable enable (ACCOUNTS-AUDIT-COMMON-2), so a blank
+ * reason 400s server-side; restoring an active row 409s NOT_DISABLED.
+ */
+export async function restoreSettlement(id: number, reason: string): Promise<SettlementT> {
+  const res = await api.post(`/settlements/${id}/restore/`, { reason });
   return Settlement.parse(res.data);
 }

@@ -45,7 +45,7 @@ describe("createExpense — returns the ENRICHED ExpenseDetail (CR-01)", () => {
 
 describe("editExpense — returns the ENRICHED ExpenseDetail (CR-01)", () => {
   it("the edit response keeps the enriched keys (symmetric with create)", async () => {
-    const result = await editExpense(greek.EXPENSE_IDS.taverna, writeBody);
+    const result = await editExpense(greek.EXPENSE_IDS.taverna, writeBody, "поправил сумму");
 
     expect(result.participations.length).toBe(greek.tavernaDetail.participations.length);
     expect(result.alcohol_lines).toEqual(greek.tavernaDetail.alcohol_lines);

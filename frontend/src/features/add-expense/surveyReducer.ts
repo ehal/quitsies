@@ -190,6 +190,14 @@ export function surveyReducer(state: SurveyState, action: SurveyAction): SurveyS
     case "toggleIncluded": {
       const id = action.memberId;
       const nowIncluded = !state.included[id];
+      // FE-ADD-EXPENSE-4: never exclude the LAST included member. An empty included set orphans
+      // every payer row (it would point at an excluded member) and empties the payer-select options
+      // — a confusing dead-end. A bill always has >=1 participant; this mirrors the ">=1 row"
+      // invariants on payers (removePayer) and alcohol lines (removeAlcoholLine).
+      if (!nowIncluded) {
+        const remaining = state.members.filter((m) => m.id !== id && state.included[m.id]);
+        if (remaining.length === 0) return state; // no-op: cannot exclude the last participant
+      }
       const included = { ...state.included, [id]: nowIncluded };
       // Cascade: excluding drops the member from ate/drank ("не участвует"); re-including defaults
       // them back into the eater set (a returning participant ate) and leaves drank to the user.

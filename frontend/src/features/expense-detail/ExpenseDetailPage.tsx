@@ -50,6 +50,9 @@ import styles from "./ExpenseDetailPage.module.css";
 const TRIPS_ROUTE = "/trips";
 const DELETED_TOAST = "Расход скрыт";
 const RESTORED_TOAST = "Расход восстановлен";
+// A descriptive, accountable reason for a one-click restore (ACCOUNTS-AUDIT-COMMON-2: restore is an
+// accountable enable that requires a non-blank reason server-side).
+const RESTORE_REASON = "Восстановлено из карточки расхода";
 
 /** Build the per-tripId nav href map for AppShell (history stays active — the detail lives under it). */
 function tripHrefFor(tripId: number) {
@@ -76,6 +79,10 @@ export function ExpenseDetailPage() {
   const { user } = useSession();
   const { expenseId: expenseIdParam } = useParams<{ expenseId: string }>();
   const expenseId = Number(expenseIdParam);
+  // FE-FEATURES-REST-4: the route has no numeric constraint, so a non-numeric :expenseId yields NaN.
+  // The query is then disabled (not loading, not error, no data) and the render fell through to a
+  // BLANK page. Guard it so a bad deep-link shows the existing «Расход не найден» banner instead.
+  const validExpenseId = Number.isFinite(expenseId);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -96,7 +103,7 @@ export function ExpenseDetailPage() {
   const categoryNameOf = categoryNameResolver(categoriesQuery.data);
 
   const restore = useMutation({
-    mutationFn: () => restoreExpense(expenseId),
+    mutationFn: () => restoreExpense(expenseId, RESTORE_REASON),
     onSuccess: async () => {
       // The ledger/balances are server-owned — invalidate so the detail re-fetches as active and the
       // dependent views update. Never recompute.
@@ -107,6 +114,16 @@ export function ExpenseDetailPage() {
         queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
       ]);
       setToast(RESTORED_TOAST);
+    },
+    // FE-FEATURES-REST-3: surface a failed restore (5xx / network / a 409 NOT_DISABLED) instead of
+    // silently re-enabling the button — the page comment promised "a 409 → a calm conflict".
+    onError: (e) => {
+      const ui = toUiError(e);
+      setToast(
+        ui.kind === "conflict"
+          ? "Расход уже активен — восстанавливать не нужно."
+          : "Не удалось восстановить расход. Попробуйте ещё раз.",
+      );
     },
   });
 
@@ -129,7 +146,10 @@ export function ExpenseDetailPage() {
       accountEmail={user?.email}
       hrefFor={hrefFor}
     >
-      {showLoading ? (
+      {!validExpenseId ? (
+        // A non-numeric :expenseId is a not-found deep-link — reuse the 404 «Расход не найден» banner.
+        <DetailError error={{ response: { status: 404 } }} onRetry={() => {}} retrying={false} />
+      ) : showLoading ? (
         <DetailSkeleton />
       ) : query.isError ? (
         <DetailError error={query.error} onRetry={() => query.refetch()} retrying={query.isFetching} />

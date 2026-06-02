@@ -42,6 +42,15 @@ import type { SurveyState } from "./surveyReducer";
  * The receipt is a separate, optional, post-create endpoint, so no receipt-attachment key is part
  * of this body.
  */
+/**
+ * Normalize a free-typed money/qty string to the dot-decimal the server's DecimalField requires.
+ * FE-ADD-EXPENSE-1: the schema + the live tally both accept a COMMA decimal (the natural format for
+ * the RU/EU audience), but DRF rejects "186,40" with "A valid number is required." So the comma must
+ * be swapped to a dot at the wire boundary — exactly as the sibling SettlePage already does. Pure
+ * structural re-shape, NOT money math (no rounding/arithmetic).
+ */
+const dot = (s: string): string => s.trim().replace(",", ".");
+
 export function toPayload(state: SurveyState, tripId: number): ExpenseWriteBody {
   // The food/alcohol dimensions only apply when their branch is visible. A store/excursion expense
   // asks no "кто ел" question (ate:false for everyone) and submits no alcohol; the alcohol sub-split
@@ -64,21 +73,21 @@ export function toPayload(state: SurveyState, tripId: number): ExpenseWriteBody 
   const alcohol: AlcoholInput[] = hasAlcohol
     ? state.alcoholLines.map((l) => ({
         kind: l.mode === "by-volume" ? "volume" : "item",
-        unit_price: l.unitPrice,
-        qty: l.qty,
+        unit_price: dot(l.unitPrice),
+        qty: dot(l.qty),
       }))
     : [];
 
   const payments: PaymentInput[] = state.payers.map((p) => ({
     payer: p.memberId,
-    amount: p.amount,
+    amount: dot(p.amount),
   }));
 
   return {
     trip: tripId,
     category: state.categoryId,
     date: state.date,
-    total: state.total,
+    total: dot(state.total),
     participations,
     alcohol,
     payments,

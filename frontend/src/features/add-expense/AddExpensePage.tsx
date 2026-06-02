@@ -57,7 +57,7 @@ import {
 import type { CategorySlug, SurveyMember } from "./surveyReducer";
 import { computeTally } from "./tally";
 import { toPayload } from "./toPayload";
-import { addExpenseSchema } from "./addExpenseSchema";
+import { addExpenseSchema, isValidMoney } from "./addExpenseSchema";
 import type { AddExpenseFormValues } from "./addExpenseSchema";
 import styles from "./AddExpensePage.module.css";
 
@@ -309,14 +309,48 @@ export function AddExpensePage() {
       return;
     }
 
+    // FE-ADD-EXPENSE-2: the tally TRUNCATES fractions and honors a sign, so an over-precise
+    // ("2.001") or negative payer amount can pass the exact check yet 400 server-side. Validate the
+    // free-typed money strings CLIENT-SIDE so the problem is a calm step error, not a raw DRF 400.
+    if (state.payers.some((p) => !isValidMoney(p.amount, minorUnits))) {
+      setStepError({
+        step: "G",
+        message: "Проверьте суммы плательщиков: число без минуса и без лишних знаков после запятой.",
+      });
+      safeScrollToStep("G");
+      return;
+    }
+    if (state.category === "food" && state.alcohol) {
+      const badAlcohol = state.alcoholLines.some(
+        (l) =>
+          !isValidMoney(l.unitPrice, minorUnits) ||
+          !isValidMoney(l.qty, l.mode === "by-volume" ? 4 : 0),
+      );
+      if (badAlcohol) {
+        setStepError({
+          step: "F",
+          message:
+            "Проверьте цену и количество алкоголя: число без минуса и без лишних знаков после запятой.",
+        });
+        safeScrollToStep("F");
+        return;
+      }
+    }
+
     // Mint the stable per-attempt idempotency key ONCE (reused across retries of this attempt).
     if (idempotencyKeyRef.current === null) {
       idempotencyKeyRef.current = newIdempotencyKey();
     }
 
     // Build the real composite body. The RHF values (date/total) are authoritative for those fields;
-    // the reducer owns participations/alcohol/payments. categoryId is already on the reducer state.
-    const body = toPayload({ ...state, date: values.date, total: values.total }, tripId);
+    // the reducer owns participations/alcohol/payments. FE-ADD-EXPENSE-3: recompute the category id
+    // from the now-AUTHORITATIVE slug→id map (categoryIds) rather than trusting state.categoryId,
+    // which can still hold the seeded fallback (1) if persons resolved before categories on a cold
+    // deep-link and the user kept the default category. state.category (the slug) is never stale.
+    const body = toPayload(
+      { ...state, categoryId: categoryIds[state.category], date: values.date, total: values.total },
+      tripId,
+    );
     mutation.mutate(body);
   }
 

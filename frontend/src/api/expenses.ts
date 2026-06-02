@@ -83,9 +83,9 @@ export async function listExpenses(tripId: number, cursor?: string): Promise<Exp
   if (cursor) params.cursor = cursor;
   const res = await api.get("/expenses/", { params });
   const page = ExpensePage.parse(res.data);
-  // Defensive trip-scoping (see listPersons): the /expenses/ feed is membership-scoped but does NOT
-  // honor the ?trip= filter server-side, so a page can carry rows from OTHER trips — surfacing as a
-  // foreign expense in this trip's history (e.g. a stray "#<foreign-category-id>" row). Drop them.
+  // Defensive trip-scoping: the /expenses/ feed is membership-scoped AND now also applies the
+  // additive ?trip= narrowing server-side (ExpenseViewSet.get_queryset); the client-side .filter()
+  // below is a cheap belt-and-braces guard, not load-bearing — membership scope is the IDOR boundary.
   return { ...page, results: page.results.filter((e) => e.trip === tripId) };
 }
 
@@ -103,9 +103,17 @@ export async function getExpense(id: number): Promise<ExpenseDetailT> {
  * PUT /api/expenses/:id/ — audited full-replace edit; returns the recomputed ENRICHED detail.
  * Parsed through ExpenseDetail (NOT ExpenseResult, which would strip participations/payments/
  * alcohol_lines/receipt + the food/alcohol components — CR-01), matching the create path.
+ *
+ * `reason` is REQUIRED and threaded into the body (CONTRACT-CONSISTENCY-1): an edit is an
+ * accountable action server-side (write_audit action="edit"), so a blank reason 400s
+ * (AUDIT_ACTOR_REASON_REQUIRED). Without this channel every edit would be impossible.
  */
-export async function editExpense(id: number, body: ExpenseWriteBody): Promise<ExpenseDetailT> {
-  const res = await api.put(`/expenses/${id}/`, body);
+export async function editExpense(
+  id: number,
+  body: ExpenseWriteBody,
+  reason: string,
+): Promise<ExpenseDetailT> {
+  const res = await api.put(`/expenses/${id}/`, { ...body, reason });
   return ExpenseDetail.parse(res.data);
 }
 
@@ -118,10 +126,12 @@ export async function deleteExpense(id: number, reason: string): Promise<void> {
 }
 
 /**
- * POST /api/expenses/:id/restore/ — restore a soft-deleted expense (reason optional, defaults
- * server-side; restoring an active row 409s NOT_DISABLED). Returns the restored ExpenseRead row.
+ * POST /api/expenses/:id/restore/ — restore a soft-deleted expense. `reason` is REQUIRED: restore
+ * is an accountable enable (ACCOUNTS-AUDIT-COMMON-2), so a blank reason 400s
+ * (AUDIT_ACTOR_REASON_REQUIRED); restoring an active row 409s NOT_DISABLED. Returns the restored
+ * ExpenseRead row.
  */
-export async function restoreExpense(id: number, reason?: string): Promise<ExpenseReadT> {
-  const res = await api.post(`/expenses/${id}/restore/`, reason === undefined ? {} : { reason });
+export async function restoreExpense(id: number, reason: string): Promise<ExpenseReadT> {
+  const res = await api.post(`/expenses/${id}/restore/`, { reason });
   return ExpenseRead.parse(res.data);
 }

@@ -163,7 +163,10 @@ export function AppShell({
         </nav>
 
         <div className="rail-foot">
-          <Link className="rail-acct" to="/account">
+          {/* FE-SHELL-2: a non-interactive identity chip — there is no /account route in v1, so a
+              <Link to="/account"> only misdirected to the catch-all (/trips). Render a plain div
+              until a real account/profile (or logout) surface exists. */}
+          <div className="rail-acct">
             <span className="avatar payer sm">{(accountName ?? "·").slice(0, 1)}</span>
             <span>
               <span className="nm" style={{ display: "block" }}>
@@ -171,7 +174,7 @@ export function AppShell({
               </span>
               <span className="sb">{accountEmail ?? ""}</span>
             </span>
-          </Link>
+          </div>
         </div>
       </aside>
 
@@ -183,9 +186,11 @@ export function AppShell({
             <Icon name="chevron-left" />
           </button>
         ) : !rootless ? (
-          <button className="icon-btn" aria-label="Сменить поездку">
+          // FE-SHELL-1: mirror the desktop rail's working trip-switch — a real Link to /trips, not
+          // an inert button (mobile is surface #1; an interactive-looking dead control misleads).
+          <Link className="icon-btn" to={hrefFor("trips")} aria-label="Сменить поездку">
             <Icon name="chevron-left" />
-          </button>
+          </Link>
         ) : null}
 
         {rootless ? (
@@ -199,14 +204,12 @@ export function AppShell({
           </div>
         )}
 
-        {/* right control: form-back → Cancel (×); default → trip-settings cog; rootless → none */}
+        {/* right control: form-back → Cancel (×); otherwise none. FE-SHELL-1: the default-variant cog
+            («Настройки поездки») was an inert button with no onClick and no settings route — dropped
+            until a real trip-settings surface exists, rather than shipping a dead control. */}
         {formBack ? (
           <button className="icon-btn" aria-label="Отмена" onClick={onCancel}>
             <Icon name="close" />
-          </button>
-        ) : !rootless ? (
-          <button className="icon-btn" aria-label="Настройки поездки">
-            <Icon name="cog" />
           </button>
         ) : null}
       </header>

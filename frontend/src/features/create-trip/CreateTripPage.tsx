@@ -40,7 +40,7 @@ import {
   createTripReducer,
   initialCreateTripState,
   payerGrouping,
-  toPayload,
+  toPayloadNamed,
 } from "./createTripReducer";
 import {
   ALLOWED_CURRENCIES,
@@ -112,13 +112,19 @@ export function CreateTripPage() {
     onError: (e) => {
       const ui = toUiError(e);
       if (ui.kind === "fields") {
-        // Map server field errors back onto the form (name / currency); participants → flash line.
+        // Map server field errors back onto the form. FE-CREATE-TRIP-1: a many=True nested field
+        // (participants) returns an ARRAY OF OBJECTS, so only render when the value is a flat
+        // string[]; otherwise fall back to a generic translated message — NEVER String(obj), which
+        // produced the literal "[object Object]" that leaked raw server shape to the UI.
         for (const [key, msgs] of Object.entries(ui.fields)) {
-          const msg = Array.isArray(msgs) ? msgs.join(" ") : String(msgs);
+          const flat =
+            Array.isArray(msgs) && msgs.every((m) => typeof m === "string")
+              ? msgs.join(" ")
+              : null;
           if (key === "name" || key === "currency") {
-            setError(key, { message: msg });
+            setError(key, { message: flat ?? "Проверьте это поле" });
           } else if (key === "participants") {
-            setParticipantsError(msg);
+            setParticipantsError(flat ?? "Проверьте имена участников");
           }
         }
         return;
@@ -129,6 +135,9 @@ export function CreateTripPage() {
   });
 
   function submit(values: CreateTripFormValues) {
+    // FE-CREATE-TRIP-3: close the rapid-double-click window (the «Повторить» path, and async
+    // validation latency on the primary button) — never fire a second non-idempotent setup.
+    if (mutation.isPending) return;
     setParticipantsError(null);
     setNetworkError(false);
 
@@ -139,10 +148,16 @@ export function CreateTripPage() {
       return;
     }
 
-    // Build the payload from the validated RHF {name,currency} + the reducer participants.
-    // toPayload owns the participant mapping (+ settled_by_index omission for self-settling rows).
-    const participants = toPayload(draft).participants;
+    // FE-CREATE-TRIP-1: build from toPayloadNamed, which DROPS blank-name rows and re-indexes the
+    // overlay — so the seeded/extra blank rows never reach the server as display_name:"" (which 400s
+    // and rendered as "[object Object]"). The named-count guard above still catches an all-blank draft.
+    const participants = toPayloadNamed(draft).participants;
     mutation.mutate({ name: values.name.trim(), currency: values.currency, participants });
+  }
+
+  /** Clear the participants flash when the user edits a row, so a stale error does not linger. */
+  function clearParticipantsError() {
+    if (participantsError !== null) setParticipantsError(null);
   }
 
   function addPerson() {
@@ -169,7 +184,7 @@ export function CreateTripPage() {
             Сервер не ответил. Черновик сохранён — проверьте связь и попробуйте ещё раз.
           </Banner>
           <div className="cluster" style={{ marginTop: "var(--sp-6)", gap: "var(--sp-3)" }}>
-            <Button variant="primary" onClick={handleSubmit(submit)}>
+            <Button variant="primary" disabled={mutation.isPending} onClick={handleSubmit(submit)}>
               Повторить
             </Button>
             <Button as="a" variant="secondary" href={TRIPS_ROUTE}>
@@ -255,11 +270,18 @@ export function CreateTripPage() {
                     participants={draft.participants}
                     isLast={index === draft.participants.length - 1}
                     nameRef={index === draft.participants.length - 1 ? lastNameInputRef : undefined}
-                    onName={(name) => dispatch({ type: "setParticipantName", index, name })}
-                    onPayer={(settledByIndex) =>
-                      dispatch({ type: "setParticipantPayer", index, settledByIndex })
-                    }
-                    onRemove={() => dispatch({ type: "removeParticipant", index })}
+                    onName={(name) => {
+                      clearParticipantsError();
+                      dispatch({ type: "setParticipantName", index, name });
+                    }}
+                    onPayer={(settledByIndex) => {
+                      clearParticipantsError();
+                      dispatch({ type: "setParticipantPayer", index, settledByIndex });
+                    }}
+                    onRemove={() => {
+                      clearParticipantsError();
+                      dispatch({ type: "removeParticipant", index });
+                    }}
                   />
                 ))}
               </div>
