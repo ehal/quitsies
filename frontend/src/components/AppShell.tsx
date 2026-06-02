@@ -188,8 +188,10 @@ export function AppShell({
         ) : !rootless ? (
           // FE-SHELL-1: mirror the desktop rail's working trip-switch — a real Link to /trips, not
           // an inert button (mobile is surface #1; an interactive-looking dead control misleads).
+          // Uses the chevron-updown "trip switcher caret" (matching the desktop rail + the
+          // "Сменить поездку" label), not the chevron-left back arrow (AUDIT-FE-HISTORY-NAV-3).
           <Link className="icon-btn" to={hrefFor("trips")} aria-label="Сменить поездку">
-            <Icon name="chevron-left" />
+            <Icon name="chevron-updown" size={18} />
           </Link>
         ) : null}
 

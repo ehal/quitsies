@@ -71,4 +71,14 @@ describe("routes.tsx — 05-12 wiring smoke", () => {
     // The index route is a <Navigate to="balances" replace/>, so the trip home lands on BalancesPage.
     expect(await screen.findByRole("heading", { name: "Балансы" })).toBeInTheDocument();
   });
+
+  it("redirects a non-numeric :tripId to the trip list, not a stuck skeleton (FRESH-FRONTEND-1)", async () => {
+    renderAt("/trips/abc/balances");
+
+    // TripLayout guards a non-numeric :tripId (NaN would disable the queries -> permanent skeleton)
+    // and <Navigate>s to /trips, which renders the TripsPage (subtitle «Все ваши поездки») — never
+    // the «Балансы» trip-home that would hang on a never-resolving skeleton.
+    expect(await screen.findByText("Все ваши поездки")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Балансы" })).not.toBeInTheDocument();
+  });
 });

@@ -24,7 +24,7 @@
 // settle hand-off carries router `state` `{from,to,amt}` (real payer ids + amount string) — the
 // SettlePage route lives under the SAME ActiveTripProvider so that state survives the navigation.
 
-import { createBrowserRouter, Navigate, Outlet } from "react-router-dom";
+import { createBrowserRouter, Navigate, Outlet, useParams } from "react-router-dom";
 
 import { ProtectedRoute } from "./ProtectedRoute";
 import { ActiveTripProvider } from "./ActiveTripProvider";
@@ -47,6 +47,16 @@ import { SettlePage } from "../features/settle/SettlePage";
  * so the layout supplies CONTEXT, not chrome — keeping the active-nav contract per-screen.
  */
 function TripLayout() {
+  const { tripId } = useParams<{ tripId: string }>();
+  // FRESH-FRONTEND-1: the :tripId segment has no numeric route constraint, so a non-numeric
+  // deep-link (e.g. /trips/abc/balances) yields NaN — which disables the trip/persons queries and
+  // leaves the trip-home screens (Balances / Reports / Settle / History) stuck on a skeleton that
+  // never resolves. Redirect a malformed id to the trip list (consistent with the authed catch-all
+  // backstop) BEFORE any child mounts with a NaN tripId. (ExpenseDetailPage has its own analogous
+  // :expenseId guard; this is the sibling guard for the trip subtree.)
+  if (!Number.isFinite(Number(tripId))) {
+    return <Navigate to="/trips" replace />;
+  }
   return (
     <ActiveTripProvider>
       <Outlet />

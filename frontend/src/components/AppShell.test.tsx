@@ -1,6 +1,7 @@
 // AppShell.test.tsx — proves the responsive shell renders the nav labels, marks the active
 // nav item with aria-current="page", honors the rootless / form-back variant differences, and
-// renders the page-head title/subtitle. Wrapped in a MemoryRouter (AppShell uses NavLink).
+// renders the page-head title/subtitle. Wrapped in a MemoryRouter (AppShell uses plain Link with an
+// explicit `active` prop — see the Link-vs-NavLink note in AppShell.tsx).
 //
 // AppShell renders BOTH the desktop side-rail nav and the mobile bottom-nav (the CSS hides one
 // per breakpoint; in jsdom both are in the DOM), so labels appear more than once — queries use
