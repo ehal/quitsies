@@ -351,6 +351,12 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     serializer_class = SettlementSerializer
     permission_classes = [IsAuthenticated, IsTripMember]
     pagination_class = LedgerCursorPagination
+    # A settlement is create + soft-delete + restore only — there is NO edit path (no
+    # edit_settlement service; mirrors the create+disable+restore lifecycle). update()/
+    # partial_update() are NOT overridden, so DRF's default would run SettlementSerializer WITHOUT
+    # the create-time context["trip"], raising KeyError -> 500. Drop PUT/PATCH so an (unsupported)
+    # settlement edit is a clean 405, never a 500 (FRESH-BACKEND, round 2).
+    http_method_names = ["get", "post", "delete", "head", "options", "trace"]
 
     #: Actions that must SEE disabled rows (mirrors ExpenseViewSet): ``list`` is the history feed
     #: (active + disabled, flagged); ``restore`` targets a disabled settlement BY DEFINITION;

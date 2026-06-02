@@ -14,7 +14,7 @@ Cookie wiring (httpOnly, SameSite, blacklist-on-logout) is configured by ``REST_
 (RESEARCH "Don't Hand-Roll").
 """
 
-from django.urls import include, path
+from django.urls import include, path, re_path
 
 from .views import (
     CsrfSeedingUserDetailsView,
@@ -30,15 +30,20 @@ urlpatterns = [
     # No `name=` here: the library include below keeps the canonical `rest_user_details` name (so
     # reverse() still resolves — to the same /api/auth/user/ path) and we avoid a duplicate-name
     # registration. Request resolution still hits THIS view because it is matched first.
-    path("user/", CsrfSeedingUserDetailsView.as_view()),
+    #
+    # ALL overrides use re_path(r"^…/?$") — the OPTIONAL-slash form (AUDIT-AUTH-THROTTLE-1). A plain
+    # path("login/") matches ONLY the trailing-slash URL, so the no-slash "/api/auth/login" fell
+    # through to dj_rest_auth's own re_path(r"login/?$") library view (the looser 30/min dj_rest_auth
+    # scope), letting a credential-stuffer drop the slash to triple the login budget. Anchored
+    # optional-slash regexes win BOTH forms for our throttled views.
+    re_path(r"^user/?$", CsrfSeedingUserDetailsView.as_view()),
     # Rate-limited auth overrides (CONFIG-INFRA-1) — declared BEFORE the wholesale includes so they
-    # win URL resolution for login/registration/token-refresh. Like the user/ override they carry
-    # no `name=`, so the library's canonical url names (rest_login / rest_register / token_refresh)
-    # stay unique; request resolution hits these throttled views first. The includes still serve
-    # logout/, password/, token/verify/, and the registration verify-email sub-paths.
-    path("login/", ThrottledLoginView.as_view()),
-    path("registration/", ThrottledRegisterView.as_view()),
-    path("token/refresh/", ThrottledTokenRefreshView.as_view()),
+    # win URL resolution (both slash and no-slash) for login/registration/token-refresh. No `name=`
+    # so the library's canonical url names stay unique; request resolution hits these first. The
+    # includes still serve logout/, password/, token/verify/, and the registration verify-email paths.
+    re_path(r"^login/?$", ThrottledLoginView.as_view()),
+    re_path(r"^registration/?$", ThrottledRegisterView.as_view()),
+    re_path(r"^token/refresh/?$", ThrottledTokenRefreshView.as_view()),
     # login, logout, user, password, token refresh
     path("", include("dj_rest_auth.urls")),
     # email-only registration (allauth-backed)

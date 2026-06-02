@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from domain import (
@@ -129,6 +129,12 @@ def test_inv2_subsplit_conservation(case: tuple[ExpenseInput, int, int]) -> None
         allow_infinity=False,
     ),
 )
+# Pin the HALF_UP-vs-HALF_EVEN discriminators explicitly (AUDIT-TESTS-2): a .5 product whose floor
+# is EVEN rounds DOWN under banker's rounding but UP under HALF_UP, so these deterministically catch
+# a ROUND_HALF_EVEN/ROUND_DOWN regression that the random `places=4` strategy only stumbles onto.
+@example(price=1, qty=Decimal("0.5"))  # 0.5 -> HALF_UP 1, HALF_EVEN 0
+@example(price=5, qty=Decimal("0.5"))  # 2.5 -> HALF_UP 3, HALF_EVEN 2
+@example(price=1, qty=Decimal("2.5"))  # 2.5 -> HALF_UP 3, HALF_EVEN 2
 def test_resolve_volume_line_is_half_up(price: int, qty: Decimal) -> None:
     """``resolve_volume_line_minor`` quantizes ``price * qty`` with ROUND_HALF_UP exactly once.
 

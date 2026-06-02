@@ -180,26 +180,6 @@ def _overlay_from_snapshot(snapshot) -> PayerOverlay:
     return PayerOverlay(settled_by=tuple((pid, payer) for pid, payer in snapshot))
 
 
-def _live_overlay(trip) -> PayerOverlay:
-    """Build a ``PayerOverlay`` from the trip's CURRENT (live) ``Person.settled_by`` config.
-
-    Used to resolve ``Settlement`` payers into the SAME resolved-payer-node key space as the
-    engine's expense charges/payments (the MON-1 fix keys those on ``overlay.resolve(...)``).
-    A settlement carries NO per-expense overlay snapshot, so the live overlay is the correct
-    resolver (EXPENSES-SERVICES-1). New settlements name self-settling payer nodes (the
-    ``SettlementSerializer`` guard rejects a dependent payer), so resolution is identity for
-    them; resolving here also corrects any historical dependent-keyed settlement. Active
-    persons only — a null ``settled_by`` is self-settling and ``resolve`` defaults to identity.
-    """
-    return PayerOverlay(
-        settled_by=tuple(
-            (p.id, p.settled_by_id)
-            for p in trip.persons.all()
-            if p.settled_by_id is not None
-        )
-    )
-
-
 # --------------------------------------------------------------------------- #
 # Result serialization (used by create, edit, AND idempotency replay — define once).
 # --------------------------------------------------------------------------- #
@@ -340,28 +320,26 @@ def compute_trip_balances(trip) -> dict:
         for payer, amt in bal.items():
             accumulated[payer] = accumulated.get(payer, 0) + amt
 
-    # EXPENSES-SERVICES-1: fold settlements in the SAME resolved-payer-node key space as the
-    # expense charges/payments (which key on ``overlay.resolve(...)`` — the MON-1 fix). A
-    # settlement carries no overlay snapshot, so resolve its payers through the LIVE overlay.
-    # Without this, a settlement naming a DEPENDENT (rather than their payer node) credits the
-    # dependent as a standalone node and never reduces the real debt on the payer node —
-    # inventing a phantom edge and leaving the actual debt unsettled. The serializer guard
-    # rejects new dependent-keyed settlements, so resolution is identity for them; this also
-    # corrects any historical row and is defense-in-depth across all API surfaces.
-    settle_overlay = _live_overlay(trip)
+    # EXPENSES-SERVICES-1 (round-2 corrected): settlements name self-settling PAYER NODES only
+    # (SettlementSerializer rejects a dependent payer at the boundary), so they fold at FACE VALUE
+    # on the recorded ids — NO overlay resolution. This is BOTH correct (a payer-node↔payer-node
+    # transfer needs no roll-up) AND required by CC-23: resolving through the LIVE overlay would
+    # re-interpret a HISTORICAL settlement when a person's settled_by is reconfigured later —
+    # silently moving a recorded transfer onto a different node and decoupling it from the FROZEN
+    # expense snapshots it was meant to cancel. A settlement carries no overlay snapshot precisely
+    # because, at face value, it needs none. (Round-1 added a live-overlay resolve here as
+    # defense-in-depth; round-2 found it broke the frozen-history guarantee and reverted it. The
+    # serializer guard remains the real fix for the original dependent-keyed-settlement bug.)
     for s in trip.settlements.all():  # ACTIVE settlements (objects manager)
         amt = to_minor(s.amount, exponent)
-        from_node = settle_overlay.resolve(s.from_payer_id)
-        to_node = settle_overlay.resolve(s.to_payer_id)
         # A2 sign convention (Pitfall 2 — the #1 settlement bug): "from_payer paid to_payer
         # amount" IMPROVES from_payer's net position (owes that much less) and worsens
         # to_payer's. positive balance = is owed, negative = owes. A single-debtor/
-        # single-creditor map nets UNIQUELY (never AMBIGUOUS_MULTI_PAYER_NETTING). Build the
-        # map by ACCUMULATION (not a dict literal) so that two payers resolving to the SAME
-        # node correctly net to a 0 no-op instead of the literal silently dropping a key.
+        # single-creditor map nets UNIQUELY (never AMBIGUOUS_MULTI_PAYER_NETTING). Accumulate
+        # (not a dict literal) is harmless defense; the serializer guarantees from != to.
         settle_map: dict[int, int] = {}
-        settle_map[from_node] = settle_map.get(from_node, 0) + amt
-        settle_map[to_node] = settle_map.get(to_node, 0) - amt
+        settle_map[s.from_payer_id] = settle_map.get(s.from_payer_id, 0) + amt
+        settle_map[s.to_payer_id] = settle_map.get(s.to_payer_id, 0) - amt
         per_expense_balances.append(settle_map)
         for payer, a in settle_map.items():
             accumulated[payer] = accumulated.get(payer, 0) + a

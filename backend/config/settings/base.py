@@ -139,11 +139,14 @@ REST_FRAMEWORK = {
     # Throttling (CONFIG-INFRA-1): the JWT cookie design (httpOnly, rotation, blacklist) does
     # nothing against ONLINE password guessing, so the auth surface must be rate-limited before
     # the app is exposed publicly (ngrok tunnel today, VPS later). AnonRateThrottle caps any
-    # unauthenticated request by IP (a general backstop covering login/register/refresh, which are
-    # all anonymous at the throttle layer); the tighter per-endpoint scopes below are applied via
-    # ScopedRateThrottle on the thin auth-view subclasses (apps.accounts.views/urls). No global
-    # UserRateThrottle: at 6-user scale authenticated app usage is not the threat, and throttling
-    # it would add no security while risking false positives. See CACHES note re: multi-worker.
+    # unauthenticated request by IP — it is the per-IP backstop for the dj-rest-auth LIBRARY views
+    # we do NOT override (logout, password reset/change, token verify), which run
+    # [AnonRateThrottle, ScopedRateThrottle]. login/register/refresh are handled EXCLUSIVELY by
+    # their tighter per-scope ScopedRateThrottle on the thin auth-view subclasses
+    # (apps.accounts.views/urls): a view-level throttle_classes attribute REPLACES (does not extend)
+    # DEFAULT_THROTTLE_CLASSES, so AnonRateThrottle deliberately does not double-cover those three.
+    # No global UserRateThrottle: at 6-user scale authenticated app usage is not the threat, and
+    # throttling it would add no security while risking false positives. See CACHES note re: multi-worker.
     "DEFAULT_THROTTLE_CLASSES": (
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.ScopedRateThrottle",

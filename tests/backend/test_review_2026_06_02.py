@@ -24,6 +24,7 @@ from decimal import Decimal
 
 import pytest
 from django.db import IntegrityError, connection
+from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
 from apps.audit.models import AuditLogEntry
@@ -101,22 +102,34 @@ def test_settlement_from_dependent_is_rejected(api_client):
     assert ok.status_code == 201, ok.content
 
 
-def test_settlement_fold_resolves_dependent_to_payer_node(owner=None):
-    """Defense-in-depth: a historical dependent-keyed Settlement (ORM-inserted, bypassing the
-    serializer guard) folds onto the dependent's PAYER NODE, never the dependent itself."""
+def test_settlement_folds_at_face_value_frozen_against_overlay_change():
+    """EXPENSES-SERVICES-1 (round-2 / CC-23): a settlement folds at FACE VALUE on the payer-node
+    ids it names, and is NOT re-interpreted when settled_by is reconfigured later (frozen history).
+
+    A round-1 defense added a LIVE-overlay resolve to the settlement fold; round-2 found it broke
+    CC-23 (a later settled_by change silently moved a recorded transfer onto a different node). This
+    pins the corrected behavior: the transfer stays keyed on the ids it was recorded with.
+    """
     owner = UserFactory()
-    trip, _cat, p1, dep, p2 = _couple_trip(owner)
-    # Insert a dependent-keyed settlement directly (simulating a row predating the guard).
+    trip = create_trip(name="T", created_by=owner)
+    a = Person.objects.create(trip=trip, display_name="A")  # payer node
+    b = Person.objects.create(trip=trip, display_name="B")  # payer node
+    c = Person.objects.create(trip=trip, display_name="C")  # payer node
     Settlement.objects.create(
-        trip=trip, from_payer=dep, to_payer=p2, amount=Decimal("10.00"),
+        trip=trip, from_payer=a, to_payer=b, amount=Decimal("10.00"),
         date=datetime.date.today(), created_by=owner,
     )
-    balances = compute_trip_balances(trip)
-    per_payer = {row["payer"]: row["balance"] for row in balances["per_payer"]}
-    # The dependent is NOT a balance node; the credit landed on its payer node P1.
-    assert dep.id not in per_payer
-    assert per_payer.get(p1.id) == "10.00"
-    assert per_payer.get(p2.id) == "-10.00"
+    before = {row["payer"]: row["balance"] for row in compute_trip_balances(trip)["per_payer"]}
+    assert before == {a.id: "10.00", b.id: "-10.00"}
+
+    # Demote A to settle via C (A has no dependents, so this is allowed). The HISTORICAL settlement
+    # must NOT be re-keyed onto C — it stays at face value on A (CC-23). A live-overlay fold would
+    # move A's +10 onto C and invent a C node.
+    a.settled_by = c
+    a.save(update_fields=["settled_by"])
+    after = {row["payer"]: row["balance"] for row in compute_trip_balances(trip)["per_payer"]}
+    assert after == before  # unchanged — frozen at face value, not re-resolved through live config
+    assert c.id not in after
 
 
 # --------------------------------------------------------------------------- #
@@ -315,13 +328,37 @@ def test_balances_query_count_is_constant_in_ledger_size():
 # --------------------------------------------------------------------------- #
 # EXPENSES-SERVICES-5 — attach_receipt deletes the orphan file if the write fails.
 # --------------------------------------------------------------------------- #
+_RECEIPTS_INMEMORY = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+    "receipts": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+}
+
+
+def _count_storage_files(storage, path=""):
+    """Recursively count files in a Storage (InMemoryStorage tracks them in memory)."""
+    dirs, files = storage.listdir(path)
+    total = len(files)
+    for d in dirs:
+        total += _count_storage_files(storage, f"{path}{d}/" if path else d)
+    return total
+
+
+@override_settings(STORAGES=_RECEIPTS_INMEMORY)
 def test_attach_receipt_cleans_orphan_on_failure(monkeypatch):
+    """EXPENSES-SERVICES-5 (round-2 strengthened, AUDIT-TESTS-1): on a failed write the orphan FILE
+    is deleted, not just the DB row. The earlier version only asserted the row rolled back — which
+    passes even with the cleanup removed — so it did not pin the actual fix. Use InMemoryStorage and
+    assert the receipts storage holds NO file after the failure."""
+    from django.core.files.storage import storages
+
     from apps.expenses import services
     from apps.expenses.models import ReceiptPhoto
     from tests.backend.factories import ExpenseFactory, make_upload
 
     owner = UserFactory()
     expense = ExpenseFactory(created_by=owner)
+    assert _count_storage_files(storages["receipts"]) == 0  # clean slate
 
     def _boom(**kwargs):
         raise IntegrityError("simulated audit failure inside the atomic block")
@@ -331,8 +368,9 @@ def test_attach_receipt_cleans_orphan_on_failure(monkeypatch):
         services.attach_receipt(
             expense=expense, actor=owner, uploaded_file=make_upload(fmt="PNG")
         )
-    # The DB row rolled back AND no orphan receipt row remains.
+    # The DB row rolled back AND the just-written orphan file was storage.delete-d (the ES-5 fix).
     assert ReceiptPhoto.all_objects.filter(expense=expense).count() == 0
+    assert _count_storage_files(storages["receipts"]) == 0, "orphan receipt file was not cleaned up"
 
 
 # --------------------------------------------------------------------------- #
@@ -348,3 +386,47 @@ def test_login_endpoint_is_throttled(api_client):
         )
         statuses.append(resp.status_code)
     assert 429 in statuses, f"expected a 429 within 11 login attempts, got {statuses}"
+
+
+def test_settlement_put_patch_is_405_not_500(api_client):
+    """FRESH-BACKEND (round 2): a settlement has no edit path; PUT/PATCH must be a clean 405, not a
+    500 (the un-overridden DRF update would run SettlementSerializer without context['trip'])."""
+    owner = UserFactory()
+    trip, _cat, p1, _dep, p2 = _couple_trip(owner)
+    s = Settlement.objects.create(
+        trip=trip, from_payer=p1, to_payer=p2, amount=Decimal("5.00"),
+        date=datetime.date.today(), created_by=owner,
+    )
+    api_client.force_authenticate(user=owner)
+    body = {"trip": trip.id, "from_payer": p1.id, "to_payer": p2.id, "amount": "6.00", "date": TODAY}
+    assert api_client.put(f"/api/settlements/{s.id}/", body, format="json").status_code == 405
+    assert api_client.patch(f"/api/settlements/{s.id}/", {"amount": "6.00"}, format="json").status_code == 405
+
+
+def test_login_no_trailing_slash_is_also_throttled(api_client):
+    """AUDIT-AUTH-THROTTLE-1: the NO-trailing-slash /api/auth/login must hit the tight login scope
+    (10/min), not fall through to the looser dj-rest-auth library view (30/min). Otherwise a
+    credential-stuffer just drops the slash to triple the budget."""
+    statuses = [
+        api_client.post(
+            "/api/auth/login", {"email": "nobody@example.com", "password": "x"}, format="json"
+        ).status_code
+        for _ in range(11)
+    ]
+    assert 429 in statuses, f"no-slash login must be throttled at the login scope, got {statuses}"
+
+
+def test_throttled_auth_routes_resolve_both_slash_forms():
+    """AUDIT-AUTH-THROTTLE-1: both slash and no-slash forms resolve to the Throttled* subclasses."""
+    from django.urls import resolve
+
+    from apps.accounts.views import (
+        ThrottledLoginView,
+        ThrottledRegisterView,
+        ThrottledTokenRefreshView,
+    )
+
+    assert resolve("/api/auth/login").func.cls is ThrottledLoginView
+    assert resolve("/api/auth/login/").func.cls is ThrottledLoginView
+    assert resolve("/api/auth/registration").func.cls is ThrottledRegisterView
+    assert resolve("/api/auth/token/refresh").func.cls is ThrottledTokenRefreshView
