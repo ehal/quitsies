@@ -25,6 +25,8 @@ Invariant -> Validation map (RESEARCH "Invariant → Validation Map"):
 
 from __future__ import annotations
 
+from decimal import ROUND_HALF_UP, Decimal
+
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -33,16 +35,20 @@ from domain import (
     DomainValidationError,
     ExpenseInput,
     PayerOverlay,
+    apply_rounding,
     compute_balances,
     compute_expense_breakdown,
     split_expense,
 )
+from domain.money import resolve_volume_line_minor
+from domain.split import _equal_weights
 
 from .conftest import (
     expense_with_nonpositive_payment,
     valid_expense,
     valid_expense_with_components,
     valid_ledger,
+    valid_mixed_ledger,
     valid_multipayer_expense,
 )
 
@@ -77,15 +83,63 @@ def test_inv1_shares_sum_to_total_no_negatives(e: ExpenseInput) -> None:
 @_SETTINGS
 @given(case=valid_expense_with_components())
 def test_inv2_subsplit_conservation(case: tuple[ExpenseInput, int, int]) -> None:
-    """INV-2: food + alcohol == total; the per-person grand total still sums to total exactly."""
+    """INV-2: each component's per-person shares sum to that component EXACTLY (TESTS-QUALITY-1).
+
+    NOT the tautology ``(total - alcohol) + alcohol == total``: re-derive each component's shares
+    through the engine's canonical allocator and assert the FOOD shares sum to ``food_component``
+    and the ALCOHOL shares sum to ``alcohol_component`` independently — the CC-48 independent-
+    component-rounding guarantee. A regression that rounded the two together (a single grand-total
+    split) would still pass whole-bill INV-1 but FAIL this per-component assertion.
+    """
     e, food_component, alcohol_component = case
-    assert food_component + alcohol_component == e.total_minor  # the resolved components conserve
-    shares = split_expense(e)
-    # The per-person summed shares (food + alcohol per individual) conserve the whole bill.
-    assert sum(shares.values()) == e.total_minor
-    # Components are non-negative and bounded by the bill (food >= 0 guard; alcohol <= total).
+    assert food_component + alcohol_component == e.total_minor  # the components partition the bill
     assert food_component >= 0
     assert 0 <= alcohol_component <= e.total_minor
+
+    eaters = {p.person_id for p in e.participations if p.ate}
+    drinkers = {p.person_id for p in e.participations if p.drank}
+    food_shares = apply_rounding(_equal_weights(food_component, eaters), food_component)
+    alcohol_shares = apply_rounding(_equal_weights(alcohol_component, drinkers), alcohol_component)
+    assert sum(food_shares.values()) == food_component  # food shares conserve the food component
+    assert sum(alcohol_shares.values()) == alcohol_component  # alcohol shares conserve alcohol
+
+    # The engine's per-person grand total IS the independent sum of the two component shares
+    # (never re-rounded — CC-43), and still conserves the whole bill (INV-1).
+    shares = split_expense(e)
+    assert sum(shares.values()) == e.total_minor
+    for p in e.participations:
+        assert shares[p.person_id] == food_shares.get(p.person_id, 0) + alcohol_shares.get(
+            p.person_id, 0
+        )
+
+
+# --------------------------------------------------------------------------- #
+# TESTS-QUALITY-2 — the by-volume alcohol quantization is ROUND_HALF_UP, applied once.
+# --------------------------------------------------------------------------- #
+
+
+@_SETTINGS
+@given(
+    price=st.integers(min_value=0, max_value=10_000_000),
+    qty=st.decimals(
+        min_value=Decimal("0"),
+        max_value=Decimal("1000"),
+        places=4,
+        allow_nan=False,
+        allow_infinity=False,
+    ),
+)
+def test_resolve_volume_line_is_half_up(price: int, qty: Decimal) -> None:
+    """``resolve_volume_line_minor`` quantizes ``price * qty`` with ROUND_HALF_UP exactly once.
+
+    This is the ONLY place in the money path that rounds a fractional product (the CC-45b/CC-47b
+    ``0.29*7=2.0299..->203`` float-trap defense), yet no property previously exercised it — every
+    alcohol strategy emits an exact BY_ITEM line. The HALF_UP reference is re-derived INDEPENDENTLY
+    here (not via the helper), so a regression to ROUND_HALF_EVEN / ROUND_DOWN / a float product
+    fails this property (TESTS-QUALITY-2).
+    """
+    expected = int((Decimal(price) * qty).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    assert resolve_volume_line_minor(price, qty) == expected
 
 
 # --------------------------------------------------------------------------- #
@@ -231,6 +285,38 @@ def _per_payer_balance(e: ExpenseInput) -> dict[int, int]:
         paid[pay.payer_person_id] = paid.get(pay.payer_person_id, 0) + pay.amount_minor
     keys = set(paid) | set(share)
     return {pid: paid.get(pid, 0) - share.get(pid, 0) for pid in keys}
+
+
+# --------------------------------------------------------------------------- #
+# TESTS-QUALITY-3 — INV-4/INV-5 over a ledger that MIXES single- and multi-payer expenses.
+#          valid_ledger is single-payer only, so the fold never saw multi-creditor/multi-debtor
+#          or duplicate-payer-line shapes ACROSS a ledger. This does.
+# --------------------------------------------------------------------------- #
+
+
+@_SETTINGS
+@given(ledger=valid_mixed_ledger())
+def test_inv4_inv5_over_mixed_multipayer_ledger(
+    ledger: tuple[tuple[ExpenseInput, ...], PayerOverlay],
+) -> None:
+    """INV-4/INV-5 hold when multi-payer expenses are folded into a ledger (or it is rejected).
+
+    Either ``compute_balances`` folds the mixed ledger with Σ balances == 0 (INV-4) and one
+    antisymmetric edge per pair (INV-5), OR it raises EXACTLY ``AMBIGUOUS_MULTI_PAYER_NETTING``
+    for an expense whose (overlay-resolved) per-payer balance has >=2 creditors AND >=2 debtors.
+    It must NEVER fold a silently-invented allocation (the CC-50 anti-feature).
+    """
+    expenses, overlay = ledger
+    try:
+        balances, edges = compute_balances((e, overlay) for e in expenses)
+    except DomainValidationError as exc:
+        assert exc.code == AMBIGUOUS_MULTI_PAYER_NETTING
+        return  # the ambiguous multi/multi shape is correctly rejected, not folded
+    assert sum(balances.values()) == 0  # INV-4 with multi-payer expenses in the fold
+    pairs = [frozenset((edge.debtor_payer_id, edge.creditor_payer_id)) for edge in edges]
+    assert len(set(pairs)) == len(edges)  # INV-5: one edge per unordered pair
+    assert all(edge.amount_minor > 0 for edge in edges)
+    assert all(edge.debtor_payer_id != edge.creditor_payer_id for edge in edges)
 
 
 # --------------------------------------------------------------------------- #

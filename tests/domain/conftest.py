@@ -367,3 +367,44 @@ def valid_ledger(
         overlay = PayerOverlay(settled_by=())
 
     return expenses, overlay
+
+
+@st.composite
+def valid_mixed_ledger(
+    draw: st.DrawFn,
+) -> tuple[tuple[ExpenseInput, ...], PayerOverlay]:
+    """A ledger MIXING single-payer (``valid_expense``) and multi-payer (``valid_multipayer_expense``)
+    expenses, plus a payer overlay (TESTS-QUALITY-3).
+
+    ``valid_ledger`` composes single-payer expenses only, so the whole-trip fold properties never
+    exercised multi-creditor/multi-debtor or duplicate-payer-line shapes ACROSS a folded ledger.
+    This strategy does. A drawn expense may be the ambiguous (>=2 creditors AND >=2 debtors) shape
+    that ``compute_balances`` rejects with ``AMBIGUOUS_MULTI_PAYER_NETTING`` — and the overlay can
+    make a per-expense decomposition ambiguous or unambiguous in ways that are hard to predict from
+    the raw payments — so the CONSUMING property handles the rejection (it asserts the code and
+    skips), rather than pre-filtering here. Overlay construction mirrors ``valid_ledger``.
+    """
+    expenses = tuple(
+        draw(
+            st.lists(
+                st.one_of(valid_expense(), valid_multipayer_expense()),
+                min_size=0,
+                max_size=8,
+            )
+        )
+    )
+
+    seen_ids = sorted({p.person_id for e in expenses for p in e.participations})
+    if seen_ids:
+        overlay_pairs = draw(
+            st.lists(
+                st.tuples(st.sampled_from(seen_ids), st.sampled_from(seen_ids)),
+                max_size=len(seen_ids),
+                unique_by=lambda pair: pair[0],
+            )
+        )
+        overlay = PayerOverlay(settled_by=tuple(overlay_pairs))
+    else:
+        overlay = PayerOverlay(settled_by=())
+
+    return expenses, overlay

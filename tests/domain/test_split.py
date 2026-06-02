@@ -24,7 +24,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from domain.split import split_expense
+from domain.money import apply_rounding, resolve_volume_line_minor
+from domain.split import _equal_weights, split_expense
 from domain.types import (
     AlcoholLineInput,
     AlcoholMode,
@@ -40,28 +41,48 @@ P = ParticipationInput  # P(person_id, ate, drank)
 def _components(e: ExpenseInput) -> tuple[int, int]:
     """Recompute (food, alcohol) the way the engine resolves them, for the INV-2 assertion.
 
-    alcohol = 0 when not is_food; else Σ(line) where a by-volume line is ``price * qty``
-    (whole-cent in these fixtures) and a by-item line is ``price * int(qty)``;
-    food = total - alcohol.
+    alcohol = 0 when not is_food; else Σ(line). A by-volume line resolves through the SAME
+    production primitive the engine uses (``resolve_volume_line_minor`` — ROUND_HALF_UP), NOT a
+    truncating ``int(price*qty)`` that silently diverged from the engine for the CC-45b
+    fractional-cent case (TESTS-QUALITY-4); a by-item line is ``price * int(qty)``; food = total -
+    alcohol.
     """
     if not e.is_food:
         return e.total_minor, 0
     alcohol = 0
     for line in e.alcohol_lines:
         if line.mode is AlcoholMode.BY_VOLUME:
-            alcohol += int(line.unit_price_minor * line.qty)
+            alcohol += resolve_volume_line_minor(line.unit_price_minor, line.qty)
         else:
             alcohol += line.unit_price_minor * int(line.qty)
     return e.total_minor - alcohol, alcohol
 
 
 def _assert_invariants(e: ExpenseInput, shares: dict[int, int]) -> None:
-    """INV-1 (Σ shares == total) and INV-2 (food + alcohol == total)."""
+    """INV-1 (Σ shares == total) and a GENUINE per-component INV-2 (TESTS-QUALITY-4).
+
+    INV-2 here is NOT the tautology ``(total - alcohol) + alcohol == total``: it re-splits each
+    component over its RESOLVED set through the engine's canonical allocator and asserts each sums
+    to its component INDEPENDENTLY (the CC-48 independent-rounding guarantee), and that the engine's
+    per-person grand total reconstructs from the two components.
+    """
     assert sum(shares.values()) == e.total_minor  # INV-1
     food, alcohol = _components(e)
-    assert food + alcohol == e.total_minor  # INV-2
+    assert food + alcohol == e.total_minor  # the components partition the bill
     assert food >= 0
     assert alcohol >= 0
+    # Genuine INV-2: each component's shares sum to it exactly, independently.
+    eaters = {p.person_id for p in e.participations if p.ate}
+    drinkers = {p.person_id for p in e.participations if p.drank}
+    food_shares = apply_rounding(_equal_weights(food, eaters), food)
+    alcohol_shares = apply_rounding(_equal_weights(alcohol, drinkers), alcohol)
+    assert sum(food_shares.values()) == food
+    assert sum(alcohol_shares.values()) == alcohol
+    # The engine's per-person total is the independent sum of the two component shares (CC-43/CC-48).
+    for p in e.participations:
+        assert shares[p.person_id] == food_shares.get(p.person_id, 0) + alcohol_shares.get(
+            p.person_id, 0
+        )
 
 
 # --------------------------------------------------------------------------- #
