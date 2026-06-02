@@ -21,13 +21,14 @@ The IDOR spine is copied VERBATIM from the Phase-2 trips viewset:
   * ``permission_classes = [IsAuthenticated, IsTripMember]`` — 401 for unauth, object-perm for
     detail/write. Any trip MEMBER (not just the owner) may add/edit (MEMBER-02).
   * ``_scoped_trip()`` resolves the create-target trip from the payload/query through the user's
-    memberships, 404ing a foreign/missing trip BEFORE any insert (the CR-02 write-hole fix). It
-    CACHES on ``self._scoped_trip_cache`` so the membership query runs EXACTLY ONCE per request
-    even though ``get_serializer_context()`` + ``create()`` both call it.
+    memberships, 404ing a foreign/missing/malformed trip BEFORE any insert (the CR-02 write-hole
+    fix + EXPENSES-API-1 malformed-id 404). It CACHES on ``self._scoped_trip_cache`` so the
+    membership query runs at most ONCE per request (``create()`` is the sole caller on these two
+    viewsets — there is no ``get_serializer_context`` override here; EXPENSES-API-3).
   * ``get_object`` is NOT overridden without ``check_object_permissions`` (DRF #5232).
 """
 
-from django.http import FileResponse, Http404
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers
@@ -41,6 +42,7 @@ from rest_framework.views import APIView
 
 from apps.common.mixins import TripScopedQuerysetMixin
 from apps.common.permissions import IsTripMember
+from apps.common.queryparams import coerce_trip_pk_or_404, parse_optional_trip_filter
 from apps.trips.models import Category, Trip
 from domain.errors import DomainValidationError
 
@@ -126,12 +128,12 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         and ``create`` both needing it.
         """
         if not hasattr(self, "_scoped_trip_cache"):
-            trip_id = self.request.data.get("trip") or self.request.query_params.get("trip")
-            # Explicit missing-trip guard (WR-02): a missing ``trip`` is a 404 "you must name a
-            # trip", asserted directly rather than relying on ``get_object_or_404(..., pk=None)``
-            # happening to raise (fragile across Django versions / field types).
-            if not trip_id:
-                raise Http404("trip is required")
+            # Missing/malformed ``trip`` -> 404 "you must name a valid trip" (EXPENSES-API-1):
+            # ``coerce_trip_pk_or_404`` raises Http404 on None/''/non-int, so a non-numeric value
+            # no longer reaches ``get_object_or_404(..., pk="abc")`` as an uncaught ValueError 500.
+            trip_id = coerce_trip_pk_or_404(
+                self.request.data.get("trip") or self.request.query_params.get("trip")
+            )
             self._scoped_trip_cache = get_object_or_404(
                 Trip.objects.filter(memberships__user=self.request.user).distinct(),
                 pk=trip_id,
@@ -159,19 +161,17 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         qs = base.filter(trip__memberships__user=self.request.user).distinct()
         # ADDITIVE ?trip= narrowing (mirrors CategoryViewSet): a user in ≥2 trips sees only the
         # requested trip's expenses. The membership scope above stays the IDOR guard; the manager
-        # switch is untouched. No-op on pk-based detail actions (they carry no ?trip=).
-        trip_id = self.request.query_params.get("trip")
+        # switch is untouched. A non-integer ?trip= is a clean 400 (parse_optional_trip_filter),
+        # never a 500. Detail actions normally carry no ?trip=, but if one is appended the same
+        # additive narrowing applies harmlessly (it cannot widen past the membership scope).
+        trip_id = parse_optional_trip_filter(self.request.query_params.get("trip"))
         if trip_id is not None:
             qs = qs.filter(trip_id=trip_id)
         return qs
 
-    def get_serializer_context(self):
-        ctx = super().get_serializer_context()
-        # On create the WRITE serializer needs the resolved trip to validate same-trip ids
-        # (CR-01). Guarded by getattr(request) so drf-spectacular schema generation is safe.
-        if getattr(self, "action", None) == "create" and getattr(self, "request", None) is not None:
-            ctx["trip"] = self._scoped_trip()
-        return ctx
+    # NOTE (EXPENSES-API-3): no get_serializer_context override — create() builds the WRITE
+    # serializer explicitly with context={"trip": trip}, and list/retrieve's ExpenseReadSerializer
+    # does not consume ctx["trip"], so a create-branch here would be dead code.
 
     # ----------------------------------------------------------------------- #
     # Composite create (EXP-01 / PAY-01,02 / FOOD-01..04 / AUDIT-01).
@@ -285,13 +285,15 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     def restore(self, request, pk=None):
         """Re-enable a disabled expense via ``restore_expense`` (action="enable" audit).
 
-        Restoring an expense that is not disabled raises ``NOT_DISABLED`` -> 409. Returns the
-        restored expense's read representation.
+        Restoring an expense that is not disabled raises ``NOT_DISABLED`` -> 409. A restore is an
+        accountable action (it re-activates a ledger row and changes balances), so an omitted/blank
+        reason raises ``AUDIT_ACTOR_REASON_REQUIRED`` -> 400 — symmetric with disable
+        (ACCOUNTS-AUDIT-COMMON-2). Returns the restored expense's read representation.
         """
         expense = self.get_object()
         try:
             restore_expense(
-                expense=expense, actor=request.user, reason=request.data.get("reason", "restore")
+                expense=expense, actor=request.user, reason=request.data.get("reason", "")
             )
         except DomainValidationError as exc:
             return _conflict_or_reraise(exc)
@@ -365,12 +367,12 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         membership query runs ONCE per request despite ``get_serializer_context`` + ``create``.
         """
         if not hasattr(self, "_scoped_trip_cache"):
-            trip_id = self.request.data.get("trip") or self.request.query_params.get("trip")
-            # Explicit missing-trip guard (WR-02): a missing ``trip`` is a 404 "you must name a
-            # trip", asserted directly rather than relying on ``get_object_or_404(..., pk=None)``
-            # happening to raise (fragile across Django versions / field types).
-            if not trip_id:
-                raise Http404("trip is required")
+            # Missing/malformed ``trip`` -> 404 "you must name a valid trip" (EXPENSES-API-1):
+            # ``coerce_trip_pk_or_404`` raises Http404 on None/''/non-int, so a non-numeric value
+            # no longer reaches ``get_object_or_404(..., pk="abc")`` as an uncaught ValueError 500.
+            trip_id = coerce_trip_pk_or_404(
+                self.request.data.get("trip") or self.request.query_params.get("trip")
+            )
             self._scoped_trip_cache = get_object_or_404(
                 Trip.objects.filter(memberships__user=self.request.user).distinct(),
                 pk=trip_id,
@@ -393,19 +395,16 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         qs = base.filter(trip__memberships__user=self.request.user).distinct()
         # ADDITIVE ?trip= narrowing (mirrors CategoryViewSet): a user in ≥2 trips sees only the
         # requested trip's settlements. The membership scope above stays the IDOR guard; the manager
-        # switch is untouched. No-op on pk-based detail actions (they carry no ?trip=).
-        trip_id = self.request.query_params.get("trip")
+        # switch is untouched. A non-integer ?trip= is a clean 400 (parse_optional_trip_filter),
+        # never a 500. Detail actions normally carry no ?trip=, but if one is appended the same
+        # additive narrowing applies harmlessly (it cannot widen past the membership scope).
+        trip_id = parse_optional_trip_filter(self.request.query_params.get("trip"))
         if trip_id is not None:
             qs = qs.filter(trip_id=trip_id)
         return qs
 
-    def get_serializer_context(self):
-        ctx = super().get_serializer_context()
-        # On create the serializer needs the resolved trip to validate same-trip payer ids (CR-01).
-        # Guarded by getattr(request) so drf-spectacular schema generation is safe.
-        if getattr(self, "action", None) == "create" and getattr(self, "request", None) is not None:
-            ctx["trip"] = self._scoped_trip()
-        return ctx
+    # NOTE (EXPENSES-API-3): no get_serializer_context override — create() builds the serializer
+    # explicitly with context={"trip": trip}, so a create-branch here would be dead code.
 
     def create(self, request, *args, **kwargs):
         """Validate the settlement payload + call ``create_settlement`` -> 201.
@@ -447,15 +446,16 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     def restore(self, request, pk=None):
         """Re-enable a disabled settlement via ``restore_settlement`` (action="enable" audit).
 
-        Restoring a settlement that is not disabled raises ``NOT_DISABLED`` -> 409. Returns the
-        restored settlement's representation.
+        Restoring a settlement that is not disabled raises ``NOT_DISABLED`` -> 409. A restore is
+        accountable, so an omitted/blank reason raises ``AUDIT_ACTOR_REASON_REQUIRED`` -> 400 —
+        symmetric with disable (ACCOUNTS-AUDIT-COMMON-2). Returns the restored representation.
         """
         settlement = self.get_object()
         try:
             restore_settlement(
                 settlement=settlement,
                 actor=request.user,
-                reason=request.data.get("reason", "restore"),
+                reason=request.data.get("reason", ""),
             )
         except DomainValidationError as exc:
             return _conflict_or_reraise(exc)
@@ -573,8 +573,10 @@ class CategoryViewSet(TripScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
         never sees another trip's categories (the list-IDOR guarantee). ``Category.objects`` is the
         ACTIVE-only manager (soft-deleted categories drop out automatically).
         """
-        trip_id = self.request.query_params.get("trip")
-        if not trip_id:
+        # A non-integer ?trip= is a clean 400 (parse_optional_trip_filter); a missing/empty ?trip=
+        # returns [] (none()) — the SPA always names the trip whose categories it wants.
+        trip_id = parse_optional_trip_filter(self.request.query_params.get("trip"))
+        if trip_id is None:
             return Category.objects.none()
         return Category.objects.filter(
             trip_id=trip_id, trip__memberships__user=self.request.user

@@ -16,7 +16,12 @@ Cookie wiring (httpOnly, SameSite, blacklist-on-logout) is configured by ``REST_
 
 from django.urls import include, path
 
-from .views import CsrfSeedingUserDetailsView
+from .views import (
+    CsrfSeedingUserDetailsView,
+    ThrottledLoginView,
+    ThrottledRegisterView,
+    ThrottledTokenRefreshView,
+)
 
 urlpatterns = [
     # GET /api/auth/user/ — overrides dj-rest-auth's identical view with a CSRF-cookie-seeding
@@ -26,6 +31,14 @@ urlpatterns = [
     # reverse() still resolves — to the same /api/auth/user/ path) and we avoid a duplicate-name
     # registration. Request resolution still hits THIS view because it is matched first.
     path("user/", CsrfSeedingUserDetailsView.as_view()),
+    # Rate-limited auth overrides (CONFIG-INFRA-1) — declared BEFORE the wholesale includes so they
+    # win URL resolution for login/registration/token-refresh. Like the user/ override they carry
+    # no `name=`, so the library's canonical url names (rest_login / rest_register / token_refresh)
+    # stay unique; request resolution hits these throttled views first. The includes still serve
+    # logout/, password/, token/verify/, and the registration verify-email sub-paths.
+    path("login/", ThrottledLoginView.as_view()),
+    path("registration/", ThrottledRegisterView.as_view()),
+    path("token/refresh/", ThrottledTokenRefreshView.as_view()),
     # login, logout, user, password, token refresh
     path("", include("dj_rest_auth.urls")),
     # email-only registration (allauth-backed)

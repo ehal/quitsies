@@ -136,6 +136,43 @@ REST_FRAMEWORK = {
     # the DRF default — no stack-trace leak (T-03-01). Pagination is applied PER-VIEW
     # (LedgerCursorPagination on the history list only), never as a global default.
     "EXCEPTION_HANDLER": "apps.expenses.exceptions.custom_exception_handler",
+    # Throttling (CONFIG-INFRA-1): the JWT cookie design (httpOnly, rotation, blacklist) does
+    # nothing against ONLINE password guessing, so the auth surface must be rate-limited before
+    # the app is exposed publicly (ngrok tunnel today, VPS later). AnonRateThrottle caps any
+    # unauthenticated request by IP (a general backstop covering login/register/refresh, which are
+    # all anonymous at the throttle layer); the tighter per-endpoint scopes below are applied via
+    # ScopedRateThrottle on the thin auth-view subclasses (apps.accounts.views/urls). No global
+    # UserRateThrottle: at 6-user scale authenticated app usage is not the threat, and throttling
+    # it would add no security while risking false positives. See CACHES note re: multi-worker.
+    "DEFAULT_THROTTLE_CLASSES": (
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.ScopedRateThrottle",
+    ),
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "60/min",
+        "login": "10/min",
+        "register": "20/hour",
+        "refresh": "60/min",
+        # dj-rest-auth's own views (logout, password reset/change, MFA) carry a built-in
+        # ``throttle_scope`` — with ScopedRateThrottle now global, every such scope MUST have a
+        # rate or DRF raises ImproperlyConfigured. These cover the library views we do not override.
+        "dj_rest_auth": "30/min",
+        "dj_rest_auth_mfa_verify": "10/min",
+    },
+}
+
+# --------------------------------------------------------------------------- #
+# Cache — backs DRF throttling (CONFIG-INFRA-1).
+# --------------------------------------------------------------------------- #
+# LocMemCache is per-PROCESS. Under gunicorn --workers N the throttle counters are NOT shared, so
+# the EFFECTIVE limit is N x each rate above (still a large improvement over no limit). A shared
+# cache (Redis) is the correct production backend for accurate cross-worker throttling and is the
+# documented follow-up once the public VPS deploy lands; declared explicitly here for clarity.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "tbp-default",
+    }
 }
 
 # --------------------------------------------------------------------------- #

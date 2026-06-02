@@ -283,6 +283,24 @@ class SettlementSerializer(serializers.ModelSerializer):
                 {"to_payer": "from_payer and to_payer must be different people."}
             )
 
+        # EXPENSES-SERVICES-1: a settlement names self-settling PAYER NODES only. A dependent
+        # (settled_by != null) does not hold its own balance — the debt sits on its payer node —
+        # so a transfer keyed on a dependent would credit the wrong node and never cancel the real
+        # debt. Reject it at the boundary so the compute_trip_balances fold (which keys settlements
+        # in the resolved-payer-node space) is correct by construction for every NEW settlement.
+        dependents = [
+            p.id for p in (from_payer, to_payer) if p.settled_by_id is not None
+        ]
+        if dependents:
+            raise serializers.ValidationError(
+                {
+                    "from_payer": (
+                        f"payer(s) {dependents} settle via someone else and are not settling "
+                        "payers; record the transfer against their payer node instead."
+                    )
+                }
+            )
+
         return attrs
 
 
@@ -306,7 +324,10 @@ class _SetupParticipantField(serializers.Serializer):
     ``validate_overlay``.
     """
 
-    display_name = serializers.CharField()
+    # max_length mirrors Person.display_name (varchar(120)) so an over-length name is a clean 400
+    # at the HTTP boundary on EVERY backend — not a Postgres DataError -> 500 on INSERT (TRIP-3;
+    # sqlite-fast does not enforce varchar length, which masked the gap locally).
+    display_name = serializers.CharField(max_length=120)
     settled_by_index = serializers.IntegerField(required=False, allow_null=True)
 
     def validate_display_name(self, value):
@@ -332,7 +353,9 @@ class TripSetupSerializer(serializers.Serializer):
     #: drift, and RESTRICTED to 2-minor-unit codes the hardcoded exponent-2 money path can handle.
     _ALLOWED_CURRENCIES = ALLOWED_CURRENCIES
 
-    name = serializers.CharField()
+    # max_length mirrors Trip.name (varchar(200)) so an over-length name is a clean 400 rather
+    # than a Postgres DataError -> 500 on INSERT (TRIP-3).
+    name = serializers.CharField(max_length=200)
     currency = serializers.CharField(required=False, default="EUR")
     participants = _SetupParticipantField(many=True)
 

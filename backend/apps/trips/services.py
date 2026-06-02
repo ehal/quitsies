@@ -20,6 +20,14 @@ from .models import Membership, Trip
 #: service-tier mirror of Person.clean()'s overlay checks; mapped to HTTP 400 in Phase 3.
 OVERLAY_INVALID = "OVERLAY_INVALID"
 
+#: an attempt to disable (soft-delete) a payer Person that still has ACTIVE dependents (TRIPS-1).
+#: Disabling it would leave those dependents pointing at a tombstoned, roster-invisible payer node
+#: that the ledger still charges — re-home/self-settle each dependent first. The view maps this to
+#: HTTP 400 via the global handler (same contract as OVERLAY_INVALID). Symmetric to the demote
+#: guard that already lives in Person.clean()/validate_overlay (a payer-with-dependents may neither
+#: be demoted via PATCH nor disabled via DELETE without first re-homing its dependents).
+PAYER_HAS_DEPENDENTS = "PAYER_HAS_DEPENDENTS"
+
 
 def validate_overlay(person):
     """Validate a Person's live payer overlay: same-trip + single-level (acyclic).

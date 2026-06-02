@@ -50,13 +50,19 @@ def serialize_snapshot(obj):
 
     Captures local field VALUES (FKs as ``<name>_id`` ints, others as their stored value),
     skipping reverse relations and m2m — a small, stable before/after snapshot suitable for
-    a ``jsonb`` column. Values are coerced to ``str`` when not natively JSON-friendly so the
-    snapshot round-trips on both sqlite-fast and Postgres.
+    a ``jsonb`` column. Already-JSON-native structures (a ``JSONField`` list/dict — e.g.
+    ``Expense.overlay_snapshot``, a ``[[person_id, payer_id], ...]`` array) are preserved AS-IS so
+    the append-only history keeps them queryable/structured rather than degrading them to a Python
+    repr string (ACCOUNTS-AUDIT-COMMON-3). Genuinely non-JSON values (Decimal, date/datetime, UUID)
+    are coerced to ``str`` so the snapshot round-trips on both sqlite-fast and Postgres jsonb.
     """
     snapshot = {}
     for field in obj._meta.concrete_fields:
         value = getattr(obj, field.attname)
         if value is None or isinstance(value, (str, int, float, bool)):
+            snapshot[field.attname] = value
+        elif isinstance(value, (list, dict)):
+            # Already JSON-native (e.g. overlay_snapshot) — preserve the structure, do not str() it.
             snapshot[field.attname] = value
         else:
             snapshot[field.attname] = str(value)

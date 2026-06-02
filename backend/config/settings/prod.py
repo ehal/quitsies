@@ -12,6 +12,16 @@ DEBUG = False
 SECRET_KEY = env("SECRET_KEY")  # required — fail loudly if missing in prod
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS")
 
+# CONFIG-INFRA-3: fail loud if CSRF_TRUSTED_ORIGINS is unset in prod, mirroring SECRET_KEY /
+# ALLOWED_HOSTS — never silently inherit base.py's dev ``http://localhost:5173`` default, which
+# would 403 ("Origin checking failed") every SPA mutation against the real origin with no
+# diagnostic. A prod deploy MUST list its real SPA origin(s) (scheme included).
+CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS")
+# CORS is unused in the documented single-origin nginx prod topology (the SPA and API share an
+# origin), so it gets a safe EMPTY default rather than inheriting base.py's dev localhost — set it
+# only if a split-origin deploy is ever used.
+CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
+
 # Secure transport / cookies.
 REST_AUTH["JWT_AUTH_SECURE"] = env.bool("JWT_COOKIE_SECURE", default=True)  # noqa: F405
 SECURE_SSL_REDIRECT = env.bool("SECURE_SSL_REDIRECT", default=True)

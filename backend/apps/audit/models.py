@@ -6,11 +6,14 @@ decision), so the actor, the required reason, and precise before/after JSONB sna
 captured per operation.
 
 V1 tamper-evidence is APP-LAYER append-only (T-02-10):
-    * ``save()`` raises ``IntegrityError`` when the row already has a pk — no updates.
-    * ``delete()`` always raises ``IntegrityError`` — no deletes.
-    * :class:`apps.audit.managers.AppendOnlyManager` exposes no bulk-mutation helpers.
-There is no other code path that mutates an audit row. DB-trigger hardening + a
-cryptographic hash chain are DEFERRED to the public-release phase; the row shape already
+    * ``save()`` raises ``IntegrityError`` when the row already has a pk — no instance updates.
+    * ``delete()`` always raises ``IntegrityError`` — no instance deletes.
+    * :class:`apps.audit.managers.AppendOnlyManager` (built on ``AppendOnlyQuerySet``) raises on
+      ``update`` / ``delete`` / ``bulk_update`` too, so the BULK-ORM vectors
+      (``objects.filter(...).update()/.delete()`` and reverse relations like
+      ``trip.audit_entries.all().delete()``) cannot bypass the instance guards (ACCOUNTS-AUDIT-COMMON-1).
+There is no code path (instance or QuerySet) that mutates an audit row. DB-trigger hardening +
+a cryptographic hash chain are DEFERRED to the public-release phase; the row shape already
 reserves a future ``prev_hash`` column (commented below) so that hardening is a
 NON-BREAKING additive migration (Pitfall 9).
 

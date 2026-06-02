@@ -117,12 +117,14 @@ def _exponent_for(trip) -> int:
     explicit exponent, so multi-currency (v2) only needs a per-trip ``minor_units`` here —
     there is NEVER a hardcoded divide-by-100 in the money path (CLAUDE.md / CC-29 / CC-54).
 
-    KNOWN v1 LIMITATION (IN-01): the currency allowlist (``TripSerializer`` /
-    ``TripSetupSerializer``) accepts a few non-2-decimal codes (e.g. JPY = 0 minor units), but v1
-    splits EVERY trip with exponent 2 — v1 is EUR-only in practice and does not yet read
-    ``trip.currency`` here. A non-EUR code is therefore a latent mismatch, NOT a live v1 bug; the
-    v2 multi-currency epoch makes this data-driven (store ``minor_units`` on the Trip and return
-    it here). Do NOT add a hardcoded per-code table here for v1 — that is the v2 seam.
+    v1 SCOPE (IN-01): the currency allowlist (``apps.common.constants.ALLOWED_CURRENCIES``, shared
+    by ``TripSerializer`` / ``TripSetupSerializer``) is deliberately RESTRICTED to 2-minor-unit
+    currencies, so the hardcoded ``exponent = 2`` is exact for EVERY accepted code — there is NO
+    live mismatch and no creatable-but-broken trip (a 0/3-decimal code like JPY/BHD is NOT
+    accepted; see the rationale in ``constants.py``, kept in lockstep with this function). The
+    per-trip ``trip.currency -> minor_units`` read is the v2 multi-currency seam: add it only when
+    a 0/3-decimal code is re-admitted to the allowlist. Do NOT add a hardcoded per-code table here
+    for v1 — that is the v2 seam.
     """
     return 2  # EUR (A6); v2 multi-currency reads trip.currency -> minor_units (IN-01).
 
@@ -176,6 +178,26 @@ def _overlay_from_snapshot(snapshot) -> PayerOverlay:
     ``PayerOverlay.__post_init__`` raises ``OVERLAY_DUPLICATE_PERSON`` on a duplicate person_id.
     """
     return PayerOverlay(settled_by=tuple((pid, payer) for pid, payer in snapshot))
+
+
+def _live_overlay(trip) -> PayerOverlay:
+    """Build a ``PayerOverlay`` from the trip's CURRENT (live) ``Person.settled_by`` config.
+
+    Used to resolve ``Settlement`` payers into the SAME resolved-payer-node key space as the
+    engine's expense charges/payments (the MON-1 fix keys those on ``overlay.resolve(...)``).
+    A settlement carries NO per-expense overlay snapshot, so the live overlay is the correct
+    resolver (EXPENSES-SERVICES-1). New settlements name self-settling payer nodes (the
+    ``SettlementSerializer`` guard rejects a dependent payer), so resolution is identity for
+    them; resolving here also corrects any historical dependent-keyed settlement. Active
+    persons only — a null ``settled_by`` is self-settling and ``resolve`` defaults to identity.
+    """
+    return PayerOverlay(
+        settled_by=tuple(
+            (p.id, p.settled_by_id)
+            for p in trip.persons.all()
+            if p.settled_by_id is not None
+        )
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -303,7 +325,14 @@ def compute_trip_balances(trip) -> dict:
     per_expense_balances: list[dict] = []
     accumulated: dict[int, int] = {}
 
-    for expense in trip.expenses.all():  # ACTIVE only (objects manager)
+    # EXPENSES-SERVICES-4 (N+1): eager-load the category (``supports_alcohol`` is read per
+    # expense in ``_build_expense_input``) and prefetch the three child relations, so the fold
+    # is a CONSTANT number of queries instead of ~4 per active expense. This is the single
+    # hottest read path — every balances GET, and every create/edit/retrieve response, embeds it.
+    active_expenses = trip.expenses.select_related("category").prefetch_related(
+        "participations", "alcohol_lines", "payments"
+    )
+    for expense in active_expenses:  # ACTIVE only (objects manager)
         e = _build_expense_input(expense, exponent)
         overlay = _overlay_from_snapshot(expense.overlay_snapshot)
         bal = dict(compute_expense_breakdown(e, overlay).per_payer_balance)
@@ -311,13 +340,28 @@ def compute_trip_balances(trip) -> dict:
         for payer, amt in bal.items():
             accumulated[payer] = accumulated.get(payer, 0) + amt
 
+    # EXPENSES-SERVICES-1: fold settlements in the SAME resolved-payer-node key space as the
+    # expense charges/payments (which key on ``overlay.resolve(...)`` — the MON-1 fix). A
+    # settlement carries no overlay snapshot, so resolve its payers through the LIVE overlay.
+    # Without this, a settlement naming a DEPENDENT (rather than their payer node) credits the
+    # dependent as a standalone node and never reduces the real debt on the payer node —
+    # inventing a phantom edge and leaving the actual debt unsettled. The serializer guard
+    # rejects new dependent-keyed settlements, so resolution is identity for them; this also
+    # corrects any historical row and is defense-in-depth across all API surfaces.
+    settle_overlay = _live_overlay(trip)
     for s in trip.settlements.all():  # ACTIVE settlements (objects manager)
         amt = to_minor(s.amount, exponent)
+        from_node = settle_overlay.resolve(s.from_payer_id)
+        to_node = settle_overlay.resolve(s.to_payer_id)
         # A2 sign convention (Pitfall 2 — the #1 settlement bug): "from_payer paid to_payer
         # amount" IMPROVES from_payer's net position (owes that much less) and worsens
         # to_payer's. positive balance = is owed, negative = owes. A single-debtor/
-        # single-creditor map nets UNIQUELY (never AMBIGUOUS_MULTI_PAYER_NETTING).
-        settle_map = {s.from_payer_id: +amt, s.to_payer_id: -amt}
+        # single-creditor map nets UNIQUELY (never AMBIGUOUS_MULTI_PAYER_NETTING). Build the
+        # map by ACCUMULATION (not a dict literal) so that two payers resolving to the SAME
+        # node correctly net to a 0 no-op instead of the literal silently dropping a key.
+        settle_map: dict[int, int] = {}
+        settle_map[from_node] = settle_map.get(from_node, 0) + amt
+        settle_map[to_node] = settle_map.get(to_node, 0) - amt
         per_expense_balances.append(settle_map)
         for payer, a in settle_map.items():
             accumulated[payer] = accumulated.get(payer, 0) + a
@@ -381,7 +425,11 @@ def compute_trip_reports(trip) -> dict:
     # category row so ``expense.category.name`` costs no extra query (CR-02: kills the per-expense
     # N+1), and materializing the queryset ONCE (a single ``for`` over the evaluated list) feeds
     # BOTH aggregations from the same fetch instead of two full table scans (WR-05).
-    all_expenses = list(trip.expenses.select_related("category").all())
+    all_expenses = list(
+        trip.expenses.select_related("category").prefetch_related(
+            "participations", "alcohol_lines", "payments"
+        )
+    )
 
     # --- by_category: sum stored Decimal totals per category (no minor-unit round-trip). ---
     category_totals: dict[int, Decimal] = {}
@@ -729,26 +777,34 @@ def restore_expense(*, expense, actor, reason):
     ``DomainValidationError(NOT_DISABLED)`` (guarded no-op). Otherwise, inside one atomic txn,
     flips ``status`` back to active and writes the accountable enable audit (non-blank reason
     required). Returns the restored expense.
+
+    CONCURRENCY (WR-05, parity with ``disable_expense``): the check-then-act guard re-reads the
+    row ``all_objects.select_for_update()`` INSIDE the atomic block, so two concurrent restores
+    cannot both pass the ``status == DISABLED`` guard and write a duplicate ``enable`` audit row
+    (the loser re-reads ACTIVE -> ``NOT_DISABLED`` 409). A no-op lock on sqlite-fast; correct on
+    the Postgres target. The re-read uses ``all_objects`` because a disabled row is invisible to
+    the default manager; membership scoping was already enforced by the view's lookup.
     """
-    if expense.status != expense.Status.DISABLED:
+    locked = Expense.all_objects.select_for_update().get(pk=expense.pk)
+    if locked.status != locked.Status.DISABLED:
         raise DomainValidationError(
             NOT_DISABLED,
             "only a disabled expense can be restored.",
         )
-    before = serialize_snapshot(expense)
-    expense.status = expense.Status.ACTIVE
-    expense.save(update_fields=["status"])
-    after = serialize_snapshot(expense)
+    before = serialize_snapshot(locked)
+    locked.status = locked.Status.ACTIVE
+    locked.save(update_fields=["status"])
+    after = serialize_snapshot(locked)
     write_audit(
-        trip=expense.trip,
+        trip=locked.trip,
         actor=actor,
         action="enable",
-        target=expense,
+        target=locked,
         before=before,
         after=after,
         reason=reason,
     )
-    return expense
+    return locked
 
 
 # --------------------------------------------------------------------------- #
@@ -828,26 +884,32 @@ def restore_settlement(*, settlement, actor, reason):
     ``DomainValidationError(NOT_DISABLED)`` (guarded no-op). Otherwise, inside one atomic txn,
     flips ``status`` back to active and writes the accountable enable audit (non-blank reason
     required). Returns the restored settlement.
+
+    CONCURRENCY (WR-05, parity with ``disable_settlement``): the check-then-act guard re-reads
+    the row ``all_objects.select_for_update()`` INSIDE the atomic block so two concurrent restores
+    cannot both pass the guard and write a duplicate ``enable`` audit (the loser re-reads ACTIVE
+    -> ``NOT_DISABLED`` 409). A no-op lock on sqlite-fast; correct on the Postgres target.
     """
-    if settlement.status != settlement.Status.DISABLED:
+    locked = Settlement.all_objects.select_for_update().get(pk=settlement.pk)
+    if locked.status != locked.Status.DISABLED:
         raise DomainValidationError(
             NOT_DISABLED,
             "only a disabled settlement can be restored.",
         )
-    before = serialize_snapshot(settlement)
-    settlement.status = settlement.Status.ACTIVE
-    settlement.save(update_fields=["status"])
-    after = serialize_snapshot(settlement)
+    before = serialize_snapshot(locked)
+    locked.status = locked.Status.ACTIVE
+    locked.save(update_fields=["status"])
+    after = serialize_snapshot(locked)
     write_audit(
-        trip=settlement.trip,
+        trip=locked.trip,
         actor=actor,
         action="enable",
-        target=settlement,
+        target=locked,
         before=before,
         after=after,
         reason=reason,
     )
-    return settlement
+    return locked
 
 
 # --------------------------------------------------------------------------- #
@@ -942,7 +1004,6 @@ def sanitize_image(uploaded_file):
     return out.getvalue(), save_format
 
 
-@transaction.atomic
 def attach_receipt(*, expense, actor, uploaded_file):
     """Persist a sanitized receipt + a create audit, atomically (mirrors ``create_settlement``).
 
@@ -953,16 +1014,16 @@ def attach_receipt(*, expense, actor, uploaded_file):
     Writes an append-only ``action="create"`` audit (create is not an accountable action — empty
     reason, exactly like ``create_settlement``). Returns the persisted ``ReceiptPhoto``.
 
-    ATOMICITY — DB *and* the stored file (CR-01): ``ReceiptPhoto.objects.create(file=...)`` has TWO
-    side effects — the storage backend writes the bytes to disk, AND the DB row is inserted — but a
-    filesystem write is NOT part of the DB transaction. If anything after the byte-write raises
-    inside this atomic block (``write_audit`` IntegrityError, a dropped connection between INSERT
-    and COMMIT, or any future code appended here), Django rolls back the DB row while the bytes
-    remain on disk — an ORPHANED file with no DB reference and no audit trail (a silent disk leak on
-    the v1 FileSystemStorage backend; tamper-evidence regression). So we capture the storage key the
-    moment the file is written and, on ANY post-write exception, ``storage.delete`` the orphan before
-    re-raising — the rollback then leaves NEITHER a row NOR a file. The success path is unchanged:
-    the file and row commit together exactly as before.
+    ATOMICITY — DB *and* the stored file (CR-01 / EXPENSES-SERVICES-5): ``ReceiptPhoto.objects.create(file=...)``
+    has TWO side effects — the storage backend writes the bytes to disk, AND the DB row is inserted —
+    but a filesystem write is NOT part of the DB transaction. The DB write + audit run inside an
+    EXPLICIT ``with transaction.atomic()`` that is itself wrapped by the outer ``try`` — so the
+    block's COMMIT (Django runs it on ``with`` exit) is also inside the guarded region. If ANYTHING
+    raises — ``write_audit`` IntegrityError, the row INSERT, OR a commit-time failure (a dropped
+    connection between INSERT and COMMIT, a deferred-constraint error) — the DB row + audit roll
+    back AND the captured storage key is ``storage.delete``-d before re-raising, so the failure
+    leaves NEITHER a row NOR a file (closing the commit-time orphan window the old decorator-only
+    structure left open). The success path is unchanged: the file and row commit together.
 
     Raises:
         DomainValidationError: from ``sanitize_image`` (``RECEIPT_*`` -> 400) on a bad upload.
@@ -975,31 +1036,40 @@ def attach_receipt(*, expense, actor, uploaded_file):
     ext = fmt.lower()  # jpeg / png / webp
     content = ContentFile(clean_bytes, name=f"receipt.{ext}")
 
-    # This single call writes the bytes to storage AND inserts the row. Capture the FINAL storage
-    # key (``upload_to`` + the storage's ``get_valid_name`` finalize it) so we can delete the file
-    # if anything below rolls the transaction back (CR-01 — the filesystem does not roll back).
-    receipt = ReceiptPhoto.objects.create(expense=expense, uploaded_by=actor, file=content)
-    stored_name = receipt.file.name
-
+    receipt = None
+    stored_name = None
     try:
-        # Append-only create audit (create is not accountable — no reason, like create_settlement).
-        write_audit(
-            trip=expense.trip,
-            actor=actor,
-            action="create",
-            target=receipt,
-            before=None,
-            after=serialize_snapshot(receipt),
-            reason="",
-        )
+        # The DB row + audit (and therefore the COMMIT, on ``with`` exit) all live inside this
+        # atomic block, which is enclosed by the outer try — so a commit-time failure is caught.
+        with transaction.atomic():
+            # This single call writes the bytes to storage AND inserts the row. Capture the FINAL
+            # storage key (``upload_to`` + the storage's ``get_valid_name`` finalize it) so we can
+            # delete the file if anything below rolls the transaction back (the filesystem does
+            # not roll back with the DB).
+            receipt = ReceiptPhoto.objects.create(
+                expense=expense, uploaded_by=actor, file=content
+            )
+            stored_name = receipt.file.name
+            # Append-only create audit (create is not accountable — no reason, like create_settlement).
+            write_audit(
+                trip=expense.trip,
+                actor=actor,
+                action="create",
+                target=receipt,
+                before=None,
+                after=serialize_snapshot(receipt),
+                reason="",
+            )
+        return receipt
     except Exception:
-        # The DB row + audit roll back with the atomic block, but the written bytes would survive
-        # as an orphan (CR-01). Delete the just-written file before re-raising so the failure leaves
-        # NOTHING behind. ``storage.delete`` is idempotent (a no-op if the name is already gone).
-        receipt.file.storage.delete(stored_name)
+        # On ANY failure (including a commit-time error raised on ``with`` exit) the DB row + audit
+        # roll back, but the written bytes would survive as an orphan (CR-01). Delete the just-
+        # written file before re-raising so the failure leaves NOTHING behind. ``stored_name`` is
+        # only set once the file was actually written, so a pre-write failure has nothing to clean.
+        # ``storage.delete`` is idempotent (a no-op if the name is already gone).
+        if stored_name and receipt is not None:
+            receipt.file.storage.delete(stored_name)
         raise
-
-    return receipt
 
 
 @transaction.atomic
@@ -1223,6 +1293,17 @@ def _idempotency_replay(trip, idempotency_key, payload_hash):
         raise DomainValidationError(
             IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
             "this Idempotency-Key was already used for a different request payload.",
+        )
+    # EXPENSES-SERVICES-3: ``select_related("expense")`` bypasses the ACTIVE-only manager, so the
+    # linked expense is loaded even when it has since been SOFT-DELETED. Echoing that tombstone as
+    # a 200 would tell the client "your re-submit succeeded" while the expense contributes nothing
+    # to the ledger. Surface a 409 instead (same code/handler path as a payload mismatch): the key
+    # now maps to a deleted expense and must be rotated to re-create it.
+    if existing.expense.status == existing.expense.Status.DISABLED:
+        raise DomainValidationError(
+            IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+            "this Idempotency-Key maps to an expense that has since been deleted; "
+            "use a new key to re-create it.",
         )
     return _serialize_expense_result(existing.expense)
 

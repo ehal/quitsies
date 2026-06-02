@@ -22,10 +22,12 @@ from rest_framework.response import Response
 from apps.audit.services import disable
 from apps.common.mixins import TripScopedQuerysetMixin
 from apps.common.permissions import IsTripMember
+from apps.common.queryparams import coerce_trip_pk_or_404, parse_optional_trip_filter
+from domain.errors import DomainValidationError
 
 from .models import Person, Trip
 from .serializers import PersonSerializer, TripSerializer
-from .services import create_trip
+from .services import PAYER_HAS_DEPENDENTS, create_trip
 
 
 class _SoftDeleteDestroyMixin:
@@ -110,7 +112,9 @@ class PersonViewSet(_SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.M
         (retrieve/update/destroy/restore), so it is a no-op there.
         """
         qs = super().get_queryset()
-        trip_id = self.request.query_params.get("trip")
+        # A non-integer ?trip= is a clean 400 (parse_optional_trip_filter), never a 500 from
+        # filter(trip_id="abc"); a missing/empty value leaves the membership scope unchanged (TRIPS-2).
+        trip_id = parse_optional_trip_filter(self.request.query_params.get("trip"))
         if trip_id is not None:
             qs = qs.filter(trip_id=trip_id)
         return qs
@@ -125,7 +129,9 @@ class PersonViewSet(_SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.M
         ``get_serializer_context`` and ``perform_create`` both needing it.
         """
         if not hasattr(self, "_scoped_trip_cache"):
-            trip_id = self.request.data.get("trip")
+            # Missing/malformed ``trip`` -> 404 (TRIPS-2): coerce_trip_pk_or_404 raises Http404 on
+            # None/''/non-int, so a non-numeric ``trip`` no longer 500s in get_object_or_404(pk=...).
+            trip_id = coerce_trip_pk_or_404(self.request.data.get("trip"))
             self._scoped_trip_cache = get_object_or_404(
                 Trip.objects.filter(memberships__user=self.request.user).distinct(),
                 pk=trip_id,
@@ -144,3 +150,23 @@ class PersonViewSet(_SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.M
     def perform_create(self, serializer):
         # trip is read-only in the serializer; bind the membership-checked trip server-side.
         serializer.save(trip=self._scoped_trip())
+
+    def perform_destroy(self, instance):
+        """Refuse to disable a payer that still has ACTIVE dependents (TRIPS-1).
+
+        ``validate_overlay``/``Person.clean`` already block *demoting* a payer-with-dependents on
+        the PATCH path; this is the symmetric DELETE guard. Disabling such a payer would leave its
+        active dependents pointing at a now-disabled, roster-invisible payer node that the ledger
+        still rolls charges onto — money attributed to a person the UI/balances/reports can no
+        longer name, breaking the core "who owes whom" guarantee. Re-home or self-settle each
+        dependent first. ``dependents`` is the ACTIVE-only reverse manager (tombstones excluded).
+        The ``DomainValidationError`` maps to a clean 400 via the global handler (same contract as
+        ``OVERLAY_INVALID``); only then do we delegate to the audited soft-delete.
+        """
+        if instance.dependents.exists():
+            raise DomainValidationError(
+                PAYER_HAS_DEPENDENTS,
+                "Cannot disable a payer that still has dependents; "
+                "re-home or self-settle each dependent first.",
+            )
+        super().perform_destroy(instance)

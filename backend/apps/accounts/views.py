@@ -16,9 +16,12 @@ cookie is set even on a 401 (an expired-access cold start), which is exactly wha
 refresh-aware bootstrap needs so its subsequent ``POST /auth/token/refresh/`` carries a CSRF token.
 """
 
-from dj_rest_auth.views import UserDetailsView
+from dj_rest_auth.jwt_auth import get_refresh_view
+from dj_rest_auth.registration.views import RegisterView
+from dj_rest_auth.views import LoginView, UserDetailsView
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
+from rest_framework.throttling import ScopedRateThrottle
 
 
 @method_decorator(ensure_csrf_cookie, name="dispatch")
@@ -30,3 +33,33 @@ class CsrfSeedingUserDetailsView(UserDetailsView):
     the CSRF-cookie seed. ``get_token`` runs in ``dispatch`` before auth, so the cookie is set on
     both the authenticated 200 and the unauthenticated 401.
     """
+
+
+# --------------------------------------------------------------------------- #
+# Rate-limited auth views (CONFIG-INFRA-1).
+# --------------------------------------------------------------------------- #
+# Thin subclasses of the proven dj-rest-auth library views that add a ScopedRateThrottle so the
+# brute-force / credential-stuffing / registration-abuse surface is bounded. Behaviour is
+# otherwise identical (same serializers/auth); only the throttle is added. The scope names map to
+# REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] (login / register / refresh) in settings. Routed BEFORE
+# the wholesale dj-rest-auth includes in urls.py so they win URL resolution (no name= so the
+# library's canonical url names stay unique — same pattern as CsrfSeedingUserDetailsView).
+class ThrottledLoginView(LoginView):
+    """``POST /api/auth/login/`` with a tight per-IP throttle (online password-guessing defense)."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
+
+
+class ThrottledRegisterView(RegisterView):
+    """``POST /api/auth/registration/`` with a per-IP throttle (account-creation-abuse defense)."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "register"
+
+
+class ThrottledTokenRefreshView(get_refresh_view()):
+    """``POST /api/auth/token/refresh/`` with a per-IP throttle (refresh-hammering backstop)."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "refresh"
