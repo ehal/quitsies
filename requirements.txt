@@ -4,6 +4,11 @@
 # Pinned so they resolve identically on local Python 3.11.9 and the 3.13-slim image.
 Django~=5.2
 djangorestframework~=3.16
+# psycopg[binary] bundles its own libpq/libssl (statically linked). Vendor + this project's
+# RESEARCH note prefer psycopg[c] (or system libpq) IN THE PROD IMAGE so it builds against the
+# OS-patched libpq (docker/Dockerfile already installs libpq5). DEFERRED prod-image hardening
+# (CONFIG-INFRA-4): switch to psycopg[c] via a build stage (gcc + libpq-dev) when the public VPS
+# deploy lands; the binary wheel is the accepted v1 tradeoff for the local-Docker/tunnel scope.
 psycopg[binary]~=3.3
 dj-rest-auth~=7.2
 djangorestframework-simplejwt~=5.5

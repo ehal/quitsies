@@ -31,10 +31,22 @@ COPY backend/ /app/backend/
 COPY docker/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
 
+# Drop root (CONFIG-INFRA-2): a code-exec/path-traversal bug in the app (it accepts + serves
+# user-uploaded receipt bytes) should not run with full container privileges. Create an
+# unprivileged uid and own the two writable trees — STATIC_ROOT (collectstatic writes it on
+# start) and MEDIA_ROOT (receipt uploads + the compose named volume). Pre-creating + chowning
+# /app/backend/media lets Docker propagate appuser ownership to the EMPTY named volume on first
+# mount, so collectstatic and receipt writes succeed as the non-root user.
+RUN useradd -r -u 10001 -d /app appuser \
+    && mkdir -p /app/backend/media/receipts /app/backend/staticfiles \
+    && chown -R appuser:appuser /app
+
 # Run from the Django project root so manage.py / config.wsgi resolve; domain/ is one level
 # up on PYTHONPATH.
 WORKDIR /app/backend
 ENV PYTHONPATH=/app
+
+USER appuser
 
 EXPOSE 8000
 
