@@ -23,6 +23,7 @@ from domain.errors import (
     ALCOHOL_REQUIRES_DRINKER,
     AMBIGUOUS_MULTI_PAYER_NETTING,
     FOOD_REQUIRES_EATER,
+    IDEAL_SHARES_MISMATCH,
     NEGATIVE_TOTAL,
     NO_PARTICIPANTS,
     OVERLAY_DUPLICATE_PERSON,
@@ -68,6 +69,7 @@ __all__ = [
     "PAYMENT_AMOUNT_NOT_POSITIVE",
     "NO_PARTICIPANTS",
     "FOOD_REQUIRES_EATER",
+    "IDEAL_SHARES_MISMATCH",
     # Money primitives (Wave 1): the canonical allocator + scale-agnostic conversion
     "apply_rounding",
     "to_minor",
