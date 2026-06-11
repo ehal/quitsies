@@ -64,6 +64,9 @@ class AuditLogEntry(models.Model):
         indexes = [
             models.Index(fields=["trip"], name="idx_audit_trip"),
             models.Index(fields=["target_type", "target_id"], name="idx_audit_target"),
+            # SCALE-AUDIT-INDEX: enables time-range audit queries (created_at__gte=...) without a
+            # full scan as the append-only log grows. No behavior change.
+            models.Index(fields=["created_at"], name="idx_audit_created_at"),
         ]
         ordering = ["created_at", "id"]
 

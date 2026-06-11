@@ -5,12 +5,19 @@ be provided via the environment (T-02-01); there is no insecure default in prod.
 """
 
 from .base import *  # noqa: F401,F403
-from .base import env
+from .base import DATABASES, env
 
 DEBUG = False
 
 SECRET_KEY = env("SECRET_KEY")  # required — fail loudly if missing in prod
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS")
+
+# SCALE-CONN-MAX-AGE: persistent DB connections. Django's default CONN_MAX_AGE is 0 (a fresh connect
+# per request — base.py builds DATABASES via env.db() with no CONN_MAX_AGE, so it inherits that 0).
+# 60s reuse cuts per-request connect overhead under load while staying well under typical Postgres
+# idle timeouts. Env-overridable: a deploy fronted by a connection pooler (pgbouncer transaction
+# mode, which multiplexes per-statement) should set CONN_MAX_AGE=0 so Django does not pin a backend.
+DATABASES["default"]["CONN_MAX_AGE"] = env.int("CONN_MAX_AGE", default=60)
 
 # CONFIG-INFRA-3: fail loud if CSRF_TRUSTED_ORIGINS is unset in prod, mirroring SECRET_KEY /
 # ALLOWED_HOSTS — never silently inherit base.py's dev ``http://localhost:5173`` default, which
