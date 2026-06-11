@@ -64,7 +64,11 @@ def test_member_sees_own_trip(api_client):
 
     list_resp = api_client.get("/api/trips/")
     assert list_resp.status_code == 200
-    ids = [row["id"] for row in list_resp.json()]
+    # SCALE-PAGINATION: the list is now a {next,previous,results} envelope, not a bare array. The
+    # explicit `results` key assertion is the regression guard — a revert to a bare array fails here.
+    body = list_resp.json()
+    assert "results" in body
+    ids = [row["id"] for row in body["results"]]
     assert trip.id in ids
 
     detail_resp = api_client.get(f"/api/trips/{trip.id}/")
@@ -103,10 +107,11 @@ def test_nonmember_cannot_access_trip(api_client):
 
     api_client.force_authenticate(user=user_b)
 
-    # LIST: B sees none of A's trips (no leak).
+    # LIST: B sees none of A's trips (no leak). The paginated envelope's results is empty — the
+    # membership scope is applied BEFORE pagination, so the page never leaks another user's rows.
     list_resp = api_client.get("/api/trips/")
     assert list_resp.status_code == 200
-    assert list_resp.json() == []
+    assert list_resp.json()["results"] == []
 
     # DETAIL: A's trip is not in B's scoped queryset -> EXACTLY 404 (never a 200 leak).
     # Asserting exactly 404 (not "in (403, 404)") proves the queryset scoping is the gate:
@@ -130,7 +135,7 @@ def test_nonmember_cannot_access_persons(api_client):
 
     list_resp = api_client.get("/api/persons/")
     assert list_resp.status_code == 200
-    assert list_resp.json() == []
+    assert list_resp.json()["results"] == []
 
     detail_resp = api_client.get(f"/api/persons/{person_a.id}/")
     assert detail_resp.status_code == 404
@@ -144,7 +149,10 @@ def test_member_sees_own_persons(api_client):
 
     list_resp = api_client.get("/api/persons/")
     assert list_resp.status_code == 200
-    assert person.id in [row["id"] for row in list_resp.json()]
+    # Envelope-shape proof (regression guard) + the positive membership assertion.
+    body = list_resp.json()
+    assert "results" in body
+    assert person.id in [row["id"] for row in body["results"]]
 
     detail_resp = api_client.get(f"/api/persons/{person.id}/")
     assert detail_resp.status_code == 200

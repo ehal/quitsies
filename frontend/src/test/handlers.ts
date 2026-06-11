@@ -48,8 +48,13 @@ export const handlers = [
   http.get("*/api/trips/:id/balances/", () => HttpResponse.json(greek.balances)),
   http.get("*/api/trips/:id/reports/", () => HttpResponse.json(greek.reports)),
   http.get("*/api/trips/:id/", () => HttpResponse.json(greek.trip)),
-  http.get("*/api/trips/", () => HttpResponse.json([greek.trip])),
-  http.get("*/api/persons/", () => HttpResponse.json(greek.persons)),
+  // SCALE-PAGINATION: /trips/ and /persons/ now return the {next,previous,results} page envelope.
+  http.get("*/api/trips/", () =>
+    HttpResponse.json({ next: null, previous: null, results: [greek.trip] }),
+  ),
+  http.get("*/api/persons/", () =>
+    HttpResponse.json({ next: null, previous: null, results: greek.persons }),
+  ),
   // GET /api/categories/?trip= — a PLAIN array (not paginated); the real per-trip category list (06-03).
   http.get("*/api/categories/", () => HttpResponse.json(greek.categories)),
 

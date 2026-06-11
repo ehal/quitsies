@@ -48,7 +48,12 @@ function renderTrips() {
 describe("TripsPage — empty (first run)", () => {
   it("renders the empty state + «Создать поездку» CTA and navigates to /trips/new", async () => {
     const user = userEvent.setup();
-    server.use(http.get("*/api/trips/", () => HttpResponse.json([])));
+    // SCALE-PAGINATION: /api/trips/ returns the {next,previous,results} envelope (empty page).
+    server.use(
+      http.get("*/api/trips/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
 
     renderTrips();
 
@@ -68,7 +73,11 @@ describe("TripsPage — empty (first run)", () => {
 
 describe("TripsPage — populated list", () => {
   it("renders each trip name as a link to /trips/:id (normal state, not empty)", async () => {
-    server.use(http.get("*/api/trips/", () => HttpResponse.json([greek.trip])));
+    server.use(
+      http.get("*/api/trips/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [greek.trip] }),
+      ),
+    );
 
     renderTrips();
 
@@ -83,7 +92,11 @@ describe("TripsPage — populated list", () => {
   });
 
   it("does NOT fabricate a money/net-position chip on a card (no backend field)", async () => {
-    server.use(http.get("*/api/trips/", () => HttpResponse.json([greek.trip])));
+    server.use(
+      http.get("*/api/trips/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [greek.trip] }),
+      ),
+    );
 
     renderTrips();
 

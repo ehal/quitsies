@@ -26,6 +26,7 @@ from apps.common.queryparams import coerce_trip_pk_or_404, parse_optional_trip_f
 from domain.errors import DomainValidationError
 
 from .models import Person, Trip
+from .pagination import TripListPagination
 from .serializers import PersonSerializer, TripSerializer
 from .services import PAYER_HAS_DEPENDENTS, create_trip
 
@@ -65,10 +66,13 @@ class TripViewSet(_SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.Mod
     without membership of their own trip.
     """
 
-    queryset = Trip.objects.all()
+    # Deterministic default ordering so page boundaries are stable across requests (the membership
+    # scope is applied on top by TripScopedQuerysetMixin.get_queryset).
+    queryset = Trip.objects.all().order_by("id")
     serializer_class = TripSerializer
     trip_lookup = "memberships__user"
     permission_classes = [IsAuthenticated, IsTripMember]
+    pagination_class = TripListPagination  # {next,previous,results} envelope (page_size 50)
 
     def perform_create(self, serializer):
         trip = create_trip(
@@ -96,10 +100,13 @@ class PersonViewSet(_SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.M
     so the overlay guard (CR-01) validates ``settled_by`` against the correct trip on create.
     """
 
-    queryset = Person.objects.all()
+    # Deterministic default ordering so page boundaries are stable; get_queryset() below layers the
+    # membership scope + the additive ?trip= narrowing on top (order_by survives a later .filter()).
+    queryset = Person.objects.all().order_by("id")
     serializer_class = PersonSerializer
     trip_lookup = "trip__memberships__user"
     permission_classes = [IsAuthenticated, IsTripMember]
+    pagination_class = TripListPagination  # {next,previous,results} envelope (page_size 50)
 
     def get_queryset(self):
         """Membership scope (IDOR guard) + an ADDITIVE ``?trip=`` narrowing (mirrors CategoryViewSet).

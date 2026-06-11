@@ -360,6 +360,8 @@ def test_person_list_trip_filter_isolates_to_requested_trip(api_client):
 
     resp = api_client.get(f"/api/persons/?trip={trip_a.id}")
     assert resp.status_code == 200, resp.content
-    ids = {row["id"] for row in resp.json()}
+    # SCALE-PAGINATION: persons list is now a {next,previous,results} envelope — the ?trip= narrowing
+    # is applied to the membership-scoped queryset BEFORE pagination, so the page holds only A's rows.
+    ids = {row["id"] for row in resp.json()["results"]}
     assert a_person.id in ids
     assert b_person.id not in ids
