@@ -226,17 +226,21 @@ Architecture not yet mapped. Follow existing patterns found in the codebase.
 No project skills found. Add skills to any of: `.claude/skills/`, `.agents/skills/`, `.cursor/skills/`, `.github/skills/`, or `.codex/skills/` with a `SKILL.md` index file.
 <!-- GSD:skills-end -->
 
-<!-- GSD:workflow-start source:GSD defaults -->
-## GSD Workflow Enforcement
+<!-- GSD:workflow-start source:user policy 2026-06-11 -->
+## GSD Workflow Policy (opt-in only)
 
-Before using Edit, Write, or other file-changing tools, start work through a GSD command so planning artifacts and execution context stay in sync.
+GSD workflows run ONLY when the user explicitly asks for them (types a `/gsd-*` command or
+says to use GSD). Never self-start a GSD workflow — **including autonomous/unattended runs**:
+work directly unless the user's instructions for that run explicitly request GSD.
 
-Use these entry points:
-- `/gsd-quick` for small fixes, doc updates, and ad-hoc tasks
-- `/gsd-debug` for investigation and bug fixing
-- `/gsd-execute-phase` for planned phase work
+Baseline discipline applies to ALL work, with or without GSD:
+- Atomic commits per logical change, clear English commit messages.
+- Run the relevant test suites (backend `python -m pytest`, frontend `npm run test`) and the
+  import-linter purity gate before each commit that touches code.
+- Significant decisions/fixes still get recorded in docs (see `docs/ROADMAP-PROCESS.md`).
 
-Do not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.
+When the user DOES start GSD work (e.g. `/gsd-new-milestone`, `/gsd-execute-phase`), follow
+the full GSD contour as designed.
 <!-- GSD:workflow-end -->
 
 
