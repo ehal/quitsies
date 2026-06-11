@@ -8,7 +8,7 @@
 // (e.g. the AppShell rail foot: accountName/accountEmail). retry:false so a 401 fails fast to the
 // redirect rather than thrashing the endpoint (the axios client never refreshes an /auth/* call).
 
-import { createContext, useContext } from "react";
+import { createContext, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 
@@ -39,11 +39,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     retry: false,
   });
 
-  return (
-    <SessionContext.Provider value={{ user: data ?? null, isLoading }}>
-      {children}
-    </SessionContext.Provider>
-  );
+  // PERF-SESSION-MEMO: memoize the context value on [data, isLoading] so a provider re-render for
+  // an unrelated reason does not hand every useSession() consumer a fresh object literal (which
+  // would force them all to re-render). Purely fewer re-renders — no behavior change.
+  const value = useMemo<SessionValue>(() => ({ user: data ?? null, isLoading }), [data, isLoading]);
+
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
 /** Read the current session (user + loading). Throws if used outside a SessionProvider. */

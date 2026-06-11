@@ -17,34 +17,68 @@
 //        reports                   → ReportsPage
 //        settle                    → SettlePage           (Sheet overlaid on balances)
 //
-// 05-12 wiring: every wave-5 screen (built in 05-06..05-11) is now imported and mounted in place of
-// the wave-5 PLACEHOLDER stubs from 05-05. The whole app is therefore in the module graph — a
-// production `npm run build` exercises every screen. The `/trips/:tripId/*` subtree mounts under the
-// real ActiveTripProvider layout so each screen's `useActiveTrip()` resolves. The balances edge →
-// settle hand-off carries router `state` `{from,to,amt}` (real payer ids + amount string) — the
-// SettlePage route lives under the SAME ActiveTripProvider so that state survives the navigation.
+// 05-12 wiring: every wave-5 screen (built in 05-06..05-11) is mounted in place of the wave-5
+// PLACEHOLDER stubs from 05-05.
+//
+// PERF-CODE-SPLIT: the 9 screens are now loaded via React.lazy behind a Suspense boundary, so each
+// screen ships as its own chunk fetched on first navigation (smaller initial bundle). The build-smoke
+// guarantee is PRESERVED: Vite still builds every screen chunk at `npm run build` because every screen
+// stays in the module graph (the lazy import() keeps the reference) — a production build therefore
+// still exercises (compiles + emits a chunk for) every screen, it just no longer eagerly bundles them
+// into the entry. The `/trips/:tripId/*` subtree mounts under the real ActiveTripProvider layout so
+// each screen's `useActiveTrip()` resolves. The balances edge → settle hand-off carries router `state`
+// `{from,to,amt}` (real payer ids + amount string) — the SettlePage route lives under the SAME
+// ActiveTripProvider so that state survives the navigation.
 
+import { Suspense, lazy } from "react";
+import type { ReactNode } from "react";
 import { createBrowserRouter, Navigate, Outlet, useParams } from "react-router-dom";
 
 import { ProtectedRoute } from "./ProtectedRoute";
 import { ActiveTripProvider } from "./ActiveTripProvider";
 
-// ── Screens (the real wave-5..7 components — placeholders are gone) ───────────
-import { AuthPage } from "../features/auth/AuthPage";
-import { TripsPage } from "../features/trips/TripsPage";
-import { CreateTripPage } from "../features/create-trip/CreateTripPage";
-import { BalancesPage } from "../features/balances/BalancesPage";
-import { AddExpensePage } from "../features/add-expense/AddExpensePage";
-import { ExpenseDetailPage } from "../features/expense-detail/ExpenseDetailPage";
-import { HistoryPage } from "../features/history/HistoryPage";
-import { ReportsPage } from "../features/reports/ReportsPage";
-import { SettlePage } from "../features/settle/SettlePage";
+// ── Screens (the real wave-5..7 components) — code-split via React.lazy ───────
+// Each screen is a NAMED export, so map module.<Name> to the default the lazy() loader expects.
+const AuthPage = lazy(() => import("../features/auth/AuthPage").then((m) => ({ default: m.AuthPage })));
+const TripsPage = lazy(() => import("../features/trips/TripsPage").then((m) => ({ default: m.TripsPage })));
+const CreateTripPage = lazy(() =>
+  import("../features/create-trip/CreateTripPage").then((m) => ({ default: m.CreateTripPage })),
+);
+const BalancesPage = lazy(() =>
+  import("../features/balances/BalancesPage").then((m) => ({ default: m.BalancesPage })),
+);
+const AddExpensePage = lazy(() =>
+  import("../features/add-expense/AddExpensePage").then((m) => ({ default: m.AddExpensePage })),
+);
+const ExpenseDetailPage = lazy(() =>
+  import("../features/expense-detail/ExpenseDetailPage").then((m) => ({ default: m.ExpenseDetailPage })),
+);
+const HistoryPage = lazy(() =>
+  import("../features/history/HistoryPage").then((m) => ({ default: m.HistoryPage })),
+);
+const ReportsPage = lazy(() =>
+  import("../features/reports/ReportsPage").then((m) => ({ default: m.ReportsPage })),
+);
+const SettlePage = lazy(() => import("../features/settle/SettlePage").then((m) => ({ default: m.SettlePage })));
+
+/**
+ * Suspense fallback for a lazy chunk that is still loading. A minimal polite live-region (the
+ * Skeleton bar primitive is aria-hidden, so it would announce nothing); each screen renders its own
+ * richer loading/skeleton state once its chunk resolves and its data query runs.
+ */
+const chunkFallback = <div role="status" aria-live="polite" />;
+
+/** Wrap a route element in the shared Suspense boundary so its lazy chunk shows a fallback. */
+function withSuspense(node: ReactNode): ReactNode {
+  return <Suspense fallback={chunkFallback}>{node}</Suspense>;
+}
 
 /**
  * Trip-context layout: mounts the ActiveTripProvider (trip/currency/minorUnits/payerNodes) for the
- * whole /trips/:tripId subtree, then renders the matched child screen via <Outlet/>. The real
- * AppShell chrome is composed by each screen (it needs the per-screen `active` nav + page-head),
- * so the layout supplies CONTEXT, not chrome — keeping the active-nav contract per-screen.
+ * whole /trips/:tripId subtree, then renders the matched child screen via <Outlet/> inside a single
+ * Suspense boundary (covers every lazy child screen in the subtree). The real AppShell chrome is
+ * composed by each screen (it needs the per-screen `active` nav + page-head), so the layout supplies
+ * CONTEXT, not chrome — keeping the active-nav contract per-screen.
  */
 function TripLayout() {
   const { tripId } = useParams<{ tripId: string }>();
@@ -59,7 +93,9 @@ function TripLayout() {
   }
   return (
     <ActiveTripProvider>
-      <Outlet />
+      <Suspense fallback={chunkFallback}>
+        <Outlet />
+      </Suspense>
     </ActiveTripProvider>
   );
 }
@@ -68,8 +104,9 @@ function TripLayout() {
 export const routes = [
   // ── PUBLIC (shell-free) ─────────────────────────────────────────────────────
   // login ⇄ register: ONE page (AuthPage); the path selects the mode (shell-free).
-  { path: "/login", element: <AuthPage /> },
-  { path: "/register", element: <AuthPage /> },
+  // Each public screen is lazy, so it carries its own Suspense boundary (no shared parent layout).
+  { path: "/login", element: withSuspense(<AuthPage />) },
+  { path: "/register", element: withSuspense(<AuthPage />) },
 
   // ── PROTECTED ────────────────────────────────────────────────────────────────
   {
@@ -78,9 +115,10 @@ export const routes = [
       // Root → the trip list.
       { path: "/", element: <Navigate to="/trips" replace /> },
 
-      // Trip list + create (rootless / form-back shells; no active trip context).
-      { path: "/trips", element: <TripsPage /> },
-      { path: "/trips/new", element: <CreateTripPage /> },
+      // Trip list + create (rootless / form-back shells; no active trip context). These two sit
+      // OUTSIDE the TripLayout Suspense boundary, so each wraps itself.
+      { path: "/trips", element: withSuspense(<TripsPage />) },
+      { path: "/trips/new", element: withSuspense(<CreateTripPage />) },
 
       // Trip-context subtree — ActiveTripProvider wraps every screen here.
       {

@@ -45,10 +45,12 @@ describe("routes.tsx — 05-12 wiring smoke", () => {
 
     // AuthPage is the ONE shell-free screen — its brand panel headline renders, and the login
     // heading «С возвращением» (path selects login mode). No AppShell page-head «Балансы».
+    // PERF-CODE-SPLIT: AuthPage is now lazy, so both headings resolve asynchronously through
+    // Suspense — await BOTH (a synchronous getByRole could miss the lazy chunk's first paint).
     expect(
       await screen.findByRole("heading", { name: "Кто кому должен — точно и без споров" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "С возвращением" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "С возвращением" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Балансы" })).not.toBeInTheDocument();
   });
 
