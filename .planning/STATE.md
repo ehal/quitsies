@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 Phase: Milestone v1.0 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-06-11 — Completed quick task 260611-dgx: scalability hardening batch (6 audit fixes)
+Last activity: 2026-06-11 — Completed quick task 260611-eh5: product roadmap docs (audit record, milestones v1.1–v3, roadmap process)
 
 ## Performance Metrics
 
@@ -198,6 +198,7 @@ None yet.
 | 260601-0m9 | Add [socialaccount] extra to django-allauth in requirements.txt (fixes missing requests/oauthlib/pyjwt in clean Docker/prod builds) | 2026-05-31 | 9329814 | [260601-0m9-add-socialaccount-extra-to-django-allaut](./quick/260601-0m9-add-socialaccount-extra-to-django-allaut/) |
 | 260601-hoi | Backend follow-ups: server-side ?trip= list filtering (Person/Expense/Settlement viewsets) + Russian default category seeding | 2026-06-01 | b60c6d8 | [260601-hoi-backend-follow-ups-server-side-trip-list](./quick/260601-hoi-backend-follow-ups-server-side-trip-list/) |
 | 260611-dgx | Scalability hardening batch: trips/persons pagination (+FE envelope), audit created_at index, idempotency-key GC command, prod CONN_MAX_AGE, SessionProvider memo, React.lazy code-splitting | 2026-06-11 | 68f6932 | [260611-dgx-scalability-hardening-batch-pagination-a](./quick/260611-dgx-scalability-hardening-batch-pagination-a/) |
+| 260611-eh5 | Product roadmap docs: scalability audit record, product analysis + future milestones (v1.1–v3, AI receipt OCR), roadmap process flow | 2026-06-11 | f6be1a8 | [260611-eh5-product-roadmap-docs-scalability-audit-r](./quick/260611-eh5-product-roadmap-docs-scalability-audit-r/) |
 
 ## Deferred Items
 

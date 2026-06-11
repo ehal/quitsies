@@ -34,9 +34,14 @@ Milestone audit: [`milestones/v1.0-MILESTONE-AUDIT.md`](milestones/v1.0-MILESTON
 
 ### 🚧 v1.1 (Planned)
 
-No phases yet — run `/gsd-new-milestone` to scope the next milestone (the Telegram bot, the
-deferred Docker/Postgres operational UAT, and the MEMBER-02 invite endpoint are candidate starting
-points).
+No phases yet — run `/gsd-new-milestone` to scope the next milestone.
+
+**Input for scoping:** the product-layer roadmap [`docs/PRODUCT-ROADMAP.md`](../docs/PRODUCT-ROADMAP.md)
+(updated 2026-06-11) proposes v1.1 «Прод и группа»: VPS deploy/CI/observability (incl. the deferred
+Docker/Postgres operational UAT), MEMBER-02 invite links, entry/history quality (expense note, trip
+settings screen), and server-side settlement pagination. Roadmap maintenance flow:
+[`docs/ROADMAP-PROCESS.md`](../docs/ROADMAP-PROCESS.md). Scalability audit feeding these items:
+[`docs/scalability-audit-2026-06-11.md`](../docs/scalability-audit-2026-06-11.md).
 
 ## Progress
 
