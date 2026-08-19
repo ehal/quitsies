@@ -147,6 +147,22 @@ REST_FRAMEWORK = {
     # DEFAULT_THROTTLE_CLASSES, so AnonRateThrottle deliberately does not double-cover those three.
     # No global UserRateThrottle: at 6-user scale authenticated app usage is not the threat, and
     # throttling it would add no security while risking false positives. See CACHES note re: multi-worker.
+    # WITHOUT THIS, EVERY RATE ABOVE IS ONE HEADER AWAY FROM MEANINGLESS. DRF's
+    # ``BaseThrottle.get_ident`` defaults ``NUM_PROXIES`` to None, which makes it use the ENTIRE
+    # ``X-Forwarded-For`` value as the throttle bucket key. Both proxies in the deployed topology
+    # APPEND rather than replace (nginx's ``$proxy_add_x_forwarded_for``, and Caddy's
+    # ``reverse_proxy``), so a client-supplied prefix survives to Django — and an attacker gets a
+    # fresh bucket per request just by varying one header, voiding login 10/min, register 20/hour
+    # and the invitation scope. Those rates exist precisely because the cookie-JWT design does
+    # nothing against online password guessing.
+    #
+    # With a count, ``get_ident`` reads ``addrs[-NUM_PROXIES]`` — the address the LAST trusted
+    # proxy saw — and anything the client prepended is ignored. The value is the number of proxies
+    # in front of Django: 2 in the prod overlay (Caddy -> nginx), 1 for a plain
+    # ``docker compose up`` (nginx only), 0 for a directly-exposed runserver. It is env-driven
+    # because that number is a deployment fact, not a code fact; the default matches the local
+    # Docker stack, and .env.prod.example sets 2.
+    "NUM_PROXIES": env.int("NUM_PROXIES", default=1),
     "DEFAULT_THROTTLE_CLASSES": (
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.ScopedRateThrottle",

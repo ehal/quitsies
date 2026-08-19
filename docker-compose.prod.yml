@@ -65,8 +65,31 @@ services:
   web:
     # See the D-04 note above — nothing but Caddy is reachable from outside the compose network.
     ports: !reset []
+    # LEAST PRIVILEGE FOR THE ONE CONTAINER THAT SERVES THE INTERNET. The base stack loads the
+    # whole `.env` into `web`, which is fine locally but wrong here: on the server that single file
+    # also carries BACKUP_GPG_PASSPHRASE and the R2 write credentials — the keys to the off-box
+    # copy of the entire ledger — and Django reads none of them. A code-execution bug in the app
+    # would otherwise hand an attacker the backups along with the database.
+    #
+    # So the file is dropped and each variable Django actually reads is passed explicitly,
+    # interpolated from the same `.env` by Compose. Adding a setting means adding a line here; that
+    # is the point.
+    env_file: !reset []
     environment:
       DJANGO_SETTINGS_MODULE: config.settings.prod
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env (see .env.prod.example)}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:?set ALLOWED_HOSTS in .env (see .env.prod.example)}
+      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:?set CSRF_TRUSTED_ORIGINS in .env}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-1}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      NUM_PROXIES: ${NUM_PROXIES:-2}
+      SECURE_HSTS_SECONDS: ${SECURE_HSTS_SECONDS:-31536000}
+      CONN_MAX_AGE: ${CONN_MAX_AGE:-60}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.0}
     logging: *default-logging
     healthcheck:
       # Probed over plain loopback http from inside the container, so config.settings.prod lists
@@ -233,11 +256,17 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    env_file:
-      - path: .env
-        required: false
+    # Same least-privilege reasoning as `web` above: this container runs one management command
+    # on a loop and has no business holding the backup passphrase.
+    env_file: !reset []
     environment:
       DJANGO_SETTINGS_MODULE: config.settings.prod
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env (see .env.prod.example)}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:?set ALLOWED_HOSTS in .env (see .env.prod.example)}
+      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:?set CSRF_TRUSTED_ORIGINS in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
       DATABASE_URL: ${DATABASE_URL:-postgres://tbp:tbp@db:5432/tbp}
       GC_RETENTION_DAYS: ${GC_RETENTION_DAYS:-30}
       GC_INTERVAL_SECONDS: ${GC_INTERVAL_SECONDS:-86400}
