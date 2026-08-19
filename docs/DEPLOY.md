@@ -253,41 +253,157 @@ Django admin is unreachable from the internet — one less brute-forceable login
 domain. `createsuperuser` is therefore not useful; use `manage.py shell` over SSH for any manual
 data work.
 
-### 8. Adding another person to a trip (until invites ship)
+### 8. Adding another person to a trip
 
-There is currently **no invite endpoint and no admin route** — `Membership` is registered as a
-read-only admin, so even a superuser gets 403 on the add page. Access is gated purely on
-`Membership` rows, so the only way in is the shell:
+Use the app: **Настройки поездки → создайте приглашение** (`/trips/<id>/members`). It mints a
+single-use link bound to one participant; whoever opens it registers and lands already resolved
+to their own row, so their personal balance renders immediately.
+
+The link is shown **exactly once**, in the response that creates it — the server stores only its
+SHA-256, so there is nothing to show again. Lose it and mint a new one. Links expire after 14
+days and can be revoked (an audited soft-delete, like every other removal here).
+
+The old shell workaround (`Membership.objects.create(...)`) is no longer needed and should not be
+used: it skips the consent step and leaves the new member unlinked to any participant.
+
+Note that `role` is stored but never enforced — every member can soft-delete or restore anything
+in the trip.
+
+### 9. Backups
+
+Two services in the prod overlay, split on purpose — *"the dump ran"* and *"the dump left the
+machine"* are different failures, and one service would hide the second behind the first.
+
+| | `db-backup` | `offsite-backup` |
+|---|---|---|
+| image | `prodrigestivill/postgres-backup-local:16-alpine` | `offen/docker-volume-backup:v2` |
+| does | `pg_dump` → `pgdumps` volume | archives `pgdumps` + `media`, GPG-encrypts, PUTs to R2 |
+| when | `BACKUP_SCHEDULE` (default `@daily`, in `BACKUP_TZ`) + once on start | `OFFSITE_CRON` (default 03:15) |
+| keeps | 7 daily / 4 weekly / 6 monthly | `OFFSITE_RETENTION_DAYS` (default 30) |
+
+**Why a logical dump and not a copy of `pgdata`.** A file-level copy of a live data directory is
+a torn snapshot that may not restore at all — and you find that out on the day you need it.
+`pg_dump` takes a transactionally consistent view while the server keeps serving. Nothing should
+ever archive `pgdata` while Postgres is running.
+
+**Why the media is in there too.** A database restored without its receipt files is a
+half-restore that *looks* complete: the ledger reconciles perfectly and every receipt is a broken
+image. The two must be backed up and restored together.
+
+**Encryption is not optional.** `BACKUP_GPG_PASSPHRASE` is required — the compose file refuses to
+start rather than upload the whole ledger, plus every receipt photo, in the clear to a third
+party. **Keep the passphrase somewhere that is not this server**; a passphrase whose only copy is
+on the machine you are backing up protects you from nothing.
+
+Cloudflare R2 setup: create the bucket first (nothing here creates it), then issue an API token
+scoped to that single bucket with Object Read & Write. `R2_ENDPOINT` is the **host only**, no
+scheme; `R2_REGION` is the literal `auto`.
 
 ```bash
-$COMPOSE exec web python manage.py shell
-```
-```python
-from django.contrib.auth import get_user_model
-from apps.trips.models import Membership, Trip
-
-user = get_user_model().objects.get(email="friend@example.com")   # they register themselves first
-trip = Trip.objects.get(name="Greek Island")
-Membership.objects.create(user=user, trip=trip, role="member")
+$COMPOSE logs db-backup offsite-backup      # both are quiet when healthy
+$COMPOSE exec db-backup /backup.sh          # force a dump right now
+$COMPOSE exec db-backup ls -l /backups/daily
+$COMPOSE run --rm offsite-backup backup     # force an archive + upload right now
 ```
 
-They then see the trip at `GET /api/trips/` and can use the whole app. Note that `role` is
-stored but never enforced — every member can soft-delete or restore anything in the trip.
+Set `BACKUP_HEARTBEAT_URL` / `GC_HEARTBEAT_URL` (healthchecks.io, Better Stack heartbeats). A
+scheduled job that **quietly stops running** is the normal failure mode — the logs look fine
+because there are none — and a dead-man's switch is the only thing that makes that loud.
+
+### 10. Restore rehearsal
+
+> A backup nobody has restored is a hypothesis.
+
+```bash
+docker/restore-rehearsal.sh          # exits 0 and prints one PASS line
+```
+
+It restores the latest dump into a **throwaway** database on the same instance, checks it five
+ways, and drops it again — the live database is only ever read, and an EXIT trap removes the
+scratch copy even when a step fails.
+
+1. `gzip -t` the archive — a truncated dump (disk full mid-write) looks like a good file.
+2. Load it with `ON_ERROR_STOP` — a dump that half-applies is worse than none, because it looks
+   restored.
+3. `migrate --check` against the restored DB — catches a dump older than the current schema.
+4. Recompute **who owes whom** on both databases and diff. For this product that is the strongest
+   available proof the restore is faithful; "the tables are there" is not.
+5. Every active receipt row still has its file — the other half of a restore.
+
+**Run it once before departure and monthly after.** It found a real defect the first time it ran:
+the backup image's `pg_dump` 16.10 emits the `\restrict` meta-command (added in the August-2025
+security releases) and the older `psql` in the server image answered `invalid command \restrict`
+and aborted. Every dump taken until then was unrestorable by that path, and nothing else would
+have said so. The script now restores with the client that *wrote* the dump, which is
+version-skew-proof by construction.
+
+To rehearse the whole pipeline — including the encrypted upload — without touching Cloudflare,
+`docker-compose.backup-test.yml` substitutes a local MinIO for R2:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+               -f docker-compose.backup-test.yml up -d
+```
+
+(dev only — throwaway credentials, plain HTTP, no Caddy; see the file's header for the
+decrypt-and-list check that proves the archive is real.)
+
+### 11. Monitoring
+
+**Uptime (Better Stack / UptimeRobot / healthchecks.io).**
+
+| | |
+|---|---|
+| URL | `https://<domain>/api/healthz/` |
+| expect | HTTP 200 **and** the body containing `"database":"ok"` |
+| interval | 3 min, alert after 2 consecutive failures |
+| channels | email + Telegram |
+
+The keyword check is the point: a status-code-only monitor goes green on an nginx error page
+served while Django is down. `/api/healthz/` is the only unauthenticated route and returns no
+counts, version or settings, so publishing it to a monitor leaks nothing. Its exact body is
+pinned by a test — if you ever extend it, that test failing is the review gate.
+
+**Errors (Sentry).** Set `SENTRY_DSN` and every unhandled 500 and every ERROR log record becomes
+an issue. Leave it empty and nothing happens at all: no import, no socket, no thread.
+
+Two things are hard-coded in `config/observability.py` and cannot be overridden by env: PII is
+never sent, and request **bodies** are never captured. The second is load-bearing — invitation
+tokens travel in POST bodies precisely so they stay out of access logs, and Sentry's default body
+capture would ship them to a third party on any 500 during an accept.
+
+One quota caveat: sentry-sdk turns ERROR log records into events, so a flapping database emits
+one event per healthcheck per worker. On a free-tier project that is how you burn a month's quota
+in an afternoon.
+
+**Idempotency-key GC.** The `gc` service sweeps `IdempotencyKey` rows older than
+`GC_RETENTION_DAYS` (default 30) every `GC_INTERVAL_SECONDS` (default daily). They are pure
+double-submit bookkeeping with no user-facing value after the dedupe window, and nothing pruned
+them before. Deliberately a loop in the app image rather than a scheduler container: ofelia would
+be the compose-native answer but needs the docker socket, and exec access to the daemon is
+root-equivalent on the host — too much authority for a job that deletes bookkeeping rows.
+
+```bash
+$COMPOSE logs gc                                                  # one line per sweep
+$COMPOSE run --rm --entrypoint sh gc -c \
+  'python manage.py cleanup_idempotency_keys --dry-run'           # preview, deletes nothing
+```
 
 ### Still missing (do these before a trip you actually depend on)
 
-- **Postgres + media backups.** There is no backup mechanism at all; the ledger lives only in
-  the `pgdata` volume and receipts in `media`. One `docker compose down -v` or one host incident
-  loses everything, and there is no data migration that could rebuild it.
-- **Error tracking + uptime alerting** (Sentry / Better Stack) — the logs now exist, but nothing
-  tells you to go read them.
-- **`cleanup_idempotency_keys` cron** — the command exists, nothing schedules it.
+- **Nothing blocking is left in this repo.** What remains cannot be done from a laptop: buy the
+  server and the domain, and run §§1–6. Then §10 once, for real, before you leave.
+- **Untestable here, verify on the box:** ACME issuance against the real domain, the
+  `.webmanifest` MIME type under nginx, PWA install on a phone, and true off-box durability (the
+  R2 upload is proven against a local MinIO, not against Cloudflare).
+- **Raise `SECURE_HSTS_SECONDS`** from 300 to a year *after* §6 passes — not before.
 
 ---
 
 ## Status
 
 - **Now:** Option A (ngrok), reserved domain `REDACTED-NGROK-DOMAIN`.
-- **Ready to run:** Option B — prod overlay, Caddy TLS, `X-Forwarded-Proto` fix, `/api/healthz/`,
-  log capping and healthchecks are all in the repo. Outstanding before it is trustworthy for a
-  real trip: backups, error tracking, uptime alerting (list above).
+- **Ready to run:** Option B. Prod overlay, Caddy TLS, `X-Forwarded-Proto` fix, `/api/healthz/`,
+  log capping, healthchecks, **backups + a rehearsed restore, optional Sentry, and the
+  idempotency GC** are all in the repo and exercised locally. What is left is buying the server
+  and the domain.

@@ -30,6 +30,11 @@
 #     to a process EXIT; a gunicorn worker wedged on a dead DB connection stays "running" while
 #     the site is down.
 #
+#   * ADDS the Wave-2 unattended jobs: `db-backup` (logical pg_dump on a schedule),
+#     `offsite-backup` (encrypted archive of the dumps + the receipt media, pushed off the box)
+#     and `gc` (the idempotency-key TTL sweep). Each is optional in the sense that the site runs
+#     without it — and each is the difference between an incident and a lost trip ledger.
+#
 # Secrets come from `.env` ON THE SERVER (copy .env.prod.example, fill in place). NEVER rsync the
 # local .env — it is a tunnel/dev file and will crash-loop the container (finding D-05).
 
@@ -100,6 +105,148 @@ services:
       - caddy_config:/config
     logging: *default-logging
 
+  # ─────────────────────────────────────────────────────────────────────────────
+  # db-backup — a consistent LOGICAL dump of Postgres, on a schedule, into a volume.
+  #
+  # Why a logical dump and not a file copy of `pgdata`: copying a live data directory produces a
+  # torn snapshot that may not restore at all, and you find that out on the day you need it.
+  # pg_dump takes a transactionally consistent view while the server keeps serving.
+  #
+  # This service only ever writes to `pgdumps`. Shipping those files OFF the box is the next
+  # service's job — deliberately split, because "the backup ran" and "the backup left the machine"
+  # are different failures and a single service would hide one behind the other.
+  # ─────────────────────────────────────────────────────────────────────────────
+  db-backup:
+    image: prodrigestivill/postgres-backup-local:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: ${POSTGRES_DB:-tbp}
+      POSTGRES_USER: ${POSTGRES_USER:-tbp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.prod.example)}
+      # go-cron. @daily is midnight in TZ below — set TZ or the dump lands mid-evening for a
+      # European trip and the "yesterday's data" you restore is not the day you meant.
+      SCHEDULE: ${BACKUP_SCHEDULE:-@daily}
+      TZ: ${BACKUP_TZ:-Europe/Athens}
+      # Dump immediately on start, so a freshly deployed (or just-restarted) box is protected
+      # before the first scheduled run rather than after it.
+      BACKUP_ON_START: "TRUE"
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+      BACKUP_KEEP_WEEKS: ${BACKUP_KEEP_WEEKS:-4}
+      BACKUP_KEEP_MONTHS: ${BACKUP_KEEP_MONTHS:-6}
+      # The image defaults to `-Z1` (plain SQL, gzipped → restore with `gunzip | psql`, NOT
+      # pg_restore). Keep it — dropping it changes the format while the .sql.gz suffix lies — and
+      # add the two portability flags so a dump restores into a scratch DB, or onto a rebuilt box
+      # whose role name differs, without a wall of ownership errors.
+      POSTGRES_EXTRA_OPTS: "-Z1 --no-owner --no-privileges"
+      HEALTHCHECK_PORT: 8080
+      # Optional dead-man's-switch ping (Better Stack / healthchecks.io). A backup job that stops
+      # running is silent by nature; this is the only thing that makes it loud.
+      #
+      # `**None**` is the image's own "unset" sentinel, and it has to be the fallback rather than
+      # an empty string: with `""` the post-backup hook still runs curl, which then prints
+      # `option --url: blank argument` after every successful dump. A red line in the log of the
+      # job you are trusting to be silent-when-healthy is exactly the wrong signal.
+      WEBHOOK_URL: ${BACKUP_HEARTBEAT_URL:-**None**}
+      WEBHOOK_ERROR_URL: ${BACKUP_ERROR_URL:-**None**}
+    volumes:
+      - pgdumps:/backups
+    logging: *default-logging
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # offsite-backup — the half that actually protects against losing the machine.
+  #
+  # Archives the dumps AND the receipt media (the DB alone is a half-restore: every ReceiptPhoto
+  # row would point at a file that no longer exists), GPG-encrypts the tarball with a passphrase
+  # the storage provider never sees, and PUTs it to S3-compatible object storage — Cloudflare R2
+  # in the documented setup.
+  #
+  # Both sources are mounted READ-ONLY, and /var/run/docker.sock is deliberately NOT mounted: that
+  # socket is only needed for the stop-during-backup / exec-pre features, which this stack does not
+  # use (pg_dump is already consistent and receipts are write-once). Mounting it would put a
+  # root-equivalent capability on the box for no gain.
+  # ─────────────────────────────────────────────────────────────────────────────
+  offsite-backup:
+    image: offen/docker-volume-backup:v2
+    restart: unless-stopped
+    depends_on:
+      - db-backup
+    environment:
+      # 6-field cron WITH seconds. Scheduled after db-backup's @daily so it ships the dump made
+      # the same night rather than yesterday's.
+      BACKUP_CRON_EXPRESSION: ${OFFSITE_CRON:-0 15 3 * * *}
+      BACKUP_FILENAME: "tbp-%Y-%m-%dT%H-%M-%S.tar.gz"
+      BACKUP_PRUNING_PREFIX: "tbp-"
+      BACKUP_RETENTION_DAYS: ${OFFSITE_RETENTION_DAYS:-30}
+      # Symmetric GPG. Without it the ledger — who owes whom, and every receipt photo — sits in a
+      # third-party bucket in the clear. REQUIRED: the `:?` form refuses to start rather than
+      # silently uploading plaintext.
+      GPG_PASSPHRASE: ${BACKUP_GPG_PASSPHRASE:?set BACKUP_GPG_PASSPHRASE in .env (see .env.prod.example)}
+      # S3-compatible target. For Cloudflare R2: AWS_ENDPOINT is the HOST ONLY (no scheme) and
+      # AWS_DEFAULT_REGION is the literal "auto".
+      AWS_ENDPOINT: ${R2_ENDPOINT:?set R2_ENDPOINT in .env (see .env.prod.example)}
+      AWS_DEFAULT_REGION: ${R2_REGION:-auto}
+      AWS_S3_BUCKET_NAME: ${R2_BUCKET:?set R2_BUCKET in .env (see .env.prod.example)}
+      AWS_S3_PATH: ${R2_PREFIX:-tbp}
+      AWS_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:?set R2_ACCESS_KEY_ID in .env (see .env.prod.example)}
+      AWS_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:?set R2_SECRET_ACCESS_KEY in .env (see .env.prod.example)}
+      # shoutrrr URL(s); error-level only, so a working nightly job stays quiet.
+      NOTIFICATION_URLS: ${BACKUP_NOTIFICATION_URL:-}
+      NOTIFICATION_LEVEL: error
+    volumes:
+      - pgdumps:/backup/pgdumps:ro
+      - media:/backup/media:ro
+    logging: *default-logging
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # gc — the IdempotencyKey TTL sweep (scalability audit: the table grows one row per composite
+  # expense POST and nothing ever pruned it).
+  #
+  # A loop in the same image rather than a scheduler container, on purpose: ofelia would be the
+  # compose-native answer but needs /var/run/docker.sock, and exec access to the docker daemon is
+  # root-equivalent on the host — too much authority for a job that deletes bookkeeping rows once a
+  # day. The entrypoint override is MANDATORY: this image's ENTRYPOINT migrates and then starts
+  # gunicorn, so without it a second web server would race the real one.
+  # ─────────────────────────────────────────────────────────────────────────────
+  gc:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DATABASE_URL: ${DATABASE_URL:-postgres://tbp:tbp@db:5432/tbp}
+      GC_RETENTION_DAYS: ${GC_RETENTION_DAYS:-30}
+      GC_INTERVAL_SECONDS: ${GC_INTERVAL_SECONDS:-86400}
+      # Optional dead-man's-switch ping, same idea as the backup heartbeat. Empty = no ping.
+      GC_HEARTBEAT_URL: ${GC_HEARTBEAT_URL:-}
+    entrypoint: ["/bin/sh", "-c"]
+    # `$$` so COMPOSE leaves these for the container's shell instead of substituting them at
+    # `config` time — otherwise the values are baked into the command string and the heartbeat
+    # branch collapses to a literal empty test that can never fire.
+    command:
+      - |
+        while true; do
+          python manage.py cleanup_idempotency_keys --days "$${GC_RETENTION_DAYS}" || true
+          if [ -n "$${GC_HEARTBEAT_URL}" ]; then
+            python -c "import os,urllib.request; urllib.request.urlopen(os.environ['GC_HEARTBEAT_URL'], timeout=10)" || true
+          fi
+          sleep "$${GC_INTERVAL_SECONDS}"
+        done
+    logging: *default-logging
+
 volumes:
   caddy_data:
   caddy_config:
+  # The dumps live in their own volume, never inside pgdata: a backup on the same filesystem as
+  # the thing it backs up is a convenience, not a backup, and offsite-backup mounts this read-only.
+  pgdumps:

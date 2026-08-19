@@ -22,7 +22,11 @@
 
 services:
   db:
-    image: postgres:16.4
+    # Pinned MINOR for reproducibility (RESEARCH A1). Kept CURRENT on purpose: 16.4 dates from
+    # August 2024, and a database about to be reachable from the internet should not be a year
+    # behind on security releases. A same-major minor upgrade is in-place (no dump/restore), so
+    # this is a safe bump for an existing pgdata volume.
+    image: postgres:16.15
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tbp}
       POSTGRES_USER: ${POSTGRES_USER:-tbp}

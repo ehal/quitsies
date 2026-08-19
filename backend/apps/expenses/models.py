@@ -257,6 +257,13 @@ class IdempotencyKey(models.Model):
                 fields=["trip", "key"], name="uq_idempotency_trip_key"
             )
         ]
+        indexes = [
+            # The TTL garbage collector's only predicate is ``created_at__lt`` (see
+            # ``cleanup_idempotency_keys``), and until this index existed that meant a full scan of
+            # a table designed to grow without bound. Cheap to add, and it is the one query that
+            # runs unattended on a schedule with nobody watching it get slower.
+            models.Index(fields=["created_at"], name="idx_idem_created_at"),
+        ]
 
     def __str__(self):
         return f"IdempotencyKey {self.key!r} -> expense #{self.expense_id}"
