@@ -74,8 +74,53 @@ export const handlers = [
   http.get("*/api/persons/", () =>
     HttpResponse.json({ next: null, previous: null, results: greek.persons }),
   ),
-  // GET /api/categories/?trip= — a PLAIN array (not paginated); the real per-trip category list (06-03).
+  // GET /api/categories/?trip= — a PLAIN array (not paginated); the real per-trip category list
+  // (06-03), including tombstones so history can still name them (UX-10).
   http.get("*/api/categories/", () => HttpResponse.json(greek.categories)),
+  // UX-10 write surface. The detail routes are registered BEFORE the collection POST so MSW's
+  // registration-order resolution picks the right one.
+  http.patch("*/api/categories/:id/", async ({ params, request }) => {
+    const patch = (await request.json()) as Partial<{ name: string; supports_alcohol: boolean }>;
+    const existing = greek.categories.find((c) => c.id === Number(params.id))!;
+    return HttpResponse.json({ ...existing, ...patch });
+  }),
+  http.delete("*/api/categories/:id/", () => new HttpResponse(null, { status: 204 })),
+  http.post("*/api/categories/", async ({ request }) => {
+    const body = (await request.json()) as { name: string; supports_alcohol: boolean };
+    return HttpResponse.json(
+      { id: 900, name: body.name, supports_alcohol: body.supports_alcohol, status: "active" },
+      { status: 201 },
+    );
+  }),
+  // UX-05 write surface — participants + the trip rename. `*/api/persons/:id/claim/` is already
+  // registered above, and MSW resolves in registration order, so it still wins for that path.
+  http.patch("*/api/persons/:id/", async ({ params, request }) => {
+    const patch = (await request.json()) as Partial<{
+      display_name: string;
+      settled_by: number | null;
+    }>;
+    const existing = greek.persons.find((p) => p.id === Number(params.id))!;
+    return HttpResponse.json({ ...existing, ...patch });
+  }),
+  http.delete("*/api/persons/:id/", () => new HttpResponse(null, { status: 204 })),
+  http.post("*/api/persons/", async ({ request }) => {
+    const body = (await request.json()) as { display_name: string; settled_by: number | null };
+    return HttpResponse.json(
+      {
+        id: 901,
+        trip: greek.TRIP_ID,
+        display_name: body.display_name,
+        user: null,
+        settled_by: body.settled_by ?? null,
+        status: "active",
+      },
+      { status: 201 },
+    );
+  }),
+  http.patch("*/api/trips/:id/", async ({ request }) => {
+    const body = (await request.json()) as { name: string };
+    return HttpResponse.json({ ...greek.trip, name: body.name });
+  }),
 
   // --- Expenses (specific sub-routes before the :id route) ----------------- //
   http.post("*/api/expenses/:id/restore/", () => {

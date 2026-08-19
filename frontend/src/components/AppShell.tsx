@@ -56,6 +56,16 @@ export interface AppShellProps {
    */
   hrefFor?: (item: NavItem) => string;
   /**
+   * The trip-settings route, when this shell is inside a trip. Renders the cog in the mobile
+   * header and a «Настройки поездки» link at the foot of the desktop rail.
+   *
+   * FE-SHELL-1 dropped an inert cog because no settings surface existed. One does now (UX-05 /
+   * UX-10), and without this link the roster, the payer overlay, the invite screen and the
+   * category list are all unreachable from inside a trip — /members was only ever linked from a
+   * conditional balances banner that disappears the moment you claim your own participant.
+   */
+  settingsHref?: string;
+  /**
    * Sign out (rail foot). Optional by design: AppShell must stay renderable without a
    * QueryClientProvider (its own tests do exactly that), so the mutation lives in the screen
    * that supplies this, not here.
@@ -111,6 +121,7 @@ export function AppShell({
   accountName,
   accountEmail,
   hrefFor = defaultHref,
+  settingsHref,
   onBack,
   onCancel,
   children,
@@ -170,6 +181,12 @@ export function AppShell({
         </nav>
 
         <div className="rail-foot">
+          {settingsHref && !rootless ? (
+            <Link className="btn btn-ghost btn-sm btn-block" to={settingsHref}>
+              <Icon name="cog" size={16} />
+              Настройки поездки
+            </Link>
+          ) : null}
           {/* FE-SHELL-2 (partly resolved): the identity chip stays non-interactive — there is still
               no /account route, and a <Link to="/account"> would only misdirect to the catch-all.
               What DID arrive with MEMBER-02 is a reason to sign out: the group workaround used to
@@ -221,13 +238,18 @@ export function AppShell({
           </div>
         )}
 
-        {/* right control: form-back → Cancel (×); otherwise none. FE-SHELL-1: the default-variant cog
-            («Настройки поездки») was an inert button with no onClick and no settings route — dropped
-            until a real trip-settings surface exists, rather than shipping a dead control. */}
+        {/* right control: form-back → Cancel (×); otherwise the trip-settings cog when the screen
+            supplies a `settingsHref`. FE-SHELL-1 dropped this cog because it was inert — no
+            onClick, no settings route. Both now exist (UX-05 / UX-10), and it is a real Link;
+            screens outside a trip simply pass no href and get nothing, as before. */}
         {formBack ? (
           <button className="icon-btn" aria-label="Отмена" onClick={onCancel}>
             <Icon name="close" />
           </button>
+        ) : settingsHref && !rootless ? (
+          <Link className="icon-btn" to={settingsHref} aria-label="Настройки поездки">
+            <Icon name="cog" size={18} />
+          </Link>
         ) : null}
       </header>
 

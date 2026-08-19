@@ -98,6 +98,7 @@ export function BalancesPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
+      settingsHref={`/trips/${tripId}/settings`}
     >
       {/* MEMBER-02: the personal «Ваш баланс» hero is resolved as persons.find(p => p.user ===
           userId), and guided setup creates every participant unlinked — so for a trip built in

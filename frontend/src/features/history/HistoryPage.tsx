@@ -229,6 +229,7 @@ export function HistoryPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
+      settingsHref={`/trips/${tripId}/settings`}
     >
       {showLoading ? (
         <LedgerSkeleton />

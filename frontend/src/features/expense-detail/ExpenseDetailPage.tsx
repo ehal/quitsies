@@ -144,6 +144,7 @@ export function ExpenseDetailPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
+      settingsHref={`/trips/${tripId}/settings`}
     >
       {!validExpenseId ? (
         // A non-numeric :expenseId is a not-found deep-link — reuse the 404 «Расход не найден» banner.

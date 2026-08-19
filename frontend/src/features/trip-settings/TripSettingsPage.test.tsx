@@ -1,0 +1,306 @@
+// TripSettingsPage.test.tsx — «Настройки поездки» (UX-05 + UX-10).
+//
+// The create-trip wizard promises «можно поменять позже в настройках»; this screen is that later.
+// What is proven here is the set of things that were previously impossible from the UI at all:
+// adding a seventh person mid-trip, fixing a mistyped name, re-pointing «кто за кого платит»,
+// renaming the trip, and owning the category list.
+//
+// The two refusals matter as much as the successes, because both are cases where the server is
+// protecting the ledger and a bare English 400 would read as a bug: removing a payer who still has
+// dependents, and turning a category's alcohol gate off once bills are filed under it. Each must
+// surface as its own plain-Russian explanation.
+
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+
+import { server } from "../../test/handlers";
+import * as greek from "../../test/fixtures/greek-trip";
+import { SessionProvider } from "../../app/SessionProvider";
+import { ActiveTripProvider } from "../../app/ActiveTripProvider";
+import { TripSettingsPage } from "./TripSettingsPage";
+
+function renderSettings() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <SessionProvider>
+        <MemoryRouter initialEntries={[`/trips/${greek.TRIP_ID}/settings`]}>
+          <Routes>
+            <Route
+              path="/trips/:tripId/*"
+              element={
+                <ActiveTripProvider>
+                  <Routes>
+                    <Route path="settings" element={<TripSettingsPage />} />
+                  </Routes>
+                </ActiveTripProvider>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </SessionProvider>
+    </QueryClientProvider>,
+  );
+}
+
+/** The section whose heading is `name`. Every query is scoped to one: a participant's name also
+ *  appears in the payer <select> options, so an unscoped getByText("Женя") matches several nodes. */
+function section(name: string): HTMLElement {
+  return screen.getByRole("heading", { name }).closest("section") as HTMLElement;
+}
+
+/** A row in `section` whose title is `title` (scoped, so select options never collide with it). */
+function row(sectionName: string, title: string): HTMLElement {
+  const host = section(sectionName);
+  const titleEl = within(host)
+    .getAllByText(title)
+    .find((el) => el.classList.contains("row-title") || el.closest(".row-title") !== null);
+  if (!titleEl) throw new Error(`no row titled ${title} in section ${sectionName}`);
+  return titleEl.closest(".row") as HTMLElement;
+}
+
+/** Wait until the roster has rendered (the persons query resolved). */
+async function waitForRoster() {
+  await waitFor(() => expect(row("Участники", "Женя")).toBeTruthy());
+}
+
+/** Wait until the categories query has resolved. */
+async function waitForCategories() {
+  await waitFor(() => expect(row("Категории", "Паром")).toBeTruthy());
+}
+
+describe("TripSettingsPage — participants (UX-05)", () => {
+  it("shows each participant's payer overlay in words", async () => {
+    renderSettings();
+    await waitForRoster();
+
+    // «Галя» settles via «Женя» in the Greek fixture — the overlay is the single most confusing
+    // part of the model, so the roster spells it out rather than showing a raw field.
+    const roster = section("Участники");
+    expect(within(roster).getAllByText("за него платит Женя").length).toBeGreaterThan(0);
+    expect(within(roster).getAllByText("платит сам за себя").length).toBeGreaterThan(0);
+  });
+
+  it("adds a participant mid-trip", async () => {
+    const user = userEvent.setup();
+    let captured: Record<string, unknown> | null = null;
+    server.use(
+      http.post("*/api/persons/", async ({ request }) => {
+        captured = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          {
+            id: 901,
+            trip: greek.TRIP_ID,
+            display_name: "Костя",
+            user: null,
+            settled_by: null,
+            status: "active",
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    await user.type(screen.getByLabelText("Имя", { selector: "#s-new-person" }), "Костя");
+    await user.click(screen.getByRole("button", { name: "Добавить участника" }));
+
+    expect(await screen.findByText("Участник добавлен")).toBeInTheDocument();
+    await waitFor(() => expect(captured).not.toBeNull());
+    // `trip` travels in the BODY — the server resolves it through the caller's memberships.
+    expect(captured).toMatchObject({
+      trip: greek.TRIP_ID,
+      display_name: "Костя",
+      settled_by: null,
+    });
+  });
+
+  it("renames a participant", async () => {
+    const user = userEvent.setup();
+    let captured: Record<string, unknown> | null = null;
+    server.use(
+      http.patch("*/api/persons/:id/", async ({ request }) => {
+        captured = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...greek.persons[0], display_name: "Евгений" });
+      }),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    const zhenyaRow = row("Участники", "Женя");
+    await user.click(within(zhenyaRow).getByRole("button", { name: "Изменить" }));
+
+    const input = screen.getByLabelText("Имя", { selector: `#s-person-${greek.PERSON_IDS.zhenya}` });
+    await user.clear(input);
+    await user.type(input, "Евгений");
+    await user.click(screen.getByRole("button", { name: "Сохранить имя" }));
+
+    expect(await screen.findByText("Изменения сохранены")).toBeInTheDocument();
+    expect(captured).toMatchObject({ display_name: "Евгений" });
+  });
+
+  it("explains PAYER_HAS_DEPENDENTS instead of surfacing a raw 400", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.delete("*/api/persons/:id/", () =>
+        HttpResponse.json(
+          { code: "PAYER_HAS_DEPENDENTS", detail: "Cannot disable a payer that still has dependents" },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    const zhenyaRow = row("Участники", "Женя");
+    await user.click(within(zhenyaRow).getByRole("button", { name: "Убрать" }));
+
+    // The server is protecting the ledger: money would keep rolling onto a person the roster can
+    // no longer name. Say what to do about it, in Russian.
+    expect(
+      await screen.findByText(/сначала переведите их на себя или на другого плательщика/i),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("TripSettingsPage — categories (UX-10)", () => {
+  it("lists the trip's ACTIVE categories with their alcohol setting", async () => {
+    renderSettings();
+    await waitForRoster();
+
+    await waitForCategories();
+    expect(within(row("Категории", "Еда")).getByText("со счёта можно пить")).toBeInTheDocument();
+    expect(within(row("Категории", "Паром")).getByText("без алкоголя")).toBeInTheDocument();
+  });
+
+  it("shows a REMOVED category separately, as a record rather than something to edit", async () => {
+    renderSettings();
+    await waitForRoster();
+
+    await waitForCategories();
+    const taxiRow = row("Категории", "Такси");
+    expect(within(taxiRow).getByText("убрана")).toBeInTheDocument();
+    // No edit/remove controls on a tombstone — there is nothing left to change about it.
+    expect(within(taxiRow).queryByRole("button")).toBeNull();
+  });
+
+  it("adds a category, carrying the alcohol flag the user chose", async () => {
+    const user = userEvent.setup();
+    let captured: Record<string, unknown> | null = null;
+    server.use(
+      http.post("*/api/categories/", async ({ request }) => {
+        captured = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          { id: 900, name: "Жильё", supports_alcohol: false, status: "active" },
+          { status: 201 },
+        );
+      }),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    await user.type(screen.getByLabelText("Название", { selector: "#s-new-cat" }), "Жильё");
+    await user.click(screen.getByRole("button", { name: "Добавить категорию" }));
+
+    await waitFor(() => expect(captured).not.toBeNull());
+    expect(captured).toMatchObject({
+      trip: greek.TRIP_ID,
+      name: "Жильё",
+      supports_alcohol: false,
+    });
+  });
+
+  it("refuses a duplicate name with the server's reason, in Russian", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/api/categories/", () =>
+        HttpResponse.json(
+          { code: "CATEGORY_NAME_TAKEN", detail: "A category with this name already exists" },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    await user.type(screen.getByLabelText("Название", { selector: "#s-new-cat" }), "Еда");
+    await user.click(screen.getByRole("button", { name: "Добавить категорию" }));
+
+    expect(
+      await screen.findByText("Категория с таким названием в поездке уже есть."),
+    ).toBeInTheDocument();
+  });
+
+  it("explains CATEGORY_ALCOHOL_LOCKED — the one edit that would rewrite history", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.patch("*/api/categories/:id/", () =>
+        HttpResponse.json(
+          { code: "CATEGORY_ALCOHOL_LOCKED", detail: "Expenses are already filed" },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    await waitForCategories();
+    const foodRow = row("Категории", "Еда");
+    await user.click(within(foodRow).getByRole("button", { name: "Изменить" }));
+    await user.click(screen.getByLabelText("Со счёта можно пить", { selector: `#s-cat-alc-${greek.CATEGORY_IDS.food}` }));
+
+    // `supports_alcohol` is read LIVE by the engine on every balance recompute, so turning it off
+    // would re-split closed bills. The message has to say that, not just "400".
+    expect(
+      await screen.findByText(/доли в прошлых счетах пересчитались бы задним числом/i),
+    ).toBeInTheDocument();
+  });
+
+  it("refuses to remove the last category with an actionable message", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.delete("*/api/categories/:id/", () =>
+        HttpResponse.json(
+          { code: "CATEGORY_LAST_ACTIVE", detail: "A trip must keep at least one category" },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    await waitForCategories();
+    const ferryRow = row("Категории", "Паром");
+    await user.click(within(ferryRow).getByRole("button", { name: "Убрать" }));
+
+    expect(await screen.findByText(/Сначала добавьте другую/i)).toBeInTheDocument();
+  });
+});
+
+describe("TripSettingsPage — the trip itself", () => {
+  it("renames the trip but never offers to change its currency", async () => {
+    const user = userEvent.setup();
+    let captured: Record<string, unknown> | null = null;
+    server.use(
+      http.patch("*/api/trips/:id/", async ({ request }) => {
+        captured = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...greek.trip, name: "Наксос" });
+      }),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    await user.type(screen.getByLabelText("Название", { selector: "#s-trip-name" }), "Наксос");
+    await user.click(screen.getByRole("button", { name: "Переименовать" }));
+
+    expect(await screen.findByText("Название поездки обновлено")).toBeInTheDocument();
+    expect(captured).toEqual({ name: "Наксос" });
+    // The currency is the scale every stored amount was split on — it is stated, never editable.
+    expect(screen.queryByLabelText("Валюта")).toBeNull();
+  });
+});

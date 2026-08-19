@@ -135,6 +135,7 @@ export function MembersPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={tripHrefFor(tripId)}
+      settingsHref={`/trips/${tripId}/settings`}
       onLogout={signOut.run}
     >
       {error ? <Banner kind="error">{error}</Banner> : null}

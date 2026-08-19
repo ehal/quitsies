@@ -1,0 +1,40 @@
+/* TripSettingsPage.module.css — layout only; every colour/size comes from the design tokens. */
+
+.block {
+  margin-bottom: var(--space-6, 24px);
+}
+
+/* The "add participant" / "add category" cards sit under the list they extend. */
+.addCard {
+  margin-top: var(--space-3, 12px);
+}
+
+/* A row's action buttons. Wraps rather than overflowing: «Сохранить название» + «Готово» do not
+   fit side by side on a 360px phone, which is the width this screen is actually used at. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-3, 12px);
+}
+
+/* An expanded row in edit mode takes the full row width — the fields stack under each other
+   instead of competing with the trailing buttons for horizontal space. */
+.editRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  width: 100%;
+}
+
+/* A plain checkbox + its label on one line. The design system has no checkbox primitive (nothing
+   needed one until the category alcohol gate), so this is a local composition rather than an
+   invented global class. */
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-3, 12px);
+  font-size: 14px;
+  cursor: pointer;
+}

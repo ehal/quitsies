@@ -178,6 +178,7 @@ export function ReportsPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
+      settingsHref={`/trips/${tripId}/settings`}
     >
       {showLoading ? (
         <ReportsSkeleton />

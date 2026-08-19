@@ -1,0 +1,660 @@
+// TripSettingsPage.tsx — «Настройки поездки» at /trips/:tripId/settings (UX-05 + UX-10).
+//
+// The create-trip wizard has always promised «можно поменять позже в настройках». There was no
+// later: no settings screen existed, so a mistyped participant name was permanent, a seventh
+// person who joined on day three could not be added at all, a wrong «кто за кого платит» could
+// only be fixed by starting the trip over, and the three seeded categories were the entire
+// vocabulary a trip would ever have. The API could do all of it; nothing called it.
+//
+// Three sections, in the order they matter on a live trip:
+//
+//   1. ПОЕЗДКА — rename. Currency is deliberately NOT offered: it is the scale every stored amount
+//      was split on, so changing it after the fact would silently reinterpret the whole ledger.
+//   2. УЧАСТНИКИ — add / rename / re-point the payer overlay / remove.
+//   3. КАТЕГОРИИ — add / rename / flip the alcohol gate / remove.
+//
+// WHY EDITING THE ROSTER MID-TRIP IS SAFE, and worth saying out loud on the screen itself: every
+// expense froze its own payer overlay at write time (CC-23), so re-pointing «кто за кого платит»
+// changes FUTURE bills only — the past replays its own snapshot. A rename is purely cosmetic (the
+// ledger keys on the person id, so every past expense follows the new name). The two edits that
+// are NOT safe after the fact are refused by the server, and each gets its own plain-Russian
+// message here: removing a payer who still has dependents (PAYER_HAS_DEPENDENTS) and turning a
+// category's alcohol gate off once bills are filed under it (CATEGORY_ALCOHOL_LOCKED).
+//
+// Every removal is the project's audited soft-delete and therefore needs a reason. The screen
+// supplies a descriptive constant rather than interrogating the user — the accountability the rule
+// exists for is "who did this and in what context", and "убрано в настройках поездки" answers it,
+// while a free-text prompt on a two-tap action would only ever collect empty strings.
+
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import {
+  createCategory,
+  createPerson,
+  deleteCategory,
+  deletePerson,
+  listCategories,
+  renameTrip,
+  updateCategory,
+  updatePerson,
+} from "../../api/trips";
+import { queryKeys } from "../../api/queryKeys";
+import type { CategoryT, PersonT } from "../../api/dto";
+import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { useSession } from "../../app/SessionProvider";
+import { toUiError } from "../../lib/errors";
+import { participantsWord } from "../../lib/plural";
+import { useLogout } from "../../lib/useLogout";
+import {
+  AppShell,
+  Banner,
+  Button,
+  Card,
+  Field,
+  Input,
+  Row,
+  Select,
+  Skeleton,
+  Tag,
+  Toast,
+} from "../../components";
+import type { NavItem } from "../../components";
+import styles from "./TripSettingsPage.module.css";
+
+const TRIPS_ROUTE = "/trips";
+
+const SELF_SETTLED = "self";
+
+// Removal reasons. Descriptive and constant — see the header note on why the screen does not ask.
+const PERSON_REMOVED_REASON = "участник убран в настройках поездки";
+const CATEGORY_REMOVED_REASON = "категория убрана в настройках поездки";
+
+const NETWORK_ERROR = "Сервер не ответил. Попробуйте ещё раз.";
+
+/** Plain-Russian text for the domain codes these three surfaces can actually raise. */
+const DOMAIN_MESSAGES: Record<string, string> = {
+  OVERLAY_INVALID:
+    "Так платить друг за друга нельзя: цепочки не поддерживаются — тот, кто платит за другого, " +
+    "должен платить сам за себя.",
+  PAYER_HAS_DEPENDENTS:
+    "За этим участником закреплены другие — сначала переведите их на себя или на другого " +
+    "плательщика.",
+  CATEGORY_NAME_TAKEN: "Категория с таким названием в поездке уже есть.",
+  CATEGORY_LAST_ACTIVE:
+    "Это последняя категория — без неё расход будет некуда записать. Сначала добавьте другую.",
+  CATEGORY_ALCOHOL_LOCKED:
+    "По этой категории уже есть расходы, поэтому отключить алкоголь нельзя — иначе доли в " +
+    "прошлых счетах пересчитались бы задним числом. Заведите новую категорию.",
+  REASON_REQUIRED: "Не удалось записать причину изменения — обновите страницу и повторите.",
+};
+
+function tripHrefFor(tripId: number) {
+  return (item: NavItem): string => {
+    switch (item) {
+      case "trips":
+        return TRIPS_ROUTE;
+      case "add":
+        return `/trips/${tripId}/expenses/new`;
+      default:
+        return `/trips/${tripId}/${item}`;
+    }
+  };
+}
+
+/** «Сам за себя» or the payer's name — the overlay as a person reads it. */
+function settlesLabel(person: PersonT, persons: PersonT[]): string {
+  if (person.settled_by === null) return "платит сам за себя";
+  const payer = persons.find((p) => p.id === person.settled_by);
+  return payer ? `за него платит ${payer.display_name}` : "за него платит другой участник";
+}
+
+export function TripSettingsPage() {
+  const { tripId, trip, persons, currency } = useActiveTrip();
+  const { user } = useSession();
+  const queryClient = useQueryClient();
+  const signOut = useLogout();
+
+  const [toast, setToast] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Draft state for the two "add" forms and for whichever row is being renamed. Only ONE row is
+  // editable at a time: two half-finished renames on one screen is a way to lose the other.
+  const [tripName, setTripName] = useState<string>("");
+  const [newPersonName, setNewPersonName] = useState("");
+  const [newPersonPayer, setNewPersonPayer] = useState<string>(SELF_SETTLED);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [newCategoryAlcohol, setNewCategoryAlcohol] = useState(false);
+  const [editingPersonId, setEditingPersonId] = useState<number | null>(null);
+  const [editingPersonName, setEditingPersonName] = useState("");
+  const [editingCategoryId, setEditingCategoryId] = useState<number | null>(null);
+  const [editingCategoryName, setEditingCategoryName] = useState("");
+
+  const categoriesQuery = useQuery({
+    queryKey: queryKeys.categories(tripId),
+    queryFn: () => listCategories(tripId),
+    enabled: Number.isFinite(tripId),
+  });
+  const allCategories = categoriesQuery.data ?? [];
+  // Tombstones stay in the API response so history can still name them; this screen manages the
+  // live list and shows the removed ones separately, as a record rather than as something to edit.
+  const activeCategories = allCategories.filter((c) => c.status === "active");
+  const removedCategories = allCategories.filter((c) => c.status !== "active");
+
+  // Only a self-settling person may be named as someone else's payer — the overlay is
+  // single-level, and offering a dependent here would just produce an OVERLAY_INVALID round-trip.
+  const payerOptions = persons.filter((p) => p.settled_by === null);
+
+  function handleError(e: unknown) {
+    const ui = toUiError(e);
+    if (ui.kind === "domain") {
+      setError(DOMAIN_MESSAGES[ui.code] ?? ui.detail ?? NETWORK_ERROR);
+      return;
+    }
+    if (ui.kind === "fields") {
+      // A DRF field map — surface the first message rather than a generic banner, because these
+      // are the blank-name / too-long cases the user can fix by reading them.
+      const first = Object.values(ui.fields)[0];
+      setError(Array.isArray(first) ? first.join(" ") : String(first ?? NETWORK_ERROR));
+      return;
+    }
+    if (ui.kind === "forbidden") {
+      setError("У вас нет доступа к этой поездке.");
+      return;
+    }
+    setError(NETWORK_ERROR);
+  }
+
+  /** Everything a roster change can be visible in. Names appear in balances, history and reports. */
+  async function invalidateRoster() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.persons(tripId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
+    ]);
+  }
+
+  /** A category change renames rows in history/detail and relabels the reports bars. */
+  async function invalidateCategories() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.categories(tripId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.tripCategories(tripId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
+    ]);
+  }
+
+  const rename = useMutation({
+    mutationFn: (name: string) => renameTrip(tripId, name),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.trip(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trips() }),
+      ]);
+      setError(null);
+      setTripName("");
+      setToast("Название поездки обновлено");
+    },
+    onError: handleError,
+  });
+
+  const addPerson = useMutation({
+    mutationFn: () =>
+      createPerson({
+        trip: tripId,
+        display_name: newPersonName.trim(),
+        settled_by: newPersonPayer === SELF_SETTLED ? null : Number(newPersonPayer),
+      }),
+    onSuccess: async () => {
+      await invalidateRoster();
+      setError(null);
+      setNewPersonName("");
+      setNewPersonPayer(SELF_SETTLED);
+      setToast("Участник добавлен");
+    },
+    onError: handleError,
+  });
+
+  const editPerson = useMutation({
+    mutationFn: (patch: { id: number; display_name?: string; settled_by?: number | null }) =>
+      updatePerson(patch.id, { display_name: patch.display_name, settled_by: patch.settled_by }),
+    onSuccess: async () => {
+      await invalidateRoster();
+      setError(null);
+      setEditingPersonId(null);
+      setToast("Изменения сохранены");
+    },
+    onError: handleError,
+  });
+
+  const removePerson = useMutation({
+    mutationFn: (id: number) => deletePerson(id, PERSON_REMOVED_REASON),
+    onSuccess: async () => {
+      await invalidateRoster();
+      setError(null);
+      setToast("Участник убран");
+    },
+    onError: handleError,
+  });
+
+  const addCategory = useMutation({
+    mutationFn: () =>
+      createCategory({
+        trip: tripId,
+        name: newCategoryName.trim(),
+        supports_alcohol: newCategoryAlcohol,
+      }),
+    onSuccess: async () => {
+      await invalidateCategories();
+      setError(null);
+      setNewCategoryName("");
+      setNewCategoryAlcohol(false);
+      setToast("Категория добавлена");
+    },
+    onError: handleError,
+  });
+
+  const editCategory = useMutation({
+    mutationFn: (patch: { id: number; name?: string; supports_alcohol?: boolean }) =>
+      updateCategory(patch.id, { name: patch.name, supports_alcohol: patch.supports_alcohol }),
+    onSuccess: async () => {
+      await invalidateCategories();
+      setError(null);
+      setEditingCategoryId(null);
+      setToast("Изменения сохранены");
+    },
+    onError: handleError,
+  });
+
+  const removeCategory = useMutation({
+    mutationFn: (id: number) => deleteCategory(id, CATEGORY_REMOVED_REASON),
+    onSuccess: async () => {
+      await invalidateCategories();
+      setError(null);
+      setToast("Категория убрана");
+    },
+    onError: handleError,
+  });
+
+  const busy =
+    rename.isPending ||
+    addPerson.isPending ||
+    editPerson.isPending ||
+    removePerson.isPending ||
+    addCategory.isPending ||
+    editCategory.isPending ||
+    removeCategory.isPending;
+
+  function startPersonRename(p: PersonT) {
+    setError(null);
+    setEditingCategoryId(null);
+    setEditingPersonId(p.id);
+    setEditingPersonName(p.display_name);
+  }
+
+  function startCategoryRename(c: CategoryT) {
+    setError(null);
+    setEditingPersonId(null);
+    setEditingCategoryId(c.id);
+    setEditingCategoryName(c.name);
+  }
+
+  return (
+    <AppShell
+      active="trips"
+      title="Настройки поездки"
+      subtitle={
+        trip?.name
+          ? `Участники, кто за кого платит и категории — ${trip.name}`
+          : "Участники, кто за кого платит и категории"
+      }
+      tripName={trip?.name}
+      currency={currency || undefined}
+      tripMeta={
+        currency
+          ? `${currency} · ${persons.length} ${participantsWord(persons.length)}`
+          : undefined
+      }
+      accountName="Аккаунт"
+      accountEmail={user?.email}
+      hrefFor={tripHrefFor(tripId)}
+      onLogout={signOut.run}
+    >
+      {error ? <Banner kind="error">{error}</Banner> : null}
+
+      {/* ── 1. The trip itself ──────────────────────────────────────────────── */}
+      <section className={styles.block}>
+        <div className="section-label">
+          <h2 className="t-heading">Поездка</h2>
+        </div>
+        <Card>
+          <div className="card-pad">
+            <Field
+              htmlFor="s-trip-name"
+              label="Название"
+              hint={`Валюта поездки — ${currency || "…"}. Её нельзя изменить: все записанные суммы уже посчитаны в ней.`}
+            >
+              <Input
+                id="s-trip-name"
+                type="text"
+                maxLength={200}
+                placeholder={trip?.name ?? ""}
+                value={tripName}
+                onChange={(e) => setTripName(e.target.value)}
+              />
+            </Field>
+            <div className={styles.actions}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy || tripName.trim().length === 0}
+                onClick={() => rename.mutate(tripName.trim())}
+              >
+                Переименовать
+              </Button>
+            </div>
+          </div>
+        </Card>
+      </section>
+
+      {/* ── 2. The roster ───────────────────────────────────────────────────── */}
+      <section className={styles.block}>
+        <div className="section-label">
+          <h2 className="t-heading">Участники</h2>
+          <span className="t-caption">
+            {persons.length} {participantsWord(persons.length)}
+          </span>
+        </div>
+
+        <Card>
+          <div className="card-pad t-caption">
+            Переименовать можно в любой момент — прошлые расходы подхватят новое имя. «Кто за кого
+            платит» действует только на новые расходы: каждый записанный счёт помнит, как было в
+            момент записи. Чтобы позвать участника в приложение,{" "}
+            <a href={`/trips/${tripId}/members`}>создайте приглашение</a>.
+          </div>
+          {persons.map((p) => (
+            <Row key={p.id}>
+              {editingPersonId === p.id ? (
+                <div className={styles.editRow}>
+                  <Field htmlFor={`s-person-${p.id}`} label="Имя">
+                    <Input
+                      id={`s-person-${p.id}`}
+                      type="text"
+                      maxLength={120}
+                      value={editingPersonName}
+                      onChange={(e) => setEditingPersonName(e.target.value)}
+                    />
+                  </Field>
+                  <Field htmlFor={`s-person-payer-${p.id}`} label="Кто за него платит">
+                    <Select
+                      id={`s-person-payer-${p.id}`}
+                      value={p.settled_by === null ? SELF_SETTLED : String(p.settled_by)}
+                      onChange={(e) =>
+                        editPerson.mutate({
+                          id: p.id,
+                          settled_by:
+                            e.target.value === SELF_SETTLED ? null : Number(e.target.value),
+                        })
+                      }
+                    >
+                      <option value={SELF_SETTLED}>сам за себя</option>
+                      {payerOptions
+                        .filter((o) => o.id !== p.id)
+                        .map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.display_name}
+                          </option>
+                        ))}
+                    </Select>
+                  </Field>
+                  <div className={styles.actions}>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy || editingPersonName.trim().length === 0}
+                      onClick={() =>
+                        editPerson.mutate({ id: p.id, display_name: editingPersonName.trim() })
+                      }
+                    >
+                      Сохранить имя
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditingPersonId(null)}>
+                      Готово
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="row-main">
+                    <div className="row-title">
+                      {p.display_name}{" "}
+                      {p.user === user?.id ? <Tag>это вы</Tag> : null}
+                    </div>
+                    <div className="row-sub">{settlesLabel(p, persons)}</div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => startPersonRename(p)}
+                  >
+                    Изменить
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => removePerson.mutate(p.id)}
+                  >
+                    Убрать
+                  </Button>
+                </>
+              )}
+            </Row>
+          ))}
+        </Card>
+
+        <Card className={styles.addCard}>
+          <div className="card-pad">
+            <div className="t-kicker">Добавить участника</div>
+            <Field htmlFor="s-new-person" label="Имя">
+              <Input
+                id="s-new-person"
+                type="text"
+                maxLength={120}
+                placeholder="напр. Костя"
+                value={newPersonName}
+                onChange={(e) => setNewPersonName(e.target.value)}
+              />
+            </Field>
+            <Field
+              htmlFor="s-new-person-payer"
+              label="Кто за него платит"
+              hint="Если он платит сам — оставьте «сам за себя»."
+            >
+              <Select
+                id="s-new-person-payer"
+                value={newPersonPayer}
+                onChange={(e) => setNewPersonPayer(e.target.value)}
+              >
+                <option value={SELF_SETTLED}>сам за себя</option>
+                {payerOptions.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.display_name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className={styles.actions}>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || newPersonName.trim().length === 0}
+                onClick={() => addPerson.mutate()}
+              >
+                Добавить участника
+              </Button>
+            </div>
+          </div>
+        </Card>
+      </section>
+
+      {/* ── 3. Categories ───────────────────────────────────────────────────── */}
+      <section className={styles.block}>
+        <div className="section-label">
+          <h2 className="t-heading">Категории</h2>
+          <span className="t-caption">{activeCategories.length}</span>
+        </div>
+
+        {categoriesQuery.isLoading ? (
+          <Skeleton />
+        ) : categoriesQuery.isError ? (
+          <Banner
+            kind="error"
+            action={
+              <Button size="sm" variant="secondary" onClick={() => categoriesQuery.refetch()}>
+                Повторить
+              </Button>
+            }
+          >
+            Не удалось загрузить категории.
+          </Banner>
+        ) : (
+          <Card>
+            <div className="card-pad t-caption">
+              «Со счёта можно пить» решает, спросит ли форма «кто ел» и «кто пил» — алкоголь делится
+              отдельно, только между пившими. Включить можно когда угодно; выключить — только пока
+              по категории нет расходов.
+            </div>
+            {activeCategories.map((c) => (
+              <Row key={c.id}>
+                {editingCategoryId === c.id ? (
+                  <div className={styles.editRow}>
+                    <Field htmlFor={`s-cat-${c.id}`} label="Название">
+                      <Input
+                        id={`s-cat-${c.id}`}
+                        type="text"
+                        maxLength={80}
+                        value={editingCategoryName}
+                        onChange={(e) => setEditingCategoryName(e.target.value)}
+                      />
+                    </Field>
+                    <label className={styles.check} htmlFor={`s-cat-alc-${c.id}`}>
+                      <input
+                        id={`s-cat-alc-${c.id}`}
+                        type="checkbox"
+                        checked={c.supports_alcohol}
+                        disabled={busy}
+                        onChange={(e) =>
+                          editCategory.mutate({ id: c.id, supports_alcohol: e.target.checked })
+                        }
+                      />
+                      Со счёта можно пить
+                    </label>
+                    <div className={styles.actions}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy || editingCategoryName.trim().length === 0}
+                        onClick={() =>
+                          editCategory.mutate({ id: c.id, name: editingCategoryName.trim() })
+                        }
+                      >
+                        Сохранить название
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setEditingCategoryId(null)}>
+                        Готово
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="row-main">
+                      <div className="row-title">{c.name}</div>
+                      <div className="row-sub">
+                        {c.supports_alcohol ? "со счёта можно пить" : "без алкоголя"}
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => startCategoryRename(c)}
+                    >
+                      Изменить
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => removeCategory.mutate(c.id)}
+                    >
+                      Убрать
+                    </Button>
+                  </>
+                )}
+              </Row>
+            ))}
+          </Card>
+        )}
+
+        {removedCategories.length > 0 ? (
+          <Card className={styles.addCard}>
+            <div className="card-pad t-caption">
+              Убранные категории. Новые расходы в них записать нельзя, но прошлые остаются на месте
+              и по-прежнему называются так же.
+            </div>
+            {removedCategories.map((c) => (
+              <Row key={c.id} title={c.name} trailing={<Tag>убрана</Tag>} />
+            ))}
+          </Card>
+        ) : null}
+
+        <Card className={styles.addCard}>
+          <div className="card-pad">
+            <div className="t-kicker">Добавить категорию</div>
+            <Field htmlFor="s-new-cat" label="Название">
+              <Input
+                id="s-new-cat"
+                type="text"
+                maxLength={80}
+                placeholder="напр. Паром"
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+              />
+            </Field>
+            <label className={styles.check} htmlFor="s-new-cat-alc">
+              <input
+                id="s-new-cat-alc"
+                type="checkbox"
+                checked={newCategoryAlcohol}
+                onChange={(e) => setNewCategoryAlcohol(e.target.checked)}
+              />
+              Со счёта можно пить
+            </label>
+            <div className={styles.actions}>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || newCategoryName.trim().length === 0}
+                onClick={() => addCategory.mutate()}
+              >
+                Добавить категорию
+              </Button>
+            </div>
+          </div>
+        </Card>
+      </section>
+
+      {toast ? (
+        <Toast kind="success" onDismiss={() => setToast(null)}>
+          {toast}
+        </Toast>
+      ) : null}
+    </AppShell>
+  );
+}
+
+export default TripSettingsPage;

@@ -16,6 +16,8 @@
 //        history                   → HistoryPage
 //        reports                   → ReportsPage
 //        settle                    → SettlePage           (Sheet overlaid on balances)
+//        members                   → MembersPage          (roster + claim + invites)
+//        settings                  → TripSettingsPage     (trip/participants/categories)
 //
 // 05-12 wiring: every wave-5 screen (built in 05-06..05-11) is mounted in place of the wave-5
 // PLACEHOLDER stubs from 05-05.
@@ -64,6 +66,9 @@ const MembersPage = lazy(() =>
   import("../features/members/MembersPage").then((m) => ({ default: m.MembersPage })),
 );
 const InvitePage = lazy(() => import("../features/invite/InvitePage").then((m) => ({ default: m.InvitePage })));
+const TripSettingsPage = lazy(() =>
+  import("../features/trip-settings/TripSettingsPage").then((m) => ({ default: m.TripSettingsPage })),
+);
 
 /**
  * Suspense fallback for a lazy chunk that is still loading. A minimal polite live-region (the
@@ -147,6 +152,10 @@ export const routes = [
           { path: "settle", element: <SettlePage /> },
           // MEMBER-02: roster + "this participant is me" + invite management.
           { path: "members", element: <MembersPage /> },
+          // UX-05 / UX-10: the "можно поменять позже в настройках" the create-trip wizard has
+          // always promised — rename the trip, add/rename/remove participants, re-point «кто за
+          // кого платит», and own the category list.
+          { path: "settings", element: <TripSettingsPage /> },
         ],
       },
 
