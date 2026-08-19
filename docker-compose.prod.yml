@@ -1,0 +1,105 @@
+# Trip Budget Planner — PRODUCTION overlay (docs/DEPLOY.md Option B).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Requires Compose v2.24+ for the `!reset` tag (ports are merged by
+# {ip,target,published,protocol}, so a plain `ports: []` would NOT remove the base mappings —
+# it would silently leave them published).
+#
+# What this changes versus the local stack:
+#
+#   * ADDS `caddy` — the only service published to the host. It terminates TLS with automatic
+#     Let's Encrypt certificates and forwards `X-Forwarded-Proto: https`, which frontend/nginx.conf
+#     now passes through verbatim (its `map` block) so Django's SECURE_PROXY_SSL_HEADER sees
+#     "https" and SECURE_SSL_REDIRECT stops redirect-looping (finding D-02).
+#
+#   * UNPUBLISHES web (:8000) and frontend (:5173) — finding D-04. On a VPS the base mappings bind
+#     0.0.0.0, and `ufw` does NOT close them: Docker inserts its own DNAT/FORWARD rules ahead of
+#     ufw's INPUT chain. Published :8000 is the serious one — it reaches gunicorn directly, where
+#     SECURE_PROXY_SSL_HEADER trusts a CLIENT-SUPPLIED `X-Forwarded-Proto: https`, defeating the
+#     HTTPS redirect and letting the JWT cookie travel in clear.
+#
+#   * Flips `web` to config.settings.prod (DEBUG off, secure cookies, HSTS, env-required
+#     SECRET_KEY/ALLOWED_HOSTS/CSRF_TRUSTED_ORIGINS).
+#
+#   * Caps and rotates container logs — finding D-10. The default json-file driver is unbounded;
+#     Postgres logs every connection and gunicorn now logs every request, so an unattended box
+#     fills its disk and Postgres stops accepting writes.
+#
+#   * Adds healthchecks to web and frontend — finding D-09. `restart: unless-stopped` reacts only
+#     to a process EXIT; a gunicorn worker wedged on a dead DB connection stays "running" while
+#     the site is down.
+#
+# Secrets come from `.env` ON THE SERVER (copy .env.prod.example, fill in place). NEVER rsync the
+# local .env — it is a tunnel/dev file and will crash-loop the container (finding D-05).
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    logging: *default-logging
+
+  web:
+    # See the D-04 note above — nothing but Caddy is reachable from outside the compose network.
+    ports: !reset []
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+    logging: *default-logging
+    healthcheck:
+      # Probed over plain loopback http from inside the container, so config.settings.prod lists
+      # this path in SECURE_REDIRECT_EXEMPT (otherwise every probe would 301 and the container
+      # would be marked unhealthy forever). `urllib` avoids adding curl to the slim image; it
+      # raises a non-zero exit on any status other than 2xx.
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/api/healthz/", timeout=5)
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # Generous: the entrypoint runs migrate + collectstatic before gunicorn binds, and the very
+      # first boot on an empty database applies every migration.
+      start_period: 90s
+
+  frontend:
+    ports: !reset []
+    logging: *default-logging
+    healthcheck:
+      # busybox wget (nginx:alpine); -O /dev/null keeps it from writing into the image.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # Interpolated by Compose from the project `.env`. The `:?` form FAILS THE COMMAND with
+      # this message rather than starting Caddy on an empty hostname and burning Let's Encrypt
+      # validation attempts (5 failures per hostname per hour).
+      TBP_DOMAIN: ${TBP_DOMAIN:?set TBP_DOMAIN in .env (see .env.prod.example)}
+      TBP_ACME_EMAIL: ${TBP_ACME_EMAIL:?set TBP_ACME_EMAIL in .env (see .env.prod.example)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates + the ACME account key. Persisting these is what stops Caddy re-issuing on
+      # every recreate — and re-issuing is rate-limited, so losing this volume mid-trip can mean
+      # an hour with no certificate.
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *default-logging
+
+volumes:
+  caddy_data:
+  caddy_config:

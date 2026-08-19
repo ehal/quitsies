@@ -1,0 +1,24 @@
+# Trip Budget Planner — Caddy site config (used only by docker-compose.prod.yml).
+#
+# Caddy is the TLS edge: it obtains and renews Let's Encrypt certificates automatically (no
+# certbot cron to babysit from abroad), redirects http->https, and — the part the app depends on
+# — sets `X-Forwarded-Proto: https` on the upstream request. frontend/nginx.conf forwards that
+# value verbatim, so Django's SECURE_PROXY_SSL_HEADER sees "https", SECURE_SSL_REDIRECT does not
+# loop, and HSTS (which SecurityMiddleware gates on request.is_secure()) is actually emitted.
+#
+# {$VAR} placeholders are read from the container environment, which docker-compose.prod.yml
+# populates from the project .env.
+
+{
+	# ACME account e-mail. Let's Encrypt sends certificate-expiry warnings here — the one alert
+	# that arrives even if every other monitor is misconfigured.
+	email {$TBP_ACME_EMAIL}
+}
+
+{$TBP_DOMAIN} {
+	# nginx:alpine ships with gzip off, so without this the ~435 kB JS entry bundle crosses a
+	# Greek mobile connection uncompressed.
+	encode zstd gzip
+
+	reverse_proxy frontend:80
+}
