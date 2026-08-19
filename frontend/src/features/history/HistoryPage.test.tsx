@@ -341,3 +341,24 @@ describe("HistoryPage — deleting a transfer", () => {
     expect(screen.getByText("Удалить перевод?")).toBeInTheDocument();
   });
 });
+
+
+describe("HistoryPage — a failed settlements request is not silent", () => {
+  it("says the transfers are missing instead of quietly rendering expenses only", async () => {
+    // The settlements are a SEPARATE request merged into the same list. When it failed the page
+    // still rendered every expense and looked complete — while omitting the transfers, which are
+    // exactly what makes a settled debt look unpaid. A group reading that would conclude someone
+    // still owes money they already handed over.
+    server.use(
+      http.get("*/api/settlements/", () => new HttpResponse(null, { status: 500 })),
+    );
+    renderHistory();
+
+    expect(await screen.findByText("Переводы не загрузились")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument();
+    // The expenses that DID load are still shown — this is a warning, not a full-page error.
+    await waitFor(() =>
+      expect(screen.getAllByText(/Ужин в таверне/).length).toBeGreaterThan(0),
+    );
+  });
+});

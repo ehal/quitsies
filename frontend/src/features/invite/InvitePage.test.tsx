@@ -130,3 +130,36 @@ describe("InvitePage", () => {
     expect(await screen.findByText(/уже участник/)).toBeInTheDocument();
   });
 });
+
+
+describe("InvitePage — a server failure is not a dead link", () => {
+  it("offers a retry on a 5xx instead of declaring the invitation expired", async () => {
+    // Telling someone their link is dead when it is not is the one error on this screen that
+    // cannot be recovered from: they will not try again, and the inviter never learns it failed.
+    // The token exists only inside that link, so a wrong "expired" is the end of the invitation.
+    server.use(
+      http.post("*/api/invitations/preview/", () => new HttpResponse(null, { status: 503 })),
+    );
+    renderInvite();
+
+    expect(await screen.findByText("Не удалось открыть приглашение")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument();
+  });
+
+  it("still calls a REJECTED token dead", async () => {
+    // The positive control: a 400 INVITATION_INVALID really does mean revoked / expired / used /
+    // never existed — all collapsed into one code so the endpoint cannot be used as an oracle.
+    server.use(
+      http.post("*/api/invitations/preview/", () =>
+        HttpResponse.json(
+          { code: "INVITATION_INVALID", detail: "This invitation link is no longer valid" },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderInvite();
+
+    expect(await screen.findByText(/Ссылка больше не действует/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).toBeNull();
+  });
+});

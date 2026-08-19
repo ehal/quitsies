@@ -30,6 +30,17 @@ const DEAD_LINK_BODY =
 const NETWORK_ERROR = "Не удалось связаться с сервером. Проверьте связь и попробуйте ещё раз.";
 const ALREADY_MEMBER = "Вы уже участник этой поездки.";
 
+/**
+ * True only when the SERVER rejected the token. Every invalidity — revoked, expired, already
+ * used, never existed — collapses to the single INVITATION_INVALID code on purpose (so the
+ * endpoint cannot be used as an oracle), and that 400 is the ONLY answer that means the link is
+ * dead. A 5xx, a throttle or a dropped connection says nothing about the invitation.
+ */
+function isDeadLink(error: unknown): boolean {
+  const ui = toUiError(error);
+  return ui.kind === "domain" || ui.kind === "fields";
+}
+
 export function InvitePage() {
   const { token = "" } = useParams<{ token: string }>();
   const { user, isLoading: sessionLoading } = useSession();
@@ -83,9 +94,33 @@ export function InvitePage() {
               <Skeleton />
             </>
           ) : preview.isError ? (
-            <Banner kind="error" title={DEAD_LINK_TITLE}>
-              {DEAD_LINK_BODY}
-            </Banner>
+            // Only a REJECTED token means the link is dead. A 5xx, a throttle or a dropped
+            // connection says nothing about the invitation — and telling someone their link is
+            // expired when it is not is the one error here that cannot be recovered from, because
+            // they will not try again and the inviter cannot re-send what they never saw fail.
+            isDeadLink(preview.error) ? (
+              <Banner kind="error" title={DEAD_LINK_TITLE}>
+                {DEAD_LINK_BODY}
+              </Banner>
+            ) : (
+              <Banner
+                kind="error"
+                title="Не удалось открыть приглашение"
+                action={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => preview.refetch()}
+                    disabled={preview.isFetching}
+                  >
+                    {preview.isFetching ? "Пробую…" : "Повторить"}
+                  </Button>
+                }
+              >
+                Сервер не ответил. Ссылка, скорее всего, в порядке — проверьте соединение и
+                попробуйте ещё раз.
+              </Banner>
+            )
           ) : preview.data ? (
             <>
               <p className={styles.kicker}>Вас приглашают в поездку</p>

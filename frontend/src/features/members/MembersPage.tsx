@@ -50,7 +50,7 @@ function shareUrl(invitePath: string): string {
 }
 
 export function MembersPage() {
-  const { tripId, trip, persons, currency } = useActiveTrip();
+  const { tripId, trip, persons, currency, isLoading } = useActiveTrip();
   const { user } = useSession();
   const queryClient = useQueryClient();
   const signOut = useLogout();
@@ -149,6 +149,13 @@ export function MembersPage() {
           {me ? (
             <div className="card-pad">
               Вы — <b>{me.display_name}</b>
+            </div>
+          ) : isLoading ? (
+            // Saying «все участники уже заняты» before the roster has arrived tells a brand-new
+            // invitee the exact opposite of the truth, on the one screen whose whole job is to let
+            // them claim their row — and it reads as final, so they stop.
+            <div className="card-pad t-caption" role="status" aria-live="polite">
+              Загружаем участников…
             </div>
           ) : unclaimed.length === 0 ? (
             <div className="card-pad">

@@ -231,6 +231,31 @@ export function HistoryPage() {
       hrefFor={hrefFor}
       settingsHref={`/trips/${tripId}/settings`}
     >
+      {/* The settlements are a SEPARATE request merged into the same list. When it fails the
+          expenses still render, so the page looked complete while silently omitting every
+          transfer — the one thing that makes a debt look unpaid. Say it, and offer the retry;
+          this is the same "a visible try again beats an invisible lie" rule the offline work
+          established. Not a full-page error: the expenses that DID load are still worth seeing. */}
+      {!showLoading && settlementsQuery.isError ? (
+        <Banner
+          kind="error"
+          title="Переводы не загрузились"
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => settlementsQuery.refetch()}
+              disabled={settlementsQuery.isFetching}
+            >
+              {settlementsQuery.isFetching ? "Обновляю…" : "Повторить"}
+            </Button>
+          }
+        >
+          Ниже показаны только расходы. Уже сделанные переводы в списке отсутствуют, поэтому долг
+          может выглядеть больше, чем он есть.
+        </Banner>
+      ) : null}
+
       {showLoading ? (
         <LedgerSkeleton />
       ) : historyQuery.isError ? (

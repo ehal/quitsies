@@ -76,7 +76,15 @@ export function AuthPage() {
 
   function goToMode(next: Mode) {
     setServerError(null);
-    navigate(next === "register" ? "/register" : "/login");
+    // KEEP THE QUERY STRING. The invite flow sends a logged-out visitor to
+    // /register?next=/invite/<token>; someone who already has an account taps «Войти», and
+    // dropping ?next= here landed them on /trips with no idea what they were invited to — and no
+    // way back, because the token only ever existed in that link. The tab toggle is one tap and
+    // it silently threw the invitation away.
+    navigate({
+      pathname: next === "register" ? "/register" : "/login",
+      search: location.search,
+    });
   }
 
   /** Establish the session: drop stale anonymous cache, then redirect (validated ?next= or /trips). */
