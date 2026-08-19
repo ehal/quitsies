@@ -89,7 +89,10 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .app-header {
   position: sticky; top: 0; z-index: 20;
   display: flex; align-items: center; gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
+  /* FE-07: `viewport-fit=cover` (index.html) lets the installed window paint under the notch, so
+     the top padding has to clear it — otherwise the trip name sits behind the status bar in a
+     standalone launch. `max()` keeps the normal in-browser padding everywhere else. */
+  padding: max(var(--sp-3), env(safe-area-inset-top)) var(--sp-4) var(--sp-3);
   background: color-mix(in oklab, var(--bg) 90%, transparent);
   backdrop-filter: saturate(1.1) blur(8px);
   border-bottom: 1px solid var(--border);
@@ -370,12 +373,18 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
   border-radius: var(--r-lg) var(--r-lg) 0 0;
   box-shadow: var(--e3);
   animation: sheet-up var(--dur-slow) var(--ease-spring);
+  /* FE-07: the sheet is the one bottom-anchored surface that had no inset (the bottom nav already
+     had one). Under `viewport-fit=cover` its confirm buttons — «Удалить расход», «Сохранить» —
+     would sit under the home indicator, which is exactly where a mis-tap is expensive. */
+  padding-bottom: env(safe-area-inset-bottom);
 }
 .sheet-grip { width: 40px; height: 4px; border-radius: 2px; background: var(--border-strong); margin: var(--sp-3) auto var(--sp-1); }
 @keyframes sheet-up { from { transform: translate(-50%, 100%); } to { transform: translate(-50%, 0); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @media (min-width: 1024px) {
-  .sheet { bottom: auto; top: 50%; transform: translate(-50%, -50%); max-width: 480px; border-radius: var(--r-lg); animation: dialog-in var(--dur-base) var(--ease-out); }
+  /* Centred dialog at >=1024px — it is no longer bottom-anchored, so the safe-area padding would
+     just be dead space. */
+  .sheet { bottom: auto; top: 50%; transform: translate(-50%, -50%); max-width: 480px; border-radius: var(--r-lg); animation: dialog-in var(--dur-base) var(--ease-out); padding-bottom: 0; }
   @keyframes dialog-in { from { opacity: 0; transform: translate(-50%, calc(-50% + 8px)); } to { opacity: 1; transform: translate(-50%, -50%); } }
   .sheet-grip { display: none; }
 }

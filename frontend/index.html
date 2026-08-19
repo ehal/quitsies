@@ -2,8 +2,31 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover lets the standalone (installed) window paint under the notch and the
+         home indicator, and ACTIVATES env(safe-area-inset-*) — the bottom nav and the sheet both
+         pad themselves with it (design-system.css). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Trip Budget Planner</title>
+
+    <!-- PWA (FE-07) — INSTALLABILITY, NOT OFFLINE. There is deliberately no service worker: the
+         app's answer to a dead connection is an honest «попробуйте ещё раз», and a caching worker
+         would resurrect exactly the "the UI says something untrue" failure mode that was removed.
+         What this buys is a home-screen icon that launches chrome-less, which is what a group
+         entering expenses on their phones actually needs. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- #FCFAF7 is --bg, oklch(98.5% 0.004 75), converted to sRGB. It MUST stay equal to the
+         manifest's theme_color (a test pins that) — the mobile header is the same colour, so the
+         Android status bar blends into it instead of drawing a band. -->
+    <meta name="theme-color" content="#FCFAF7" />
+
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- iOS ignores the manifest's icons for the home screen and will not take an SVG here. -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Trip Budget" />
   </head>
   <body>
     <div id="root"></div>
