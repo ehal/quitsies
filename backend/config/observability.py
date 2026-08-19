@@ -66,6 +66,18 @@ def init_sentry(env, *, service: str = "web") -> bool:
         # default body capture would post those same tokens to a third party on any 500 during an
         # accept. Anyone raising this to "medium"/"always" is undoing that decision.
         max_request_body_size="never",
+        # No stack-frame LOCALS either — and this one is the reason the line above is not enough
+        # on its own. sentry-sdk defaults `include_local_variables=True`, so every frame in a
+        # traceback arrives with its local variables attached. `resolve_invitation(raw_token)` and
+        # `accept_invitation(raw_token=...)` hold the token in a local literally named
+        # `raw_token`; the SDK's EventScrubber matches exact lower-cased keys against its denylist,
+        # which contains "token" but NOT "raw_token", so it passes straight through. The same is
+        # true of any local holding a password in the auth views. Turning the whole feature off is
+        # the only guarantee that survives someone renaming a variable.
+        #
+        # The cost is real — no local values in a traceback — and worth paying: this app's bugs are
+        # arithmetic, and the arithmetic inputs are already in the audit log.
+        include_local_variables=False,
     )
     sentry_sdk.set_tag("service", service)
     return True

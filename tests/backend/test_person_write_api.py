@@ -21,7 +21,8 @@ running Postgres.
 
 import pytest
 
-from apps.trips.models import Person
+from apps.audit.models import AuditLogEntry
+from apps.trips.models import Person, Trip
 from apps.trips.services import create_trip
 from tests.backend.factories import UserFactory
 
@@ -365,3 +366,318 @@ def test_person_list_trip_filter_isolates_to_requested_trip(api_client):
     ids = {row["id"] for row in resp.json()["results"]}
     assert a_person.id in ids
     assert b_person.id not in ids
+
+
+# =========================================================================== #
+# The audit trail for roster and trip edits.
+#
+# CLAUDE.md's rule is "every create/edit/disable writes an append-only AuditLogEntry with actor +
+# required reason". DELETE always went through the audited soft-delete, but CREATE and PATCH went
+# straight through DRF's default `serializer.save()` and left NO trace — a gap that was invisible
+# while nothing in the UI called them, and stopped being invisible the moment the trip-settings
+# screen shipped.
+#
+# It matters for this product specifically: a rename changes whose name appears on every past
+# expense, and re-pointing `settled_by` changes who future bills roll up onto. Both are exactly
+# what a group argues about afterwards, and the audit log is the only thing that can answer it.
+# =========================================================================== #
+def test_creating_a_person_writes_a_create_audit_row(api_client):
+    """POST /api/persons/ -> 201 AND an ``action="create"`` row naming the actor."""
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.post(
+        "/api/persons/", {"trip": trip.id, "display_name": "Костя"}, format="json"
+    )
+    assert resp.status_code == 201, resp.content
+
+    entry = AuditLogEntry.objects.get(
+        trip=trip, action="create", target_type="trips.person", target_id=resp.json()["id"]
+    )
+    assert entry.actor_id == owner.id
+    assert entry.before is None
+    assert entry.after["display_name"] == "Костя"
+
+
+def test_renaming_a_person_writes_an_edit_audit_row_with_before_and_after(api_client):
+    """PATCH display_name -> an ``edit`` row carrying BOTH names.
+
+    The before/after pair is the whole point: "Женя" appearing on a bill they say they never
+    shared is answerable only if the log records what the name used to be.
+    """
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    person = Person.objects.create(trip=trip, display_name="Женя")
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.patch(
+        f"/api/persons/{person.id}/", {"display_name": "Евгений"}, format="json"
+    )
+    assert resp.status_code == 200, resp.content
+
+    entry = AuditLogEntry.objects.get(
+        trip=trip, action="edit", target_type="trips.person", target_id=person.id
+    )
+    assert entry.actor_id == owner.id
+    assert entry.before["display_name"] == "Женя"
+    assert entry.after["display_name"] == "Евгений"
+    assert entry.reason  # accountable actions carry a non-blank reason
+
+
+def test_repointing_the_payer_overlay_is_audited(api_client):
+    """PATCH settled_by -> an ``edit`` row recording the old and new payer."""
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    payer = Person.objects.create(trip=trip, display_name="Женя")
+    dependent = Person.objects.create(trip=trip, display_name="Галя")
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.patch(
+        f"/api/persons/{dependent.id}/", {"settled_by": payer.id}, format="json"
+    )
+    assert resp.status_code == 200, resp.content
+    dependent.refresh_from_db()
+    assert dependent.settled_by_id == payer.id
+
+    entry = AuditLogEntry.objects.get(
+        trip=trip, action="edit", target_type="trips.person", target_id=dependent.id
+    )
+    assert entry.before["settled_by_id"] is None
+    assert entry.after["settled_by_id"] == payer.id
+
+
+def test_clearing_the_payer_overlay_is_not_mistaken_for_absence(api_client):
+    """PATCH ``settled_by: null`` must actually SELF-SETTLE the person, and be audited.
+
+    ``None`` is a meaningful value here, not "argument omitted" — so the service takes a sentinel
+    default. Without that distinction a plain rename would silently detach every dependent from
+    their payer, which moves real money.
+    """
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    payer = Person.objects.create(trip=trip, display_name="Женя")
+    dependent = Person.objects.create(trip=trip, display_name="Галя", settled_by=payer)
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.patch(f"/api/persons/{dependent.id}/", {"settled_by": None}, format="json")
+    assert resp.status_code == 200, resp.content
+    dependent.refresh_from_db()
+    assert dependent.settled_by_id is None
+
+    entry = AuditLogEntry.objects.get(
+        trip=trip, action="edit", target_type="trips.person", target_id=dependent.id
+    )
+    assert entry.before["settled_by_id"] == payer.id
+    assert entry.after["settled_by_id"] is None
+
+
+def test_a_rename_does_not_detach_the_payer(api_client):
+    """PATCH display_name ALONE leaves ``settled_by`` exactly as it was, and audits one change.
+
+    This is the regression the sentinel exists to prevent: a rename that quietly re-routes who
+    pays for whom would change the balances without anyone touching the overlay.
+    """
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    payer = Person.objects.create(trip=trip, display_name="Женя")
+    dependent = Person.objects.create(trip=trip, display_name="Галя", settled_by=payer)
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.patch(f"/api/persons/{dependent.id}/", {"display_name": "Галина"}, format="json")
+    assert resp.status_code == 200, resp.content
+    dependent.refresh_from_db()
+    assert dependent.display_name == "Галина"
+    assert dependent.settled_by_id == payer.id
+
+
+def test_a_no_op_patch_writes_no_audit_row(api_client):
+    """Re-submitting the same values is accepted and records nothing.
+
+    An audit entry that records no change is noise in the one log that has to stay readable.
+    """
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    person = Person.objects.create(trip=trip, display_name="Женя")
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.patch(f"/api/persons/{person.id}/", {"display_name": "Женя"}, format="json")
+    assert resp.status_code == 200, resp.content
+    assert not AuditLogEntry.objects.filter(
+        action="edit", target_type="trips.person", target_id=person.id
+    ).exists()
+
+
+def test_renaming_a_trip_is_audited(api_client):
+    """PATCH /api/trips/:id/ -> the new name is stored and an ``edit`` row records both."""
+    owner = UserFactory()
+    trip = _trip_owned_by(owner, name="Greek Island")
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.patch(f"/api/trips/{trip.id}/", {"name": "Наксос"}, format="json")
+    assert resp.status_code == 200, resp.content
+    assert resp.json()["name"] == "Наксос"
+    trip.refresh_from_db()
+    assert trip.name == "Наксос"
+
+    entry = AuditLogEntry.objects.get(
+        trip=trip, action="edit", target_type="trips.trip", target_id=trip.id
+    )
+    assert entry.before["name"] == "Greek Island"
+    assert entry.after["name"] == "Наксос"
+
+
+def test_renaming_a_trip_cannot_change_its_currency(api_client):
+    """A PATCH naming a different currency renames but leaves the currency alone.
+
+    The currency is the scale every stored amount was split on; changing it after the fact would
+    silently reinterpret the whole ledger. ``rename_trip`` only ever writes ``name``.
+    """
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.patch(
+        f"/api/trips/{trip.id}/", {"name": "Наксос", "currency": "USD"}, format="json"
+    )
+    assert resp.status_code == 200, resp.content
+    trip.refresh_from_db()
+    assert trip.name == "Наксос"
+    assert trip.currency == "EUR"
+
+
+def test_a_non_member_cannot_rename_a_trip(api_client):
+    """The membership scope still governs the audited path -> 404, nothing written."""
+    owner = UserFactory()
+    outsider = UserFactory()
+    trip = _trip_owned_by(owner, name="Greek Island")
+    api_client.force_authenticate(user=outsider)
+
+    resp = api_client.patch(f"/api/trips/{trip.id}/", {"name": "Взлом"}, format="json")
+    assert resp.status_code == 404
+    trip.refresh_from_db()
+    assert trip.name == "Greek Island"
+    assert not AuditLogEntry.objects.filter(target_type="trips.trip", action="edit").exists()
+    assert Trip.objects.filter(name="Взлом").count() == 0
+
+
+# =========================================================================== #
+# Removing a participant who is still in the ACTIVE ledger.
+#
+# The roster is active-only but the LEDGER is not. Before this guard, one tap on «Убрать» left
+# `compute_trip_balances` still emitting the removed person's id, so the core «кто кому должен»
+# answer degraded to «#42 должен Жене €31.07» — and the edit screen, which rebuilds participation
+# from the ACTIVE roster, would silently drop their share from any bill edited afterwards and
+# re-split it over whoever remained. Money moving because someone was tidied out of a list.
+# =========================================================================== #
+def _expense_with(trip, owner, *people, drank=False):
+    """One €30 expense in ``trip`` shared by ``people``, paid in full by the first of them."""
+    from decimal import Decimal
+
+    from apps.expenses.models import Expense, Participation, Payment
+    from apps.trips.models import Category
+
+    category = Category.objects.create(trip=trip, name="Еда", supports_alcohol=True)
+    expense = Expense.objects.create(
+        trip=trip,
+        category=category,
+        date="2026-05-02",
+        total=Decimal("30.00"),
+        created_by=owner,
+    )
+    for person in people:
+        Participation.objects.create(
+            expense=expense, trip=trip, person=person, ate=True, drank=drank
+        )
+    Payment.objects.create(
+        expense=expense, trip=trip, payer=people[0], amount=Decimal("30.00")
+    )
+    return expense
+
+
+def test_cannot_remove_a_participant_who_is_in_a_recorded_expense(api_client):
+    """DELETE a person with an active Participation -> 400 ``PERSON_IN_LEDGER``, nothing changes."""
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    payer = Person.objects.create(trip=trip, display_name="Женя")
+    eater = Person.objects.create(trip=trip, display_name="Тимофей")
+    _expense_with(trip, owner, payer, eater)
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.delete(f"/api/persons/{eater.id}/", {"reason": "чистка"}, format="json")
+    assert resp.status_code == 400, resp.content
+    assert resp.json()["code"] == "PERSON_IN_LEDGER"
+    eater.refresh_from_db()
+    assert eater.status == Person.Status.ACTIVE
+
+
+def test_cannot_remove_a_participant_who_only_paid(api_client):
+    """A payer with no participation row is still in the ledger — the guard covers Payment too."""
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    payer = Person.objects.create(trip=trip, display_name="Женя")
+    eater = Person.objects.create(trip=trip, display_name="Тимофей")
+    # `payer` fronted the bill but did not eat: no Participation row, one Payment row.
+    from decimal import Decimal
+
+    from apps.expenses.models import Expense, Participation, Payment
+    from apps.trips.models import Category
+
+    category = Category.objects.create(trip=trip, name="Еда", supports_alcohol=True)
+    expense = Expense.objects.create(
+        trip=trip, category=category, date="2026-05-02", total=Decimal("30.00"), created_by=owner
+    )
+    Participation.objects.create(expense=expense, trip=trip, person=eater, ate=True)
+    Payment.objects.create(expense=expense, trip=trip, payer=payer, amount=Decimal("30.00"))
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.delete(f"/api/persons/{payer.id}/", {"reason": "чистка"}, format="json")
+    assert resp.status_code == 400, resp.content
+    assert resp.json()["code"] == "PERSON_IN_LEDGER"
+
+
+def test_cannot_remove_a_participant_who_is_in_a_settlement(api_client):
+    """A transfer counts as the ledger too, in either direction."""
+    from decimal import Decimal
+
+    from apps.expenses.models import Settlement
+
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    a = Person.objects.create(trip=trip, display_name="Женя")
+    b = Person.objects.create(trip=trip, display_name="Толя")
+    Settlement.objects.create(
+        trip=trip,
+        from_payer=b,
+        to_payer=a,
+        amount=Decimal("50.00"),
+        date="2026-05-04",
+        created_by=owner,
+    )
+    api_client.force_authenticate(user=owner)
+
+    for person in (a, b):
+        resp = api_client.delete(
+            f"/api/persons/{person.id}/", {"reason": "чистка"}, format="json"
+        )
+        assert resp.status_code == 400, resp.content
+        assert resp.json()["code"] == "PERSON_IN_LEDGER"
+
+
+def test_a_participant_with_no_ledger_rows_can_still_be_removed(api_client):
+    """The positive control: someone added by mistake and never used is free to remove.
+
+    Without this the guard would be indistinguishable from "the roster is immutable", which is
+    exactly the state UX-05 existed to fix.
+    """
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    keep = Person.objects.create(trip=trip, display_name="Женя")
+    typo = Person.objects.create(trip=trip, display_name="Тимофйе")
+    _expense_with(trip, owner, keep)
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.delete(f"/api/persons/{typo.id}/", {"reason": "опечатка"}, format="json")
+    assert resp.status_code == 204, resp.content
+    typo.refresh_from_db()
+    assert typo.status == Person.Status.DISABLED

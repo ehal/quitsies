@@ -550,9 +550,10 @@ class TripSetupView(APIView):
 
 
 # =========================================================================== #
-# Phase 6 — categories read-only list (EXP-01 / EXP-03). The SPA fetches a trip's
-# REAL category ids + names instead of the hardcoded SEEDED_CATEGORY_IDS={food:1,
-# store:2,exc:3} guess that posts a FOREIGN category id -> 400 on any 2nd+ trip.
+# Categories (EXP-01 / EXP-03, then UX-10). The SPA fetches a trip's REAL category
+# ids + names — the hardcoded SEEDED_CATEGORY_IDS={food:1,store:2,exc:3} guess it used
+# to make is gone from the client entirely — and since UX-10 this is a full write
+# surface, not the read-only list Phase 6 shipped.
 # =========================================================================== #
 class CategoryViewSet(
     SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.ModelViewSet

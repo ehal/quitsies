@@ -85,6 +85,15 @@ NOT_DISABLED = "NOT_DISABLED"
 #: "who owes whom" screen simply stops loading. Mapped to HTTP 400.
 CATEGORY_ALCOHOL_LOCKED = "CATEGORY_ALCOHOL_LOCKED"
 
+#: an attempt to remove a Person who still appears in the ACTIVE ledger (UX-05). The roster is
+#: active-only, but the ledger is not: ``compute_trip_balances`` keeps emitting the removed
+#: person's id, so the balances screen degrades "Тимофей должен Жене €31.07" to "#42 должен Жене
+#: €31.07" — the core answer, rendered unreadable. Worse, the edit screen rebuilds participation
+#: from the ACTIVE roster, so a later edit of an old bill silently drops the removed person's
+#: share and re-splits it over whoever is left. Mapped to HTTP 400.
+PERSON_IN_LEDGER = "PERSON_IN_LEDGER"
+
+
 #: an ``Idempotency-Key`` was reused within a trip for a DIFFERENT logical payload (G1). The key
 #: promised "this is the same request"; a different payload means the client reused the key by
 #: mistake. The view maps this to HTTP 409 (a conflict — the same mechanism as the re-disable 409),
@@ -1342,4 +1351,32 @@ def assert_alcohol_flag_removable(category):
             CATEGORY_ALCOHOL_LOCKED,
             "Expenses are already filed under this category, so its alcohol setting can no "
             "longer be turned off — create a new category instead.",
+        )
+
+
+def assert_person_not_in_ledger(person):
+    """Raise ``PERSON_IN_LEDGER`` if ``person`` still appears in any ACTIVE expense or settlement.
+
+    The symmetric guard to ``assert_alcohol_flag_removable``: both refuse a roster edit that would
+    silently rewrite recorded money. Removing someone who is only in the roster is free and stays
+    free — this only blocks removing someone the ledger still refers to.
+
+    Counts participations, payments and settlements (either direction). ACTIVE only, deliberately:
+    a soft-deleted expense contributes nothing to any balance, and refusing on its account would
+    make the roster permanently unpruneable after any correction. Restoring such an expense later
+    would reference a tombstoned person — the same class of tradeoff the alcohol guard resolves the
+    other way, and the difference is that a tombstoned PERSON still renders (the read paths resolve
+    names via the id), whereas a flipped alcohol flag silently re-splits.
+    """
+    in_ledger = (
+        Participation.objects.filter(person=person).exists()
+        or Payment.objects.filter(payer=person).exists()
+        or Settlement.objects.filter(from_payer=person).exists()
+        or Settlement.objects.filter(to_payer=person).exists()
+    )
+    if in_ledger:
+        raise DomainValidationError(
+            PERSON_IN_LEDGER,
+            "This participant already appears in recorded expenses or transfers and cannot be "
+            "removed; their share would be redistributed and the balances would stop naming them.",
         )

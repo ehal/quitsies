@@ -465,7 +465,7 @@ class ReceiptReadSerializer(serializers.ModelSerializer):
 
 
 # --------------------------------------------------------------------------- #
-# Category serializer (EXP-01 / EXP-03) — read-only list of a trip's categories.
+# Category serializer (EXP-01 / EXP-03, then UX-10) — a trip's categories, read AND write.
 # --------------------------------------------------------------------------- #
 class CategorySerializer(serializers.ModelSerializer):
     """Serialize a trip ``Category`` for ``/api/categories/`` (read AND write — UX-10).

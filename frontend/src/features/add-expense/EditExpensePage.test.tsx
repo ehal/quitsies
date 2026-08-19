@@ -281,3 +281,100 @@ describe("EditExpensePage — edge cases", () => {
     expect(await screen.findByText("Не удалось открыть расход")).toBeInTheDocument();
   });
 });
+
+
+describe("EditExpensePage — regressions the first review caught", () => {
+  it("saves an untouched by-item alcohol line, whose qty the server returns as \"3.0000\"", async () => {
+    // `qty` is a DecimalField(decimal_places=4), so a whole COUNT of shots comes back as
+    // "3.0000" — and the submit guard validates a by-item quantity with /^\d+$/, correctly,
+    // because a count of shots is a whole number. The string the server itself produced therefore
+    // failed the client's own check, and pressing «Сохранить изменения» did nothing at all: no
+    // sheet, no request, no message. The fix trims the all-zero fraction at the hydrate boundary.
+    const user = userEvent.setup();
+    let puts = 0;
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          alcohol_lines: [{ kind: "item", unit_price: "4.50", qty: "3.0000" }],
+        }),
+      ),
+      http.put("*/api/expenses/:id/", () => {
+        puts += 1;
+        return HttpResponse.json(greek.tavernaDetail);
+      }),
+    );
+    renderEdit();
+    await waitForHydrated();
+
+    await user.click(screen.getAllByRole("button", { name: "Сохранить изменения" })[0]);
+    // The confirm sheet is the proof the guard let it through.
+    expect(await screen.findByText("Сохранить изменения?")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Причина правки"), "правка");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(puts).toBe(1));
+  });
+
+  it("waits for the category list before deciding whether the bill asks «кто ел»", async () => {
+    // The hydrate freezes `categorySupportsAlcohol` ONCE. When the categories query had not
+    // resolved, the recorded category could not be found and the fallback said false — hiding
+    // steps C/D and making toPayload send ate:true for EVERYONE, silently re-splitting a bill
+    // where someone had not eaten. Delaying /categories/ makes that ordering deterministic.
+    let captured: Record<string, unknown> | null = null;
+    server.use(
+      http.get("*/api/categories/", async () => {
+        await new Promise((r) => setTimeout(r, 80));
+        return HttpResponse.json(greek.categories);
+      }),
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          alcohol_lines: [],
+          participations: greek.tavernaDetail.participations.map((p) => ({
+            ...p,
+            drank: false,
+            // Галя did NOT eat: her share is €0 and the others split the bill.
+            ate: p.person !== greek.PERSON_IDS.galya,
+          })),
+        }),
+      ),
+      http.put("*/api/expenses/:id/", async ({ request }) => {
+        captured = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(greek.tavernaDetail);
+      }),
+    );
+    const user = userEvent.setup();
+    renderEdit();
+    await waitForHydrated();
+
+    // «Еда» supports alcohol, so the eater question must be on screen…
+    expect(screen.getByText("Кто ел?")).toBeInTheDocument();
+    // …and Галя must still be marked as not eating.
+    const ateStep = document.querySelector('[data-step="C"]') as HTMLElement;
+    expect(within(ateStep).getByRole("switch", { name: "Галя" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+
+    await user.click(screen.getAllByRole("button", { name: "Сохранить изменения" })[0]);
+    await user.type(screen.getByLabelText("Причина правки"), "правка");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(captured).not.toBeNull());
+    const body = captured as unknown as {
+      participations: { person: number; ate: boolean }[];
+    };
+    const galya = body.participations.find((p) => p.person === greek.PERSON_IDS.galya);
+    // The whole point: an untouched save must not quietly re-include her in the split.
+    expect(galya?.ate).toBe(false);
+  });
+
+  it("offers a way out when the expense cannot be loaded instead of hanging on the spinner", async () => {
+    server.use(http.get("*/api/expenses/:id/", () => new HttpResponse(null, { status: 500 })));
+    renderEdit();
+
+    expect(await screen.findByText("Не удалось открыть расход")).toBeInTheDocument();
+    // The old screen had no control at all here — «Загружаем расход…» forever.
+    expect(screen.getByRole("button", { name: "К истории" })).toBeInTheDocument();
+  });
+});

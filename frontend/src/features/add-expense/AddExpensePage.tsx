@@ -136,7 +136,7 @@ export interface ExpenseSurveyPageProps {
 export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { tripId, trip, persons, currency, minorUnits } = useActiveTrip();
+  const { tripId, trip, persons, currency, minorUnits, isLoading: tripLoading } = useActiveTrip();
   const { user } = useSession();
   const isEdit = expenseId !== undefined;
 
@@ -246,8 +246,17 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
   // hydrating against an empty roster would mark everyone excluded.
   const hydratedRef = useRef(false);
   const detail = detailQuery.data;
+  // The CATEGORY LIST is a third prerequisite, and leaving it out was a silent data-corruption
+  // bug rather than a loading glitch. `hydrate` freezes `categorySupportsAlcohol` once; if the
+  // list has not arrived, the recorded category cannot be found and the fallback
+  // (`alcohol_lines.length > 0`) says FALSE for any food bill without wine. That hides steps C/D
+  // and makes toPayload send `ate: true` for every included member — so an untouched save of a
+  // bill where someone did not eat silently re-splits it over everyone, with the field that
+  // changed never shown on screen.
+  const categoriesResolved = categoriesQuery.isSuccess || cachedCategories !== undefined;
   useEffect(() => {
     if (!isEdit || hydratedRef.current || members.length === 0 || !detail) return;
+    if (!categoriesResolved) return;
     hydratedRef.current = true;
     // The category may since have been REMOVED, so look it up in the FULL list (tombstones
     // included): the branch must still render the way the bill was actually entered. Whether it is
@@ -271,14 +280,20 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
       alcoholLines: detail.alcohol_lines.map((l) => ({
         mode: l.kind === "volume" ? ("by-volume" as const) : ("by-item" as const),
         unitPrice: l.unit_price,
-        qty: l.qty,
+        // `qty` is a DecimalField(decimal_places=4), so the server returns a whole by-item COUNT
+        // as "3.0000". The submit guard validates a by-item quantity with /^\d+$/ — correctly, a
+        // count of shots is a whole number — so the string the server itself produced fails it and
+        // an untouched edit of any «Поштучно» line could not be saved at all. Trimming an all-zero
+        // fraction is a FORMAT fix at the boundary, not money math: the value is unchanged, and
+        // the stepper renders a count rather than "3.0000".
+        qty: l.kind === "item" ? l.qty.replace(/\.0+$/, "") : l.qty,
       })),
       payers: detail.payments.map((pay) => ({ memberId: pay.payer, amount: pay.amount })),
     });
     // RHF owns date + total (the live tally reads `watch("total")` and submit uses `values.total`),
     // so they must be seeded there too, not only in the reducer.
     reset({ date: detail.expense.date, total: detail.expense.total });
-  }, [isEdit, members, detail, categoriesQuery.data, cachedCategories, reset]);
+  }, [isEdit, members, detail, categoriesResolved, categoriesQuery.data, cachedCategories, reset]);
 
   // A STABLE Idempotency-Key per submit ATTEMPT. Minted once on first submit, reused across retries
   // (network blip / 5xx) so the server replays (200) instead of duplicating; reset after success.
@@ -538,6 +553,16 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
   // EDIT: hold the form until BOTH the expense and the roster are in. Rendering the survey early
   // would show `initialSurveyState`'s all-included default — a participant set the user did not
   // enter, on a screen whose whole job is to preserve what they did.
+  // C6: the gate below waits for the expense AND the roster AND the categories. Any of the three
+  // failing used to leave «Загружаем расход…» on screen forever, because the only exit was a
+  // successful hydrate. Treat a failure of any of them as an error state with a way out.
+  const editLoadFailed =
+    isEdit &&
+    !hydratedRef.current &&
+    (detailQuery.isError ||
+      categoriesQuery.isError ||
+      (!tripLoading && members.length === 0));
+
   if (isEdit && !hydratedRef.current) {
     return (
       <AppShell
@@ -551,9 +576,25 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
         onBack={() => navigate(-1)}
         onCancel={() => navigate(`/trips/${tripId}/expenses/${expenseId}`)}
       >
-        {detailQuery.isError ? (
-          <Banner kind="error" title="Не удалось открыть расход">
-            Возможно, он был удалён. Вернитесь к истории и откройте его заново.
+        {editLoadFailed ? (
+          <Banner
+            kind="error"
+            title="Не удалось открыть расход"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => navigate(`/trips/${tripId}/history`)}
+              >
+                К истории
+              </Button>
+            }
+          >
+            {detailQuery.isError
+              ? "Возможно, расход был удалён. Откройте его заново из истории."
+              : members.length === 0
+                ? "В поездке нет участников — расход не на кого разделить."
+                : "Не удалось загрузить данные поездки. Проверьте соединение и попробуйте ещё раз."}
           </Banner>
         ) : (
           <div role="status" aria-live="polite" className="t-caption">
@@ -905,7 +946,13 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
         open={pendingEdit !== null}
         saving={editMutation.isPending}
         error={editSheetError}
-        onClose={() => setPendingEdit(null)}
+        onClose={() => {
+          // Also clear the MUTATION, not just the draft: `editSheetError` reads
+          // `editMutation.isError`, which survives the close, so reopening showed the previous
+          // attempt's failure over a form the user had not submitted yet.
+          editMutation.reset();
+          setPendingEdit(null);
+        }}
         onConfirm={(reason) => {
           if (pendingEdit) editMutation.mutate({ body: pendingEdit, reason });
         }}

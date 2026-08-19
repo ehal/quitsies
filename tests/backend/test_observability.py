@@ -7,12 +7,15 @@ before anything else in a deploy. Two classes of failure matter enough to pin:
      `docker compose up` run with no ``SENTRY_DSN``. If this ever imported the SDK, opened a
      socket or started a thread unconditionally, it would slow or break the three environments
      that are not production in order to serve the one that is.
-  2. TWO KWARGS ARE SECURITY DECISIONS. ``send_default_pii=False`` and
-     ``max_request_body_size="never"`` are hard-coded, not env-driven, and the second one is
-     load-bearing: MEMBER-02 deliberately carries invitation tokens in POST BODIES so a token can
-     never reach an access log, and Sentry's default body capture would post those same tokens to
-     a third party on any 500 during an accept. A future "let's make this configurable" is exactly
-     what these assertions exist to stop.
+  2. THREE KWARGS ARE SECURITY DECISIONS. ``send_default_pii=False``,
+     ``max_request_body_size="never"`` and ``include_local_variables=False`` are hard-coded, not
+     env-driven. The last two are load-bearing and BOTH are needed: MEMBER-02 deliberately carries
+     invitation tokens in POST BODIES so a token can never reach an access log — but the SDK also
+     attaches every frame's LOCAL VARIABLES by default, and the token lives in a local named
+     ``raw_token``, which the SDK's scrubber does not match (its denylist has ``token``, not
+     ``raw_token``). Suppressing bodies while leaving locals on would have shipped the token
+     anyway. A future "let's make this configurable" is exactly what these assertions exist to
+     stop.
 
 No database, no marker — plain unit tests over a pure function (sqlite-fast, unmarked, per the
 CLAUDE.md rule that correctness checks run on every default ``pytest``).
@@ -71,11 +74,18 @@ def test_a_real_dsn_initialises_once(monkeypatch):
 # --------------------------------------------------------------------------- #
 # 2. The two settings that are NOT preferences
 # --------------------------------------------------------------------------- #
-def test_pii_and_request_bodies_are_never_sent(monkeypatch):
-    """``send_default_pii`` False and ``max_request_body_size`` "never" — unconditionally.
+def test_pii_bodies_and_locals_are_never_sent(monkeypatch):
+    """``send_default_pii`` False, bodies "never", locals off — unconditionally.
 
     Env vars that LOOK like they should flip them are set here on purpose: the point is that they
-    cannot. Request-body capture is the sharp one — invitation tokens travel in POST bodies.
+    cannot.
+
+    ``include_local_variables`` is the subtle one and the reason this test exists in this shape.
+    Suppressing request bodies is not enough by itself: the SDK attaches each frame's locals to a
+    traceback, ``resolve_invitation``/``accept_invitation`` hold the invitation token in a local
+    named ``raw_token``, and the SDK's EventScrubber matches exact keys — its denylist contains
+    ``token``, not ``raw_token``. With locals on, a 500 anywhere in the accept path would have
+    posted a live invitation token to a third party.
     """
     import sentry_sdk
 
@@ -89,10 +99,12 @@ def test_pii_and_request_bodies_are_never_sent(monkeypatch):
             SENTRY_SEND_DEFAULT_PII="true",
             SENTRY_MAX_REQUEST_BODY_SIZE="always",
             SENTRY_REQUEST_BODIES="always",
+            SENTRY_INCLUDE_LOCAL_VARIABLES="true",
         )
     )
     assert calls[0]["send_default_pii"] is False
     assert calls[0]["max_request_body_size"] == "never"
+    assert calls[0]["include_local_variables"] is False
 
 
 def test_tracing_is_off_unless_asked_for(monkeypatch):

@@ -36,8 +36,29 @@
 set -eu
 
 COMPOSE="${COMPOSE:-docker compose -f docker-compose.yml -f docker-compose.prod.yml}"
+
+# Read the project .env the way Compose does. Without this the credentials below fall back to
+# their local-development defaults, and since a production .env by definition carries a real
+# POSTGRES_PASSWORD (the compose file refuses to start without one), the rehearsal would fail
+# authentication 100% of the time ON EXACTLY THE MACHINE IT EXISTS TO PROTECT — and the natural
+# response to a procedure that always fails is to stop running it.
+#
+# Only the three keys this script needs are taken, and only when not already set in the
+# environment: sourcing a .env wholesale would drag SECRET_KEY and the R2 credentials into the
+# shell for no reason. `env -i`-style paranoia is unnecessary here, but scoping is cheap.
+ENV_FILE="${ENV_FILE:-.env}"
+if [ -f "$ENV_FILE" ]; then
+    for key in POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD; do
+        eval "current=\${$key:-}"
+        [ -n "$current" ] && continue
+        value=$(sed -n "s/^${key}=//p" "$ENV_FILE" | tail -n 1)
+        [ -n "$value" ] && eval "$key=\$value"
+    done
+fi
+
 POSTGRES_USER="${POSTGRES_USER:-tbp}"
 POSTGRES_DB="${POSTGRES_DB:-tbp}"
+POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-tbp}"
 DUMP="${1:-/backups/daily/${POSTGRES_DB}-latest.sql.gz}"
 
 # EVERY psql call runs in the db-backup container, NOT in db — load-bearing, not stylistic. The
@@ -48,7 +69,7 @@ DUMP="${1:-/backups/daily/${POSTGRES_DB}-latest.sql.gz}"
 #
 # Restoring with the client that WROTE the dump is version-skew-proof by construction: the two
 # binaries ship in the same image, so they cannot drift apart however either image is pinned next.
-PSQL="$COMPOSE exec -T -e PGHOST=db -e PGUSER=$POSTGRES_USER -e PGPASSWORD=${POSTGRES_PASSWORD:-tbp} db-backup psql"
+PSQL="$COMPOSE exec -T -e PGHOST=db -e PGUSER=$POSTGRES_USER -e PGPASSWORD=$POSTGRES_PASSWORD db-backup psql"
 
 # A collision-proof, obviously-temporary name. Postgres identifiers are lower-case unless quoted;
 # quoting everywhere keeps the underscores and digits unambiguous.
@@ -92,7 +113,7 @@ $PSQL -v ON_ERROR_STOP=1 -d postgres -q \
 
 # Decompress and load INSIDE the one container, so the whole restore is a single exec rather
 # than two plumbed together through the host shell.
-$COMPOSE exec -T -e PGHOST=db -e PGUSER="$POSTGRES_USER" -e PGPASSWORD="${POSTGRES_PASSWORD:-tbp}" \
+$COMPOSE exec -T -e PGHOST=db -e PGUSER="$POSTGRES_USER" -e PGPASSWORD="$POSTGRES_PASSWORD" \
     db-backup sh -c "gunzip -c '$DUMP' | psql -v ON_ERROR_STOP=1 -d '$SCRATCH' -q >/dev/null" \
     || fail "the dump did not apply cleanly"
 
@@ -100,7 +121,7 @@ $COMPOSE exec -T -e PGHOST=db -e PGUSER="$POSTGRES_USER" -e PGPASSWORD="${POSTGR
 # 3. The schema the code expects
 # --------------------------------------------------------------------------- #
 echo "-- 3/5 schema matches the current migrations"
-SCRATCH_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD:-tbp}@db:5432/${SCRATCH}"
+SCRATCH_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${SCRATCH}"
 # --check never mutates; it exits non-zero if any migration is unapplied.
 $COMPOSE exec -T -e DATABASE_URL="$SCRATCH_URL" web python manage.py migrate --check \
     || fail "the restored schema is behind the current migrations"

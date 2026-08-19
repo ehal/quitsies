@@ -45,6 +45,11 @@ CATEGORY_NAME_TAKEN = "CATEGORY_NAME_TAKEN"
 #: with one tap and not undoable from the same screen. Mapped to HTTP 400.
 CATEGORY_LAST_ACTIVE = "CATEGORY_LAST_ACTIVE"
 
+#: Sentinel for "this optional argument was not supplied". Needed wherever ``None`` is itself a
+#: meaningful value — ``Person.settled_by=None`` means "settles for themselves", so a plain
+#: ``None`` default would make every rename silently detach the person from their payer.
+_UNSET = object()
+
 
 def validate_overlay(person):
     """Validate a Person's live payer overlay: same-trip + single-level (acyclic).
@@ -428,3 +433,104 @@ def assert_not_last_active_category(category):
             CATEGORY_LAST_ACTIVE,
             "A trip must keep at least one category — expenses cannot be filed without one.",
         )
+
+
+# --------------------------------------------------------------------------- #
+# Roster + trip writes (UX-05). These are audited for the same reason every other write here is:
+# CLAUDE.md's rule is "every create/edit/disable writes an append-only AuditLogEntry with actor +
+# required reason", and until the trip-settings screen shipped these three had no caller — DELETE
+# went through the audited soft-delete, but CREATE and PATCH went straight through DRF's default
+# `serializer.save()` and left no trace at all.
+#
+# That gap is not cosmetic for this product. Renaming a participant changes whose name appears on
+# every past expense, and re-pointing `settled_by` changes who future bills roll up onto — both are
+# exactly the kind of change a group argues about later ("I never agreed to pay for them"), and the
+# audit log is the only thing that can answer it.
+#
+# The reason is supplied by the service rather than demanded from the user, matching
+# `create_invitation` / `_link_person_to_user` above: "create" is not an accountable action (no
+# reason required), and for the edits the accountability question is "who did this and in what
+# context", which a descriptive constant answers. A free-text prompt on a rename would collect
+# empty strings.
+# --------------------------------------------------------------------------- #
+
+
+@transaction.atomic
+def create_person(*, trip, actor, display_name, settled_by=None):
+    """Create one trip participant + its append-only ``create`` audit row.
+
+    The caller (the viewset) is responsible for having membership-checked ``trip`` and for having
+    validated the overlay — the serializer runs ``validate_overlay`` on every write.
+    """
+    person = Person.objects.create(
+        trip=trip, display_name=display_name, settled_by=settled_by
+    )
+    write_audit(
+        trip=trip,
+        actor=actor,
+        action="create",
+        target=person,
+        before=None,
+        after=serialize_snapshot(person),
+        reason="participant added",
+    )
+    return person
+
+
+@transaction.atomic
+def update_person(*, person, actor, display_name=None, settled_by=_UNSET):
+    """Rename a participant and/or re-point their payer overlay, audited as an ``edit``.
+
+    ``settled_by`` uses a sentinel rather than ``None`` as its default, because ``None`` is a
+    MEANINGFUL value here — it is how "settles for themselves" is expressed. Defaulting to None
+    would make every rename silently detach the person from their payer.
+
+    Writes nothing when nothing changes: an audit row recording no change is noise in the one log
+    that has to stay readable.
+    """
+    before = serialize_snapshot(person)
+    changed = []
+    if display_name is not None and display_name != person.display_name:
+        person.display_name = display_name
+        changed.append("display_name")
+    if settled_by is not _UNSET:
+        new_payer_id = settled_by.pk if settled_by is not None else None
+        if new_payer_id != person.settled_by_id:
+            person.settled_by = settled_by
+            changed.append("settled_by")
+
+    if not changed:
+        return person
+
+    person.save(update_fields=changed)
+    write_audit(
+        trip=person.trip,
+        actor=actor,
+        action="edit",
+        target=person,
+        before=before,
+        after=serialize_snapshot(person),
+        reason="participant updated",
+    )
+    return person
+
+
+@transaction.atomic
+def rename_trip(*, trip, actor, name):
+    """Rename a trip, audited as an ``edit``. Currency is deliberately not touchable here — it is
+    the scale every stored amount was split on."""
+    if name == trip.name:
+        return trip
+    before = serialize_snapshot(trip)
+    trip.name = name
+    trip.save(update_fields=["name"])
+    write_audit(
+        trip=trip,
+        actor=actor,
+        action="edit",
+        target=trip,
+        before=before,
+        after=serialize_snapshot(trip),
+        reason="trip renamed",
+    )
+    return trip

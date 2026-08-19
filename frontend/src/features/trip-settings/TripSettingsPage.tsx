@@ -80,6 +80,9 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   PAYER_HAS_DEPENDENTS:
     "За этим участником закреплены другие — сначала переведите их на себя или на другого " +
     "плательщика.",
+  PERSON_IN_LEDGER:
+    "Этот участник уже есть в записанных расходах или переводах — убрать его нельзя, иначе его " +
+    "доля молча разошлась бы по остальным, а балансы перестали бы называть его по имени.",
   CATEGORY_NAME_TAKEN: "Категория с таким названием в поездке уже есть.",
   CATEGORY_LAST_ACTIVE:
     "Это последняя категория — без неё расход будет некуда записать. Сначала добавьте другую.",
@@ -217,12 +220,21 @@ export function TripSettingsPage() {
   });
 
   const editPerson = useMutation({
-    mutationFn: (patch: { id: number; display_name?: string; settled_by?: number | null }) =>
+    mutationFn: (patch: {
+      id: number;
+      display_name?: string;
+      settled_by?: number | null;
+      /** Close the inline editor afterwards — only the explicit "save the name" action does. */
+      closeEditor?: boolean;
+    }) =>
       updatePerson(patch.id, { display_name: patch.display_name, settled_by: patch.settled_by }),
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       await invalidateRoster();
       setError(null);
-      setEditingPersonId(null);
+      // Closing on EVERY success threw away work: the payer <select> saves the moment it changes,
+      // so picking a payer while halfway through retyping the name collapsed the editor and lost
+      // the half-typed name. Only the explicit «Сохранить имя» closes it.
+      if (variables.closeEditor) setEditingPersonId(null);
       setToast("Изменения сохранены");
     },
     onError: handleError,
@@ -256,12 +268,19 @@ export function TripSettingsPage() {
   });
 
   const editCategory = useMutation({
-    mutationFn: (patch: { id: number; name?: string; supports_alcohol?: boolean }) =>
-      updateCategory(patch.id, { name: patch.name, supports_alcohol: patch.supports_alcohol }),
-    onSuccess: async () => {
+    mutationFn: (patch: {
+      id: number;
+      name?: string;
+      supports_alcohol?: boolean;
+      /** Close the inline editor afterwards — only the explicit "save the name" action does. */
+      closeEditor?: boolean;
+    }) => updateCategory(patch.id, { name: patch.name, supports_alcohol: patch.supports_alcohol }),
+    onSuccess: async (_data, variables) => {
       await invalidateCategories();
       setError(null);
-      setEditingCategoryId(null);
+      // Same reason as the roster editor: the alcohol checkbox saves on change, and collapsing
+      // the editor would discard a name the user was still typing beside it.
+      if (variables.closeEditor) setEditingCategoryId(null);
       setToast("Изменения сохранены");
     },
     onError: handleError,
@@ -415,7 +434,11 @@ export function TripSettingsPage() {
                       variant="secondary"
                       disabled={busy || editingPersonName.trim().length === 0}
                       onClick={() =>
-                        editPerson.mutate({ id: p.id, display_name: editingPersonName.trim() })
+                        editPerson.mutate({
+                          id: p.id,
+                          display_name: editingPersonName.trim(),
+                          closeEditor: true,
+                        })
                       }
                     >
                       Сохранить имя
@@ -559,7 +582,11 @@ export function TripSettingsPage() {
                         variant="secondary"
                         disabled={busy || editingCategoryName.trim().length === 0}
                         onClick={() =>
-                          editCategory.mutate({ id: c.id, name: editingCategoryName.trim() })
+                          editCategory.mutate({
+                            id: c.id,
+                            name: editingCategoryName.trim(),
+                            closeEditor: true,
+                          })
                         }
                       >
                         Сохранить название

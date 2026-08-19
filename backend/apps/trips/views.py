@@ -37,13 +37,17 @@ from .serializers import (
     PersonSerializer,
     TripSerializer,
 )
+from .services import _UNSET as _UNSET_SETTLED_BY
 from .services import (
     PAYER_HAS_DEPENDENTS,
     accept_invitation,
     claim_person,
     create_invitation,
+    create_person,
     create_trip,
+    rename_trip,
     resolve_invitation,
+    update_person,
 )
 
 
@@ -72,6 +76,22 @@ class TripViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.Mode
             currency=serializer.validated_data.get("currency", "EUR"),
         )
         # Bind the created instance so DRF serializes the real row in the 201 response.
+        serializer.instance = trip
+
+    def perform_update(self, serializer):
+        """Rename through the audited service instead of DRF's bare ``serializer.save()``.
+
+        The trip name is what every screen, every invite preview and every shared link calls this
+        ledger. A rename that leaves no trace is the one change nobody can later reconstruct — and
+        this path had no caller at all until the trip-settings screen shipped.
+        """
+        trip = serializer.instance
+        rename_trip(
+            trip=trip,
+            actor=self.request.user,
+            name=serializer.validated_data.get("name", trip.name),
+        )
+        trip.refresh_from_db()
         serializer.instance = trip
 
 
@@ -146,11 +166,38 @@ class PersonViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.Mo
         return ctx
 
     def perform_create(self, serializer):
-        # trip is read-only in the serializer; bind the membership-checked trip server-side.
-        serializer.save(trip=self._scoped_trip())
+        # ``trip`` is read-only in the serializer; the membership-checked trip is bound server-side
+        # by the service, which also writes the ``create`` audit row (DRF's bare ``serializer.save``
+        # left none — see the note above ``create_person``).
+        serializer.instance = create_person(
+            trip=self._scoped_trip(),
+            actor=self.request.user,
+            display_name=serializer.validated_data["display_name"],
+            settled_by=serializer.validated_data.get("settled_by"),
+        )
+
+    def perform_update(self, serializer):
+        """Rename / re-point the payer overlay through the audited service.
+
+        Both changes are exactly what a group argues about after the fact — a rename changes whose
+        name is on every past expense, and ``settled_by`` decides who future bills roll up onto —
+        so both need to be answerable from the audit log. The serializer has already re-run
+        ``validate_overlay``, so this only persists and records.
+        """
+        person = serializer.instance
+        data = serializer.validated_data
+        update_person(
+            person=person,
+            actor=self.request.user,
+            display_name=data.get("display_name"),
+            # Absent means "leave it alone"; present-and-null means "settles for themselves".
+            settled_by=data["settled_by"] if "settled_by" in data else _UNSET_SETTLED_BY,
+        )
+        person.refresh_from_db()
+        serializer.instance = person
 
     def perform_destroy(self, instance):
-        """Refuse to disable a payer that still has ACTIVE dependents (TRIPS-1).
+        """Refuse to disable a payer with ACTIVE dependents, or anyone still in the ACTIVE ledger.
 
         ``validate_overlay``/``Person.clean`` already block *demoting* a payer-with-dependents on
         the PATCH path; this is the symmetric DELETE guard. Disabling such a payer would leave its
@@ -167,6 +214,15 @@ class PersonViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.Mo
                 "Cannot disable a payer that still has dependents; "
                 "re-home or self-settle each dependent first.",
             )
+        # UX-05 made this one tap away on the settings screen, which turned a latent hole into a
+        # reachable one: the roster is active-only but the LEDGER is not, so a removed participant
+        # keeps appearing in the balances as a bare id, and the edit screen — which rebuilds
+        # participation from the active roster — would silently drop their share from any bill
+        # edited afterwards and re-split it over whoever remains. Imported locally because
+        # apps.trips must not import apps.expenses at module scope.
+        from apps.expenses.services import assert_person_not_in_ledger
+
+        assert_person_not_in_ledger(instance)
         super().perform_destroy(instance)
 
     @action(detail=True, methods=["post"])
