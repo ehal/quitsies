@@ -5,7 +5,7 @@
 # to be run on a schedule (once before departure, monthly after) rather than on the day it matters.
 #
 # It restores the latest dump into a THROWAWAY database on the same Postgres instance, checks it
-# four ways, and drops it again — the live database is only ever READ. Every step is one that has
+# five ways, and drops it again — the live database is only ever READ. Every step is one that has
 # actually gone wrong for someone:
 #
 #   1. INTEGRITY  — `gzip -t` the archive. A truncated dump (disk full mid-write) looks like a
@@ -114,11 +114,23 @@ from apps.trips.models import Trip
 from apps.expenses.services import compute_trip_balances
 print(json.dumps({t.id: compute_trip_balances(t) for t in Trip.objects.order_by("id")}, sort_keys=True, default=str))'
 
-LIVE=$($COMPOSE exec -T web python manage.py shell -c "$BALANCES_SNIPPET" | tail -n 1) \
+# NOT `$(... | tail -n 1)`: in a pipeline `$?` is the LAST command's status, so a manage.py that
+# blew up would be reported as success by `tail` — and the comparison would then be between two
+# identical error messages, i.e. the rehearsal would PASS on a broken restore. Capture first,
+# check the status, and only then take the last line.
+LIVE_RAW=$($COMPOSE exec -T web python manage.py shell -c "$BALANCES_SNIPPET") \
     || fail "could not compute balances on the live database"
-RESTORED=$($COMPOSE exec -T -e DATABASE_URL="$SCRATCH_URL" web \
-    python manage.py shell -c "$BALANCES_SNIPPET" | tail -n 1) \
+RESTORED_RAW=$($COMPOSE exec -T -e DATABASE_URL="$SCRATCH_URL" web \
+    python manage.py shell -c "$BALANCES_SNIPPET") \
     || fail "could not compute balances on the restored database"
+
+# The shell prints an "N objects imported automatically" banner first, so take the last line.
+LIVE=$(printf "%s\n" "$LIVE_RAW" | tail -n 1)
+RESTORED=$(printf "%s\n" "$RESTORED_RAW" | tail -n 1)
+
+# Two empty strings comparing equal is not a proof of anything.
+[ -n "$LIVE" ] || fail "the live balance snapshot came back empty"
+[ -n "$RESTORED" ] || fail "the restored balance snapshot came back empty"
 
 if [ "$LIVE" != "$RESTORED" ]; then
     echo "live:     $LIVE"
@@ -157,7 +169,9 @@ rows = list(ReceiptPhoto.objects.all())
 missing = [r.file.name for r in rows if not r.file.storage.exists(r.file.name)]
 print(f"receipts={len(rows)} missing={len(missing)}")
 print("MISSING:", missing[:5]) if missing else None'
-MEDIA=$($COMPOSE exec -T web python manage.py shell -c "$MEDIA_SNIPPET")     || fail "could not check the receipt media"
+MEDIA=$($COMPOSE exec -T web python manage.py shell -c "$MEDIA_SNIPPET") \
+    || fail "could not check the receipt media"
+[ -n "$MEDIA" ] || fail "the receipt-media check produced no output"
 echo "$MEDIA"
 case "$MEDIA" in
     *"missing=0"*) ;;

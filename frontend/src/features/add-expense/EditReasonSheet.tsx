@@ -19,7 +19,7 @@
 // Mirrors DeleteExpenseSheet's shape (Sheet + required reason Field + Отмена/подтвердить), because
 // that is already the established "accountable action" vocabulary in this app.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Banner, Button, Field, Input, Sheet } from "../../components";
 
@@ -29,7 +29,12 @@ export interface EditReasonSheetProps {
   open: boolean;
   /** True while the PUT is in flight — blocks close and re-submit. */
   saving: boolean;
-  /** A retryable failure from the parent's mutation (the typed reason is preserved). */
+  /**
+   * A failure the user can act on FROM HERE — a network blip, or the server rejecting the reason
+   * itself. Rendered inside the sheet so the typed reason survives the retry. Rejections that
+   * belong to a survey step are never passed here: the parent closes the sheet for those, because
+   * the field to fix is behind it.
+   */
   error?: string | null;
   onClose: () => void;
   /** Confirm with a non-blank, trimmed reason. */
@@ -39,6 +44,16 @@ export interface EditReasonSheetProps {
 export function EditReasonSheet({ open, saving, error, onClose, onConfirm }: EditReasonSheetProps) {
   const [reason, setReason] = useState("");
   const [reasonError, setReasonError] = useState(false);
+
+  // Clear the draft once the sheet is dismissed. This component merely renders null when closed,
+  // so without it the NEXT edit opens pre-filled with the reason for a change that was already
+  // saved — worse than an empty field, because it is plausible enough to submit unread.
+  useEffect(() => {
+    if (!open) {
+      setReason("");
+      setReasonError(false);
+    }
+  }, [open]);
 
   function confirm() {
     if (!reason.trim()) {

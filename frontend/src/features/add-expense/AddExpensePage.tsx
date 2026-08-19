@@ -413,9 +413,16 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
       );
     },
     onError: (e) => {
-      // Close the sheet so the offending step is visible: a domain rejection routes focus back to
-      // the step that caused it, and that step is behind the sheet.
-      setPendingEdit(null);
+      // Where the user can fix it decides where they stay.
+      //
+      // A rejection that belongs to a SURVEY STEP (payers that do not add up, a missing drinker)
+      // is fixed behind the sheet, so the sheet closes and focus moves to that step. Everything
+      // else — a rejected reason, a network blip, a 5xx — is fixed or retried from the sheet
+      // itself, and closing it would throw away the reason just typed.
+      const ui = toUiError(e);
+      const belongsToAStep =
+        (ui.kind === "domain" && ui.code !== "AUDIT_ACTOR_REASON_REQUIRED") || ui.kind === "fields";
+      if (belongsToAStep) setPendingEdit(null);
       onSurveyError(e);
     },
   });
@@ -510,6 +517,17 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
   const sNum = (step: string) => stepNumber(state, step as never);
   const payerErr = stepError?.step === "G" ? stepError.message : null;
   const saving = mutation.isPending || editMutation.isPending;
+
+  // What the CONFIRM SHEET shows. Only failures the user can act on without leaving it: a rejected
+  // reason, or a request that never landed. Step-level rejections already closed the sheet.
+  const editSheetError = ((): string | null => {
+    if (!editMutation.isError) return null;
+    const ui = toUiError(editMutation.error);
+    if (ui.kind === "domain" && ui.code === "AUDIT_ACTOR_REASON_REQUIRED") {
+      return "Сервер не принял пустую причину — опишите правку и повторите.";
+    }
+    return "Проверьте соединение и попробуйте ещё раз — причина сохранена.";
+  })();
 
   // EDIT: the recorded category may since have been REMOVED. It stays visible in the summary and
   // the branch still renders as entered, but it is no longer a legal target, so say so plainly
@@ -886,7 +904,7 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
       <EditReasonSheet
         open={pendingEdit !== null}
         saving={editMutation.isPending}
-        error={editMutation.isError ? "Проверьте соединение и попробуйте ещё раз." : null}
+        error={editSheetError}
         onClose={() => setPendingEdit(null)}
         onConfirm={(reason) => {
           if (pendingEdit) editMutation.mutate({ body: pendingEdit, reason });
