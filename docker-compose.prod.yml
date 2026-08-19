@@ -46,6 +46,20 @@ x-logging: &default-logging
 
 services:
   db:
+    # Slow-query logging (scalability-audit finding #12). It has to live HERE, not in Django's
+    # LOGGING: `django.db.backends` only emits with DEBUG=True regardless of logger level, and the
+    # alternative — force_debug_cursor — keeps every query of every request in memory, which is a
+    # leak, not an observability tool. Postgres logs to stdout, which the driver below caps and
+    # rotates, so this cannot fill the disk either.
+    #
+    # 500ms rather than the audit's 100ms: at this scale nothing legitimate should take half a
+    # second, so an empty log is the signal. Migrations with a CREATE INDEX will log once per
+    # deploy — that is worth seeing. Set POSTGRES_SLOW_QUERY_MS=-1 to switch it off, 0 to log
+    # everything (only ever briefly, while chasing something).
+    command:
+      - postgres
+      - -c
+      - log_min_duration_statement=${POSTGRES_SLOW_QUERY_MS:-500}
     logging: *default-logging
 
   web:

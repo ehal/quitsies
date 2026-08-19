@@ -21,7 +21,7 @@ FKs, no client money math, no float anywhere in the money path. Nothing blocks a
 |---|---------|----------|----------|-------------|
 | 1 | `GET /api/trips/` and `/api/persons/` unpaginated (full table loads per user/trip) | MED | 100+ trips per user / large rosters | **FIXED** `4972aed` |
 | 2 | `AuditLogEntry` had no `created_at` index — time-range queries full-scan | MED | 100k+ audit rows | **FIXED** `e173c59` |
-| 3 | `IdempotencyKey` table grows unboundedly (no cleanup path) | HIGH | 500k+ rows (backup/migration bloat) | **FIXED** `e173c59` (management command; needs scheduling in prod — see roadmap) |
+| 3 | `IdempotencyKey` table grows unboundedly (no cleanup path) | HIGH | 500k+ rows (backup/migration bloat) | **CLOSED** 2026-08-20 — the `gc` service in `docker-compose.prod.yml` runs the command daily, and `created_at` is now indexed (migration `0006`). |
 | 4 | `CONN_MAX_AGE` unset in prod (new DB connection per request) | MED | any sustained prod traffic | **FIXED** `e173c59` |
 | 5 | `SessionProvider` context value not memoized (re-renders all subscribers) | LOW | 10+ subscribers | **FIXED** `68f6932` |
 | 6 | Eager route imports — monolithic JS bundle, login visitor downloads all 9 screens | MED | public launch (mobile first paint) | **FIXED** `68f6932` (React.lazy per screen; Vite still builds all chunks so the full-app build smoke is preserved) |
@@ -30,7 +30,7 @@ FKs, no client money math, no float anywhere in the money path. Nothing blocks a
 | 9 | No list virtualization (History/Balances render every row) | MED | 200+ visible rows | **DEFERRED** — cursor "load more" already caps page size; virtualize only if 1k-row trips materialize. |
 | 10 | `AuditLogEntry` unbounded growth (append-only by design) | MED | millions of rows | **DEFERRED** — partition by `created_at` (pg_partman) + cold archival; trigger: table > a few GB. |
 | 11 | Receipt sanitize pipeline holds ~3× image bytes in RAM per upload (PIL verify+decode+re-encode) | MED | 100s of concurrent uploads | **DEFERRED** — bound by the 10 MB cap and worker count for now; offload to a task queue (Celery) or external image service when uploads grow. |
-| 12 | No slow-query logging / APM in prod settings | LOW | first real incident | **DEFERRED** — add >100 ms query logging + Sentry at VPS deploy (roadmap v1.1). |
+| 12 | No slow-query logging / APM in prod settings | LOW | first real incident | **CLOSED** 2026-08-20 — optional Sentry (`config/observability.py`) + Postgres `log_min_duration_statement` (500 ms, env-tunable) on the `db` service. Django-side query logging is impossible with `DEBUG=False`, hence the server-side knob. |
 | 13 | Implicit-only FK indexes on `Payment.payer` / `Participation.person` / `Settlement.from_payer/to_payer` | LOW | per-person aggregation endpoints (none yet) | **ACCEPTED** — Django/PG auto-index FKs; revisit if reverse-lookup endpoints appear. |
 
 ## Applied fixes (quick task 260611-dgx)
