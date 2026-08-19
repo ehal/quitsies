@@ -254,6 +254,9 @@ def _serialize_expense_result(expense) -> dict:
             "id": expense.id,
             "trip": expense.trip_id,
             "category": expense.category_id,
+            # UX-08 — the bill's short label, so the detail screen and the create/edit response can
+            # name it. Always a string ("" when unnamed), never null, so no client needs a branch.
+            "title": expense.title,
             "date": str(expense.date),
             "total": str(expense.total),
             "status": expense.status,
@@ -456,6 +459,7 @@ def create_expense(
     category,
     date,
     total,
+    title="",
     participations,
     alcohol,
     payments,
@@ -508,6 +512,7 @@ def create_expense(
             category=category,
             date=date,
             total=total,
+            title=title,
             participations=participations,
             alcohol=alcohol,
             payments=payments,
@@ -537,6 +542,7 @@ def _create_expense_atomic(
     category,
     date,
     total,
+    title,
     participations,
     alcohol,
     payments,
@@ -566,6 +572,7 @@ def _create_expense_atomic(
         category=category,
         date=date,
         total=total,
+        title=title,
         overlay_snapshot=snapshot,
         created_by=actor,
     )
@@ -643,7 +650,7 @@ def _serialize_children(expense) -> dict:
 
 @transaction.atomic
 def edit_expense(
-    *, expense, actor, reason, category, date, total, participations, alcohol, payments
+    *, expense, actor, reason, category, date, total, participations, alcohol, payments, title=""
 ):
     """In-place update of an expense + its child rows in one atomic txn, audited before/after.
 
@@ -672,8 +679,9 @@ def edit_expense(
     expense.category = category
     expense.date = date
     expense.total = total
+    expense.title = title
     expense.overlay_snapshot = _capture_overlay_snapshot(expense.trip)
-    expense.save(update_fields=["category", "date", "total", "overlay_snapshot"])
+    expense.save(update_fields=["category", "date", "total", "title", "overlay_snapshot"])
 
     # 3. Hard-replace child rows (the parent audit before/after is the version history).
     expense.payments.all().delete()

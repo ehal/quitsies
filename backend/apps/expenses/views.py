@@ -324,6 +324,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             "category": category,
             "date": data["date"],
             "total": data["total"],
+            "title": data.get("title", ""),
             "participations": data["participations"],
             "alcohol": data.get("alcohol", []),
             "payments": data["payments"],

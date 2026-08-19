@@ -20,6 +20,7 @@ import { createExpense, editExpense, type ExpenseWriteBody } from "./expenses";
 const writeBody: ExpenseWriteBody = {
   trip: greek.TRIP_ID,
   category: greek.CATEGORY_IDS.food,
+  title: "Ужин в таверне",
   date: "2026-05-02",
   total: "186.40",
   participations: greek.persons.map((p) => ({ person: p.id, ate: true, drank: false })),

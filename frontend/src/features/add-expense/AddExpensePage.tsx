@@ -401,6 +401,22 @@ export function AddExpensePage() {
               done={!!state.category}
             >
               <CategoryGrid value={state.category} onChange={onCategory} />
+              {/* UX-08 — the bill's name. Optional and uncontrolled by RHF (there is nothing to
+                  validate): without it every history row read «Еда · 2026-08-20 · €120.00», so
+                  after a week nobody could find "that dinner at the taverna" or tell two
+                  identical-looking rows apart. Placed directly under the category, because that is
+                  where the user is already thinking about what this bill WAS. */}
+              <Field htmlFor="f-title" label="Название (необязательно)">
+                <Input
+                  id="f-title"
+                  type="text"
+                  autoComplete="off"
+                  maxLength={120}
+                  placeholder="напр. Таверна у порта"
+                  value={state.title}
+                  onChange={(e) => dispatch({ type: "setTitle", title: e.target.value })}
+                />
+              </Field>
               <div className="two-col" style={{ marginTop: "var(--sp-4)" }}>
                 <Field htmlFor="f-date" label="Дата" error={errors.date?.message}>
                   <input

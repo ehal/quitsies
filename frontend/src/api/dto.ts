@@ -56,6 +56,12 @@ export const ExpenseRead = z.object({
   id: z.number(),
   trip: z.number(),
   category: z.number(),
+  // UX-08 — the bill's short label. Always a string on the OUTPUT side ("" when unnamed), never
+  // null, so no consumer needs a branch. `.default("")` rather than a bare required string: the
+  // server always sends it, so strictness would buy almost nothing, while during a deploy skew (a
+  // new bundle briefly talking to an older server) a required field would fail .parse() and take
+  // down the entire history screen over a cosmetic label. Degrade to unnamed instead.
+  title: z.string().default(""),
   date: z.string(),
   total: z.string(), // MONEY = string
   status: StatusEnum,
@@ -200,6 +206,7 @@ export const ExpenseDetail = z.object({
     id: z.number(),
     trip: z.number(),
     category: z.number(),
+    title: z.string().default(""),
     date: z.string(),
     total: z.string(),
     status: StatusEnum,

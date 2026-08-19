@@ -65,9 +65,11 @@ describe("toPayload — the REAL composite body shape (highest-divergence transf
     expect(body.category).toBe(FOOD_CATEGORY);
     expect(body.date).toBe("2026-05-02");
     expect(body.total).toBe("186.40");
-    // The real top-level keys (NOT the design's participants/ate/drank/payers).
+    // The real top-level keys (NOT the design's participants/ate/drank/payers). `title` (UX-08)
+    // is always emitted — "" for an unnamed bill — so the server never has to distinguish
+    // "omitted" from "cleared" on an edit.
     expect(Object.keys(body).sort()).toEqual(
-      ["alcohol", "category", "date", "participations", "payments", "total", "trip"].sort(),
+      ["alcohol", "category", "date", "participations", "payments", "title", "total", "trip"].sort(),
     );
   });
 

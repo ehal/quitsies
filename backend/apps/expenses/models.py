@@ -45,6 +45,14 @@ class Expense(SoftDeleteModel):
     category = models.ForeignKey(
         "trips.Category", on_delete=models.PROTECT, related_name="expenses"
     )
+    # A short human label for the bill — «Таверна у порта», «Паром на Наксос» (UX-08).
+    # Optional and blank by default so it is a purely additive migration and nothing existing
+    # breaks. Its absence was a real navigability failure, not a cosmetic one: every history row
+    # read «Еда · 2026-08-20 · €120.00», so after a week of a 6-person trip there was no way to
+    # find "that dinner at the taverna", no way to tell two identical-looking rows apart, and a
+    # duplicate entry was invisible. NOT the audit reason and NOT a note on the split — just the
+    # name of the bill.
+    title = models.CharField(max_length=120, blank=True, default="")
     # The user's bill date (A7 — distinct from the server ``created_at`` audit timestamp).
     date = models.DateField()
     total = models.DecimalField(max_digits=12, decimal_places=2)  # EUR major units (never float)

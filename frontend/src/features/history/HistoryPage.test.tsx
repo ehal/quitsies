@@ -166,8 +166,11 @@ describe("HistoryPage — normal (paginated, day-grouped)", () => {
     const user = userEvent.setup();
     renderHistory();
 
-    // The row now renders the REAL category name (Plan 06-03 listCategories) — food id 1 → "Еда".
-    const row = await screen.findByText("Еда");
+    // UX-08: a NAMED bill leads with its own title and demotes the real category name (Plan
+    // 06-03 listCategories — food id 1 → "Еда") to the meta line. That reordering is the whole
+    // point of the field: a 50-row history is scannable by what the bill was, not by its category.
+    const row = await screen.findByText("Ужин в таверне");
+    expect(screen.getByText(/Еда ·/)).toBeInTheDocument();
     await user.click(row);
 
     const sentinel = await screen.findByTestId("detail-id");

@@ -115,12 +115,12 @@ export const balancesAllSettled: BalancesT = {
 // day-grouping / payer label / participant count / alcohol amount on a list row.
 // --------------------------------------------------------------------------- //
 export const expenseRows: ExpenseReadT[] = [
-  { id: EXPENSE_IDS.catamaran, trip: TRIP_ID, category: CATEGORY_IDS.excursion, date: "2026-05-03", total: "240.00", status: "active", created_by: 42, created_at: "2026-05-03T18:00:00Z" },
-  { id: EXPENSE_IDS.taverna, trip: TRIP_ID, category: CATEGORY_IDS.food, date: "2026-05-02", total: "186.40", status: "active", created_by: 42, created_at: "2026-05-02T20:15:00Z" },
-  { id: EXPENSE_IDS.market, trip: TRIP_ID, category: CATEGORY_IDS.store, date: "2026-05-01", total: "23.80", status: "active", created_by: 42, created_at: "2026-05-01T11:30:00Z" },
-  { id: EXPENSE_IDS.freeTour, trip: TRIP_ID, category: CATEGORY_IDS.excursion, date: "2026-05-01", total: "0.00", status: "active", created_by: 42, created_at: "2026-05-01T09:30:00Z" },
+  { id: EXPENSE_IDS.catamaran, trip: TRIP_ID, title: "", category: CATEGORY_IDS.excursion, date: "2026-05-03", total: "240.00", status: "active", created_by: 42, created_at: "2026-05-03T18:00:00Z" },
+  { id: EXPENSE_IDS.taverna, trip: TRIP_ID, title: "Ужин в таверне", category: CATEGORY_IDS.food, date: "2026-05-02", total: "186.40", status: "active", created_by: 42, created_at: "2026-05-02T20:15:00Z" },
+  { id: EXPENSE_IDS.market, trip: TRIP_ID, title: "", category: CATEGORY_IDS.store, date: "2026-05-01", total: "23.80", status: "active", created_by: 42, created_at: "2026-05-01T11:30:00Z" },
+  { id: EXPENSE_IDS.freeTour, trip: TRIP_ID, title: "", category: CATEGORY_IDS.excursion, date: "2026-05-01", total: "0.00", status: "active", created_by: 42, created_at: "2026-05-01T09:30:00Z" },
   // A soft-deleted row — rendered struck-through with a Restore control.
-  { id: EXPENSE_IDS.disabledSnacks, trip: TRIP_ID, category: CATEGORY_IDS.store, date: "2026-05-01", total: "12.00", status: "disabled", created_by: 42, created_at: "2026-05-01T16:00:00Z" },
+  { id: EXPENSE_IDS.disabledSnacks, trip: TRIP_ID, title: "", category: CATEGORY_IDS.store, date: "2026-05-01", total: "12.00", status: "disabled", created_by: 42, created_at: "2026-05-01T16:00:00Z" },
 ];
 
 /** A cursor page of the history feed (next === null => last page). */
@@ -158,6 +158,7 @@ export const tavernaDetail: ExpenseDetailT = {
     id: EXPENSE_IDS.taverna,
     trip: TRIP_ID,
     category: CATEGORY_IDS.food,
+    title: "Ужин в таверне",
     date: "2026-05-02",
     total: "186.40",
     status: "active",

@@ -86,6 +86,9 @@ export function toPayload(state: SurveyState, tripId: number): ExpenseWriteBody 
   return {
     trip: tripId,
     category: state.categoryId,
+    // UX-08 — trimmed here as well as server-side so an all-whitespace name is sent as "" rather
+    // than as a title made of spaces.
+    title: state.title.trim(),
     date: state.date,
     total: dot(state.total),
     participations,

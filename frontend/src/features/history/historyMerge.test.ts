@@ -27,6 +27,7 @@ function expense(id: number, date: string, over: Partial<ExpenseReadT> = {}): Ex
     id,
     trip: TRIP,
     category: 1,
+    title: "",
     date,
     total: "10.00",
     status: "active",

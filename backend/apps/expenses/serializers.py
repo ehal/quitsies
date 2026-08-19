@@ -110,6 +110,11 @@ class ExpenseWriteSerializer(serializers.Serializer):
     category = serializers.IntegerField()
     date = serializers.DateField()
     total = serializers.DecimalField(max_digits=12, decimal_places=2)
+    # UX-08 — the bill's short human label. Optional, so every existing client keeps working;
+    # trimmed rather than rejected when blank, because a nameless bill is a legitimate choice.
+    title = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default="", trim_whitespace=True
+    )
     participations = _ParticipationField(many=True)
     alcohol = _AlcoholLineField(many=True, required=False, default=list)
     payments = _PaymentField(many=True)
@@ -208,7 +213,17 @@ class ExpenseReadSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Expense
-        fields = ["id", "trip", "category", "date", "total", "status", "created_by", "created_at"]
+        fields = [
+            "id",
+            "trip",
+            "category",
+            "title",
+            "date",
+            "total",
+            "status",
+            "created_by",
+            "created_at",
+        ]
         # Output-only serializer -> every field read-only (IN-03 mass-assignment hardening).
         read_only_fields = fields
 

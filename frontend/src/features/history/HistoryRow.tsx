@@ -170,9 +170,17 @@ export function HistoryRow({
         <Icon name="history" size={19} />
       </span>
       <span className="x-main">
-        <span className="x-name">{label}</span>
+        {/* UX-08: the bill's own name leads when it has one, with the category demoted to the meta
+            line — that is what makes a 50-row history scannable. Unnamed bills are unchanged: the
+            category is the name and the meta stays the date alone, so nothing regresses for rows
+            created before the field existed. */}
+        <span className="x-name">{e.title || label}</span>
         <span className="x-meta">
-          {zero ? <span className="x-comp-note">бесплатно</span> : <span>{e.date}</span>}
+          {zero ? (
+            <span className="x-comp-note">бесплатно</span>
+          ) : (
+            <span>{e.title ? `${label} · ${e.date}` : e.date}</span>
+          )}
         </span>
       </span>
       <span className="x-right">

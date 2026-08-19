@@ -62,6 +62,8 @@ export interface SurveyState {
   category: CategorySlug;
   /** A — the REAL server category id (goes into the payload; 0 until set). */
   categoryId: number;
+  /** A — the bill's short human label (UX-08). Optional; "" means unnamed. */
+  title: string;
   /** A — date string (YYYY-MM-DD); RHF owns validation. */
   date: string;
   /** A — total string; RHF owns validation; feeds the tally denominator. */
@@ -112,6 +114,7 @@ export type SurveyAction =
     }
   | { type: "setCategory"; category: CategorySlug }
   | { type: "setCategoryId"; categoryId: number }
+  | { type: "setTitle"; title: string }
   | { type: "setDate"; date: string }
   | { type: "setTotal"; total: string }
   | { type: "toggleIncluded"; memberId: number }
@@ -174,6 +177,7 @@ export function initialSurveyState(
     members,
     category: "food",
     categoryId: 0,
+    title: "",
     date: "",
     total: "",
     included: recordOver(members, true),
@@ -210,6 +214,9 @@ export function surveyReducer(state: SurveyState, action: SurveyAction): SurveyS
 
     case "setCategoryId":
       return { ...state, categoryId: action.categoryId };
+
+    case "setTitle":
+      return { ...state, title: action.title };
 
     case "setDate":
       return { ...state, date: action.date };

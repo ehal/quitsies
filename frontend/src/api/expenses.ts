@@ -48,6 +48,8 @@ export interface PaymentInput {
 export interface ExpenseWriteBody {
   trip: number;
   category: number;
+  /** UX-08 — the bill's short label. Optional server-side; "" is sent for an unnamed bill. */
+  title: string;
   date: string; // YYYY-MM-DD
   total: string; // money = string
   participations: ParticipationInput[];
