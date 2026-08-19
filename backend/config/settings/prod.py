@@ -36,6 +36,14 @@ SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+# The compose healthcheck probes ``http://127.0.0.1:8000/api/healthz/`` from INSIDE the web
+# container, where no TLS terminator has set X-Forwarded-Proto — so ``request.is_secure()`` is
+# False and SECURE_SSL_REDIRECT would answer 301 forever, leaving the container permanently
+# "unhealthy" while it is in fact fine. Exempt exactly that one path (it returns no data and no
+# credentials, so serving it over the loopback hop costs nothing). Matched against
+# ``request.path.lstrip("/")``, hence no leading slash.
+SECURE_REDIRECT_EXEMPT = [r"^api/healthz/$"]
+
 # HSTS (INF-1) — tell the browser to use HTTPS for the next year, closing the SSL-strip /
 # first-request-downgrade window that SECURE_SSL_REDIRECT alone leaves open (Django's
 # `check --deploy` W004). Long max-age is env-overridable so staging can use a short value;

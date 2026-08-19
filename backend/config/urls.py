@@ -2,15 +2,21 @@
 
 Admin + the cookie-JWT auth surface (``api/auth/`` via dj-rest-auth, wired in 02-02) +
 the trip/person routers (``api/`` via apps.trips.urls, wired in 02-04) + the OpenAPI
-schema (``api/schema/`` via drf-spectacular).
+schema (``api/schema/`` via drf-spectacular) + the operational ``api/healthz/`` probe.
 """
 
 from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView
 
+from apps.common.views import HealthzView
+
 urlpatterns = [
     path("admin/", admin.site.urls),
+    # Operational probe — declared FIRST so it can never be shadowed by a router prefix, and
+    # kept OUTSIDE the `api/` includes because it is infrastructure, not trip domain. The only
+    # unauthenticated route in the API surface (apps.common.views documents why).
+    path("api/healthz/", HealthzView.as_view(), name="healthz"),
     # Cookie-JWT auth: login, logout, user, token refresh + email-only registration (02-02).
     path("api/auth/", include("apps.accounts.urls")),
     # Expense surface: /api/expenses/, /api/settlements/ + the nested/explicit trip routes
