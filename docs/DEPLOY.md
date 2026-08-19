@@ -126,10 +126,17 @@ the repo, and the `X-Forwarded-Proto` fix that used to break this topology is ap
 **in the container** (`npm ci` + `vite build`), which peaks at ~0.8–1.5 GB. On a 2 GB box, add
 swap or the build gets OOM-killed.
 
-> ⚠️ **The compose stack has never been run.** The dev host has no Docker daemon, so every image
-> build and the whole Postgres path are unproven. Run `docker compose up -d --build` **locally
-> once** (Docker Desktop, base file only) before doing it for the first time on a live server —
-> debugging an image build over SSH from a phone is not where you want to discover a typo.
+> ✅ **Verified locally on 2026-08-19** (Docker Desktop, prod overlay against `localhost`, where
+> Caddy issues an internal-CA certificate instead of going to Let's Encrypt). Both images build;
+> migrations apply to an empty Postgres; register → trip setup → expense → balances returns the
+> correct single €50.00 transfer; a 7.6 MB receipt uploads, is re-encoded and served; the ledger
+> and the receipt both survive `down` + `up`; only Caddy publishes ports; HSTS is emitted, which
+> proves the `X-Forwarded-Proto` chain end to end; and nginx both starts without its upstream and
+> picks up a recreated `web` container's new IP without being restarted.
+>
+> **Not covered by that run — the two things only a real deploy exercises:** ACME/Let's Encrypt
+> certificate issuance against a public domain (localhost uses Caddy's internal CA), and anything
+> DNS-related. Budget time for those on the day.
 
 ### 1. Server setup (one time)
 
