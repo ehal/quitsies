@@ -36,7 +36,6 @@ import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
-import { categoryLabel } from "../../lib/categoryLabel";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import {
@@ -109,7 +108,10 @@ function categoryResolver(categories: CategoryT[] | undefined): (categoryId: num
   const byId = new Map((categories ?? []).map((c) => [c.id, c.name]));
   return (categoryId: number) => {
     const name = byId.get(categoryId);
-    return name != null ? categoryLabel(name) : `#${categoryId}`;
+    // The trip's OWN name, rendered verbatim (UX-10). It used to go through a translation map for
+    // three known English defaults; with user-created categories that map can only ever be wrong —
+    // and the backend has always seeded Russian names anyway, so it never fired in production.
+    return name ?? `#${categoryId}`;
   };
 }
 

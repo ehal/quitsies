@@ -63,10 +63,12 @@
   margin-top: 2px;
 }
 
-/* category cards */
+/* category cards — the trip's OWN list (UX-10), so the count is unknown: auto-fill wraps N tiles
+   onto as many rows as needed instead of the old fixed 3 columns, and minmax keeps a long
+   user-written name («Аренда скутеров») readable at 360px rather than squeezing 5 tiles across. */
 :global(.cat-grid) {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   gap: var(--sp-2);
 }
 :global(.cat) {
@@ -106,6 +108,9 @@
   gap: var(--sp-1);
   font-size: 12px;
   font-weight: 600;
+  /* It is a <Link> now (it navigates to trip settings), not a <button>: restore the tile's own
+     typography and kill the anchor underline so it still reads as the last tile in the grid. */
+  text-decoration: none;
 }
 
 :global(.two-col) {

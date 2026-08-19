@@ -29,9 +29,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 
 import { createExpense } from "../../api/expenses";
-import { listCategories } from "../../api/trips";
+import { listCategories, selectableCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
-import type { CategoryT, ReportsT } from "../../api/dto";
+import type { CategoryT } from "../../api/dto";
 import { domainCodeToStep, toUiError } from "../../lib/errors";
 import type { SurveyStep as ErrorStep } from "../../lib/errors";
 import { newIdempotencyKey } from "../../lib/idempotency";
@@ -55,7 +55,7 @@ import {
   stepNumber,
   surveyReducer,
 } from "./surveyReducer";
-import type { CategorySlug, SurveyMember } from "./surveyReducer";
+import type { SurveyMember } from "./surveyReducer";
 import { computeTally } from "./tally";
 import { toPayload } from "./toPayload";
 import { addExpenseSchema, isValidMoney } from "./addExpenseSchema";
@@ -66,9 +66,6 @@ const SUCCESS_TOAST = "Расход добавлен";
 /** Brief delay so the «Расход добавлен» toast is visible before the route changes. */
 const TOAST_BEFORE_NAV_MS = 700;
 const TRIPS_ROUTE = "/trips";
-
-/** The real category ids by branch slug — resolved from the trip's categories (CategorySlug → id). */
-type CategoryIdMap = Record<CategorySlug, number>;
 
 /** Today as YYYY-MM-DD (local) — the default expense date. */
 function today(): string {
@@ -132,44 +129,32 @@ export function AddExpensePage() {
     [persons],
   );
 
-  // The branch slug → REAL category id map. The AUTHORITATIVE source is now a live
-  // GET /api/categories/?trip= query (Plan 06-03) — so a 2nd+ trip whose category ids are NOT the
-  // seeded 1/2/3 files expenses under the correct ids (fixes the latent multi-trip 400). We still
-  // fall back to the opportunistic setup-seed cache (['trip-categories', tripId], populated by
-  // CreateTripPage before the first fetch resolves) and then the reports by_category name→id map,
-  // and finally the documented v1 seeded order — all via the existing resolveCategoryIds, which
-  // prefers whichever source resolves each slug first. (The screen test serves categories via MSW.)
+  // The trip's OWN category list (UX-10). Single source of truth for both the picker and the
+  // branch reveal — there is no client-side category vocabulary any more.
+  //
+  // What used to live here: a `CategorySlug` ('food'|'store'|'exc') → real-id map, resolved by name
+  // matching across three caches with a hardcoded {food:1,store:2,exc:3} fallback. All of that
+  // existed only because the client had to GUESS which server id its three hardcoded tiles meant,
+  // and it is exactly what made a user-created «Паром» unselectable. The tiles ARE the fetched rows
+  // now, so the id is never guessed and the guessing code is gone.
   const categoriesQuery = useQuery({
     queryKey: queryKeys.categories(tripId),
     queryFn: () => listCategories(tripId),
     enabled: Number.isFinite(tripId),
   });
-  const liveCategories = categoriesQuery.data;
+  // The setup-seed cache (written by CreateTripPage from the POST /trips/setup/ body) is a warm
+  // start for the very first expense of a brand-new trip, before the live query resolves.
   const cachedCategories = queryClient.getQueryData<CategoryT[]>(queryKeys.tripCategories(tripId));
-  const cachedReports = queryClient.getQueryData<ReportsT>(queryKeys.reports(tripId));
-  const categoryIds: CategoryIdMap = useMemo(
-    // Prefer the live-fetched list; the setup-seed cache is the pre-fetch fallback.
-    () => resolveCategoryIds(liveCategories ?? cachedCategories, cachedReports),
-    [liveCategories, cachedCategories, cachedReports],
+  // Tombstoned categories are in the list on purpose (history has to keep resolving their names),
+  // but they are not a valid CHOICE — the server rejects an expense filed under one.
+  const categories = useMemo(
+    () => selectableCategories(categoriesQuery.data ?? cachedCategories),
+    [categoriesQuery.data, cachedCategories],
   );
-
-  // WR-04: the live GET /api/categories/?trip= query is the AUTHORITATIVE source of the real
-  // per-trip category ids. On a COLD deep-link into this form (no prior navigation, empty cache)
-  // none of the live query / setup-seed cache / reports cache has resolved yet, so
-  // `resolveCategoryIds` falls back to the documented v1 SEEDED_CATEGORY_IDS (1/2/3). Submitting in
-  // that window would file under a GUESSED id and 400 on any trip whose ids are not 1/2/3. We treat
-  // the category map as trustworthy ONLY once an authoritative source has resolved — the live query
-  // succeeded, OR a cached real source (setup-seed list / reports) is already present. Until then we
-  // disable submit and block the submit handler, so a seeded-fallback id can never reach the server.
-  // (We deliberately do NOT reseed categoryId to undefined — that reintroduces the 06-04 reseed race
-  // where the survey is seeded with an undefined id; the gate is at SUBMIT time, not in state.)
-  const categoriesAuthoritative =
-    categoriesQuery.isSuccess || cachedCategories !== undefined || cachedReports !== undefined;
-
-  const [state, dispatch] = useReducer(surveyReducer, members, (m) => {
-    const init = initialSurveyState(m);
-    return { ...init, date: today(), categoryId: categoryIds.food };
-  });
+  const [state, dispatch] = useReducer(surveyReducer, members, (m) => ({
+    ...initialSurveyState(m),
+    date: today(),
+  }));
 
   // The lazy initializer runs ONCE with the empty roster (persons resolve AFTER mount). Re-seed the
   // survey draft the first time the real roster arrives so `included`/`ate`/payers reflect the trip
@@ -178,14 +163,32 @@ export function AddExpensePage() {
   useEffect(() => {
     if (seededRef.current || members.length === 0) return;
     seededRef.current = true;
+    dispatch({ type: "reseed", members, date: today(), viewerMemberId });
+  }, [members, viewerMemberId]);
+
+  // Select the first category as soon as the list arrives, so the common case stays one tap
+  // shorter. Runs once (a ref, not a `categoryId === 0` test) so a refetch mid-entry can never
+  // silently undo the user's choice.
+  const categorySeededRef = useRef(false);
+  useEffect(() => {
+    if (categorySeededRef.current || categories.length === 0) return;
+    categorySeededRef.current = true;
+    const first = categories[0];
     dispatch({
-      type: "reseed",
-      members,
-      date: today(),
-      categoryId: categoryIds.food,
-      viewerMemberId,
+      type: "setCategory",
+      categoryId: first.id,
+      supportsAlcohol: first.supports_alcohol,
     });
-  }, [members, categoryIds.food, viewerMemberId]);
+  }, [categories]);
+
+  // The chosen row — the summary rail renders the trip's OWN name for it, not a translated label.
+  const selectedCategory = categories.find((c) => c.id === state.categoryId);
+  // The submit gate. It used to ask "has an authoritative category source resolved?", because the
+  // id in state could still be the hardcoded 1/2/3 guess. The honest question now is whether the
+  // selected id is actually one of the trip's SELECTABLE categories — which covers both the cold
+  // deep-link window (list not arrived, nothing selected) and the case where the category was
+  // removed in another tab while this form was open (the server would reject that expense).
+  const categoryChosen = selectedCategory !== undefined;
 
   const {
     register,
@@ -300,12 +303,11 @@ export function AddExpensePage() {
   function submit(values: AddExpenseFormValues) {
     clearErrors();
 
-    // WR-04: never submit with a SEEDED-fallback category id. If no authoritative category source
-    // has resolved yet (cold deep-link window), block the submit and show a transient banner —
-    // the live query is in flight and the button is already disabled; the user retries once it
-    // lands. This guarantees the GUESSED 1/2/3 ids can never reach the server for a non-seeded trip.
-    if (!categoriesAuthoritative) {
-      setBannerError("Загружаем категории поездки — секунду, и можно сохранять.");
+    // Never submit without a real, chosen category (WR-04's successor). On a cold deep-link the
+    // list is still in flight and nothing is selected; the button is already disabled, so this is
+    // the belt-and-braces half — it guarantees `category: 0` can never reach the server.
+    if (!categoryChosen) {
+      setBannerError("Выберите категорию — список поездки ещё загружается.");
       return;
     }
 
@@ -333,7 +335,7 @@ export function AddExpensePage() {
       safeScrollToStep("G");
       return;
     }
-    if (state.category === "food" && state.alcohol) {
+    if (state.categorySupportsAlcohol && state.alcohol) {
       const badAlcohol = state.alcoholLines.some(
         (l) =>
           !isValidMoney(l.unitPrice, minorUnits) ||
@@ -356,21 +358,20 @@ export function AddExpensePage() {
     }
 
     // Build the real composite body. The RHF values (date/total) are authoritative for those fields;
-    // the reducer owns participations/alcohol/payments. FE-ADD-EXPENSE-3: recompute the category id
-    // from the now-AUTHORITATIVE slug→id map (categoryIds) rather than trusting state.categoryId,
-    // which can still hold the seeded fallback (1) if persons resolved before categories on a cold
-    // deep-link and the user kept the default category. state.category (the slug) is never stale.
-    const body = toPayload(
-      { ...state, categoryId: categoryIds[state.category], date: values.date, total: values.total },
-      tripId,
-    );
+    // the reducer owns the category, participations, alcohol and payments. `state.categoryId` is a
+    // real fetched id by construction (see `categoryChosen`), so there is nothing to re-resolve.
+    const body = toPayload({ ...state, date: values.date, total: values.total }, tripId);
     mutation.mutate(body);
   }
 
-  // Category select drives BOTH the branch slug (reveal) and the real category id (payload).
-  function onCategory(category: CategorySlug) {
-    dispatch({ type: "setCategory", category });
-    dispatch({ type: "setCategoryId", categoryId: categoryIds[category] });
+  // One action carries both halves — the id that goes into the payload and the alcohol flag that
+  // reveals steps C–F — so they can never disagree about which category is selected.
+  function onCategory(category: CategoryT) {
+    dispatch({
+      type: "setCategory",
+      categoryId: category.id,
+      supportsAlcohol: category.supports_alcohol,
+    });
   }
 
   const sNum = (step: string) => stepNumber(state, step as never);
@@ -397,10 +398,25 @@ export function AddExpensePage() {
               step="A"
               stepNumber={sNum("A")}
               question="Что за расход?"
-              hint="Категория задаёт, какие шаги появятся ниже."
-              done={!!state.category}
+              hint={
+                // The tiles ARE the trip's fetched categories now, so there is a real (brief) window
+                // with none to show — say so rather than rendering a bare empty grid. The "none at
+                // all" case is not reachable through the API (a trip's last category cannot be
+                // removed), but a blank step with no explanation would be the worst way to find out.
+                categories.length > 0
+                  ? "Категория задаёт, какие шаги появятся ниже."
+                  : categoriesQuery.isSuccess
+                    ? "В поездке нет ни одной категории — добавьте её в настройках."
+                    : "Загружаем категории поездки…"
+              }
+              done={categoryChosen}
             >
-              <CategoryGrid value={state.category} onChange={onCategory} />
+              <CategoryGrid
+                categories={categories}
+                value={state.categoryId}
+                onChange={onCategory}
+                manageHref={`/trips/${tripId}/settings`}
+              />
               {/* UX-08 — the bill's name. Optional and uncontrolled by RHF (there is nothing to
                   validate): without it every history row read «Еда · 2026-08-20 · €120.00», so
                   after a week nobody could find "that dinner at the taverna" or tell two
@@ -486,8 +502,8 @@ export function AddExpensePage() {
               </div>
             </StepCard>
 
-            {/* C — кто ел (food only; conditionally rendered so the hidden branch is truly absent) */}
-            {state.category === "food" ? (
+            {/* C — кто ел (only where a drinker/eater split is possible; hidden branch truly absent) */}
+            {state.categorySupportsAlcohol ? (
               <StepCard
                 step="C"
                 stepNumber={sNum("C")}
@@ -504,8 +520,8 @@ export function AddExpensePage() {
               </StepCard>
             ) : null}
 
-            {/* D — alcohol gate (food only) */}
-            {state.category === "food" ? (
+            {/* D — alcohol gate (only for a category that supports alcohol) */}
+            {state.categorySupportsAlcohol ? (
               <StepCard
                 step="D"
                 stepNumber={sNum("D")}
@@ -539,8 +555,8 @@ export function AddExpensePage() {
               </StepCard>
             ) : null}
 
-            {/* E — кто пил (alcohol only; food + gate on) */}
-            {state.category === "food" && state.alcohol ? (
+            {/* E — кто пил (alcohol only; the category supports it + gate on) */}
+            {state.categorySupportsAlcohol && state.alcohol ? (
               <StepCard
                 step="E"
                 stepNumber={sNum("E")}
@@ -557,8 +573,8 @@ export function AddExpensePage() {
               </StepCard>
             ) : null}
 
-            {/* F — alcohol lines + trust anchor (alcohol only; food + gate on) */}
-            {state.category === "food" && state.alcohol ? (
+            {/* F — alcohol lines + trust anchor (alcohol only; the category supports it + gate on) */}
+            {state.categorySupportsAlcohol && state.alcohol ? (
               <StepCard
                 step="F"
                 stepNumber={sNum("F")}
@@ -634,7 +650,7 @@ export function AddExpensePage() {
               </div>
               <div className="sum-row">
                 <span>Категория</span>
-                <b>{CATEGORY_LABEL[state.category]}</b>
+                <b>{selectedCategory?.name ?? "—"}</b>
               </div>
               <div className="sum-row">
                 <span>Участников</span>
@@ -653,7 +669,7 @@ export function AddExpensePage() {
               variant="primary"
               block
               size="lg"
-              disabled={mutation.isPending || !categoriesAuthoritative}
+              disabled={mutation.isPending || !categoryChosen}
             >
               {mutation.isPending ? "Сохраняю…" : "Добавить расход"}
             </Button>
@@ -669,7 +685,7 @@ export function AddExpensePage() {
             type="submit"
             variant="primary"
             block
-            disabled={mutation.isPending || !categoriesAuthoritative}
+            disabled={mutation.isPending || !categoryChosen}
           >
             {mutation.isPending ? "Сохраняю…" : "Добавить расход"}
           </Button>
@@ -685,80 +701,6 @@ export function AddExpensePage() {
       ) : null}
     </AppShell>
   );
-}
-
-const CATEGORY_LABEL: Record<CategorySlug, string> = {
-  food: "Еда",
-  store: "Магазин",
-  exc: "Экскурсия",
-};
-
-/**
- * The documented v1 seeded LOADING fallback. The live GET /api/categories/?trip= query (Plan 06-03)
- * is now the AUTHORITATIVE source — these ids are used ONLY in the brief window before that query (or
- * the setup-seed/reports cache) resolves a slug, so the survey is never seeded with an undefined
- * category id (which would 400 on submit). The live query ALWAYS overrides per-slug once it lands, so
- * a 2nd+ trip whose ids are not 1/2/3 files under its REAL ids (the multi-trip 400 is fixed). setup_trip
- * creates Food/Store/Excursion in this fixed order, so on a freshly-seeded trip these happen to match.
- */
-const SEEDED_CATEGORY_IDS: CategoryIdMap = { food: 1, store: 2, exc: 3 };
-
-/**
- * Map a server category NAME to our branch slug. Covers both vocabularies that can be cached: the
- * English names from POST /trips/setup/ ("Food"/"Store"/"Excursion") and the localized names from
- * GET /reports/ by_category ("Еда"/"Магазин"/"Экскурсии"). Returns null for an unknown name.
- */
-function categoryNameToSlug(name: string): CategorySlug | null {
-  const n = name.trim().toLowerCase();
-  if (n === "food" || n === "еда") return "food";
-  if (n === "store" || n === "магазин") return "store";
-  // Excursion is sometimes pluralized in the reports vocabulary ("Экскурсии").
-  if (n === "excursion" || n === "excursions" || n === "экскурсия" || n === "экскурсии") return "exc";
-  return null;
-}
-
-/**
- * Resolve the branch slug → REAL category id map (WR-01), preferring already-cached server data over
- * the seeded guess so an expense is filed under the correct category for ANY trip — not just the
- * seeded Greek fixture whose ids happen to be 1/2/3.
- *
- * Resolution order, most-authoritative first:
- *   1. The setup-seeded categories (CategoryT[]): match each by name; `supports_alcohol === true`
- *      is an extra strong signal for the food slug (the only v1 category that supports alcohol).
- *   2. The reports by_category rows: map each {name → category id}.
- *   3. The documented v1 seeded order (SEEDED_CATEGORY_IDS) for any slug still unresolved.
- *
- * A real source ALWAYS overrides the seeded fallback per-slug, so we never silently mis-file when
- * the truth is available; absent any cache (e.g. a deep-link straight into the form) we degrade to
- * the seeded order rather than blocking entry. The proper fix is a backend categories endpoint —
- * see HUMAN-UAT FOLLOW-UP-5.
- */
-function resolveCategoryIds(
-  cachedCategories: CategoryT[] | undefined,
-  cachedReports: ReportsT | undefined,
-): CategoryIdMap {
-  const resolved: Partial<Record<CategorySlug, number>> = {};
-
-  // (1) Setup-seeded categories — the most authoritative per-trip source.
-  for (const cat of cachedCategories ?? []) {
-    const slug = categoryNameToSlug(cat.name);
-    if (slug && resolved[slug] === undefined) resolved[slug] = cat.id;
-    // supports_alcohol uniquely identifies the food category in v1 — use it if the name didn't map.
-    if (cat.supports_alcohol && resolved.food === undefined) resolved.food = cat.id;
-  }
-
-  // (2) Reports by_category — fills any slug the setup cache didn't.
-  for (const row of cachedReports?.by_category ?? []) {
-    const slug = categoryNameToSlug(row.name);
-    if (slug && resolved[slug] === undefined) resolved[slug] = row.category;
-  }
-
-  // (3) Seeded fallback for anything still unknown (no cached source available).
-  return {
-    food: resolved.food ?? SEEDED_CATEGORY_IDS.food,
-    store: resolved.store ?? SEEDED_CATEGORY_IDS.store,
-    exc: resolved.exc ?? SEEDED_CATEGORY_IDS.exc,
-  };
 }
 
 /** A human message for a domain code with no server `detail`. */

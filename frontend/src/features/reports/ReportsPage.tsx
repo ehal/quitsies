@@ -29,7 +29,6 @@ import { getBalances, getReports } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
-import { categoryLabel } from "../../lib/categoryLabel";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import {
@@ -270,7 +269,7 @@ function CategoryPanel({
     const isZero = Number(r.total) <= 0;
     return {
       key: r.category,
-      label: categoryLabel(r.name),
+      label: r.name,
       total: r.total,
       lead: leadCategoryId === r.category,
       zero: isZero,
@@ -319,7 +318,7 @@ function CategoryPanel({
                     <td>
                       <span className="cat-name">
                         <span className="swatch" aria-hidden="true" />
-                        {categoryLabel(r.name)}
+                        {r.name}
                       </span>
                     </td>
                     <td className="num">

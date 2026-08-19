@@ -45,6 +45,12 @@ export const CATEGORY_IDS = {
   food: 1,
   store: 2,
   excursion: 3,
+  // UX-10 — a category the TRIP invented, not one of the three seeds. Present so every screen is
+  // exercised against a list that is neither three rows long nor named from the known vocabulary.
+  ferry: 4,
+  // UX-10 — a REMOVED category. The list still returns it (an expense filed under it must keep
+  // rendering its name), so every picker has to filter it out for itself.
+  removedTaxi: 5,
 } as const;
 
 export const EXPENSE_IDS = {
@@ -227,15 +233,21 @@ export const reports: ReportsT = {
 };
 
 // --------------------------------------------------------------------------- //
-// Categories — GET /api/categories/?trip= (CategorySerializer {id,name,supports_alcohol}). A PLAIN
-// array (not paginated). Names match the reports vocabulary ("Еда"/"Магазин"/"Экскурсии") so the
-// add-expense resolver maps each name→slug and the detail/history render the real name. Food is the
-// only v1 category that supports the alcohol sub-split.
+// Categories — GET /api/categories/?trip= (CategorySerializer {id,name,supports_alcohol,status}).
+// A PLAIN array (not paginated). Names match the reports vocabulary ("Еда"/"Магазин"/"Экскурсии").
+// «Еда» is the only one that supports the alcohol sub-split, and that flag — NOT the name — is what
+// reveals the «кто ел»/алкоголь steps in the survey (UX-10).
+//
+// The list deliberately carries FIVE rows, not three: a trip-invented «Паром» (so the picker is
+// proven to render N tiles rather than a hardcoded 3) and a REMOVED «Такси» (so every consumer is
+// proven to filter tombstones out of a choice while still resolving their name in history).
 // --------------------------------------------------------------------------- //
 export const categories: CategoryT[] = [
-  { id: CATEGORY_IDS.food, name: "Еда", supports_alcohol: true },
-  { id: CATEGORY_IDS.store, name: "Магазин", supports_alcohol: false },
-  { id: CATEGORY_IDS.excursion, name: "Экскурсии", supports_alcohol: false },
+  { id: CATEGORY_IDS.food, name: "Еда", supports_alcohol: true, status: "active" },
+  { id: CATEGORY_IDS.store, name: "Магазин", supports_alcohol: false, status: "active" },
+  { id: CATEGORY_IDS.excursion, name: "Экскурсии", supports_alcohol: false, status: "active" },
+  { id: CATEGORY_IDS.ferry, name: "Паром", supports_alcohol: false, status: "active" },
+  { id: CATEGORY_IDS.removedTaxi, name: "Такси", supports_alcohol: false, status: "disabled" },
 ];
 
 // --------------------------------------------------------------------------- //

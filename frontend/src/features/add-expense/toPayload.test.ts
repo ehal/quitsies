@@ -33,7 +33,11 @@ const FOOD_CATEGORY = 7; // an arbitrary real category id (server-assigned; not 
 /** A food+alcohol state: 3 included, Толя didn't eat or drink, one by-volume + one by-item line. */
 function foodAlcoholState(): SurveyState {
   let s = initialSurveyState(ROSTER);
-  s = surveyReducer(s, { type: "setCategoryId", categoryId: FOOD_CATEGORY });
+  s = surveyReducer(s, {
+    type: "setCategory",
+    categoryId: FOOD_CATEGORY,
+    supportsAlcohol: true,
+  });
   s = surveyReducer(s, { type: "setDate", date: "2026-05-02" });
   s = surveyReducer(s, { type: "setTotal", total: "186.40" });
   s = surveyReducer(s, { type: "setAlcohol", on: true });
@@ -128,17 +132,16 @@ describe("toPayload — excluded members produce no rows", () => {
   });
 });
 
-describe("toPayload — store/excursion (no food/alcohol branch)", () => {
-  it("a store expense emits an empty alcohol array and every included member shares (ate:true, drank:false)", () => {
+describe("toPayload — a category without alcohol (no «кто ел» / alcohol branch)", () => {
+  it("emits an empty alcohol array and every included member shares (ate:true, drank:false)", () => {
     let s = initialSurveyState(ROSTER);
-    s = surveyReducer(s, { type: "setCategoryId", categoryId: 8 });
-    s = surveyReducer(s, { type: "setCategory", category: "store" });
+    s = surveyReducer(s, { type: "setCategory", categoryId: 8, supportsAlcohol: false });
     s = surveyReducer(s, { type: "setDate", date: "2026-05-01" });
     s = surveyReducer(s, { type: "setTotal", total: "23.80" });
     s = surveyReducer(s, { type: "setPayerAmount", index: 0, amount: "23.80" });
     const body = toPayload(s, TRIP_ID);
-    expect(body.alcohol).toEqual([]); // no alcohol lines submitted for a store run
-    // Store has no «кто ел» question — every INCLUDED member shares the bill, so ate:true / drank:false.
+    expect(body.alcohol).toEqual([]); // no alcohol lines submitted for such a category
+    // No «кто ел» question was put — every INCLUDED member shares the bill: ate:true / drank:false.
     // The domain splits the whole non-alcohol total over the eater set, so ate:false for all would be
     // rejected server-side with FOOD_REQUIRES_EATER (the real 400 this guards against).
     expect(body.participations.every((p) => p.ate === true && p.drank === false)).toBe(true);

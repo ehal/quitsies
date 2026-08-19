@@ -10,13 +10,14 @@
 // classes (.chip/.segmented/.field-error/.input/.select/.avatar) come from design-system.css.
 
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import { Avatar, Icon, Segmented } from "../../components";
+import type { CategoryT } from "../../api/dto";
 import type { TallyResult } from "./tally";
 import type {
   AlcoholLine as AlcoholLineModel,
   AlcoholMode,
-  CategorySlug,
   PayerRow as PayerRowModel,
   SurveyMember,
 } from "./surveyReducer";
@@ -50,46 +51,77 @@ export function StepCard({ step, stepNumber, question, hint, done, hidden, child
 }
 
 // --------------------------------------------------------------------------- //
-// CategoryGrid — `.cat-grid` of `.cat` aria-pressed buttons + a disabled `.cat-add`. Single-select; //
-// drives the food/alcohol branch reveal. The glyphs are screen-local inline SVGs (design markup).   //
+// CategoryGrid — `.cat-grid` of `.cat` aria-pressed buttons + the «Своя» manage link. Single-select //
+// over the TRIP'S OWN category list (UX-10), keyed by real server id; the selected category's       //
+// `supports_alcohol` is what drives the branch reveal. The glyphs are screen-local inline SVGs.     //
 // --------------------------------------------------------------------------- //
-const CAT_GLYPH: Record<CategorySlug, ReactNode> = {
-  food: <path d="M3 2v7a3 3 0 0 0 3 3v10M6 2v6M9 2v6M9 2v7a3 3 0 0 1-3 3M17 2c-1.5 0-3 2-3 6 0 3 1 4 3 4v10" />,
-  store: <path d="M5 8h14l-1 12H6zM8 8V6a4 4 0 0 1 8 0v2" />,
-  exc: <path d="M3 17l4-9 5 2 4-6 5 4M3 17v3h18" />,
-};
-const CAT_LABEL: Record<CategorySlug, string> = { food: "Еда", store: "Магазин", exc: "Экскурсия" };
-const CAT_ORDER: CategorySlug[] = ["food", "store", "exc"];
 
-export interface CategoryGridProps {
-  value: CategorySlug;
-  onChange: (category: CategorySlug) => void;
+// Decoration ONLY. Nothing behavioural is ever derived from a category's NAME — that is precisely
+// the closed-vocabulary coupling UX-10 removed — but a grid of identical squares is hard to scan on
+// a phone, so a few common trip categories get a recognisable glyph and everything else gets a
+// neutral tag. A wrong guess costs nothing: it is a picture next to a label the user wrote.
+const NEUTRAL_GLYPH: ReactNode = (
+  <path d="M4 4h7l9 9-7 7-9-9V4zM8.5 8.5h.01" />
+);
+const GLYPH_BY_KEYWORD: Array<[RegExp, ReactNode]> = [
+  [
+    /еда|food|ресторан|таверн|кафе|обед|ужин|завтрак|бар/i,
+    <path d="M3 2v7a3 3 0 0 0 3 3v10M6 2v6M9 2v6M9 2v7a3 3 0 0 1-3 3M17 2c-1.5 0-3 2-3 6 0 3 1 4 3 4v10" />,
+  ],
+  [/магазин|store|продукт|market|супермаркет/i, <path d="M5 8h14l-1 12H6zM8 8V6a4 4 0 0 1 8 0v2" />],
+  [/экскурс|excursion|тур|поход|музе/i, <path d="M3 17l4-9 5 2 4-6 5 4M3 17v3h18" />],
+  [/паром|ferry|лодк|катер|яхт|boat/i, <path d="M3 17l2-6h14l2 6M6 11V7h12v4M4 21c2 0 2-1.5 4-1.5S10 21 12 21s2-1.5 4-1.5S18 21 20 21" />],
+  [/такси|taxi|транспорт|автобус|метро|поезд|bus|train/i, <path d="M5 17h14M6 17v2H4v-2M20 19h-2v-2M4 17l1.5-6h13L20 17M8 11V7h8v4M7.5 14h.01M16.5 14h.01" />],
+  [/жиль|отел|hotel|апарт|кварт|villa|вилл|дом/i, <path d="M4 11l8-6 8 6M6 10v10h12V10M10 20v-6h4v6" />],
+  [/аренд|rental|машин|авто|car|скутер|байк/i, <path d="M5 16h14M6 16v2H4v-2M20 18h-2v-2M4 16l2-6h12l2 6M7.5 13h.01M16.5 13h.01" />],
+];
+
+/** Pick a decorative glyph for a category name (see the note above — presentation only). */
+function glyphFor(name: string): ReactNode {
+  for (const [pattern, glyph] of GLYPH_BY_KEYWORD) {
+    if (pattern.test(name)) return glyph;
+  }
+  return NEUTRAL_GLYPH;
 }
 
-export function CategoryGrid({ value, onChange }: CategoryGridProps) {
+export interface CategoryGridProps {
+  /** The trip's SELECTABLE categories (the caller filters out tombstones). */
+  categories: CategoryT[];
+  /** The selected category's server id; 0 while the list is still loading. */
+  value: number;
+  onChange: (category: CategoryT) => void;
+  /** Where «Своя» goes — the trip-settings screen that owns the category list. */
+  manageHref?: string;
+}
+
+export function CategoryGrid({ categories, value, onChange, manageHref }: CategoryGridProps) {
   return (
     <div className="cat-grid" role="group" aria-label="Категория">
-      {CAT_ORDER.map((cat) => (
+      {categories.map((cat) => (
         <button
-          key={cat}
+          key={cat.id}
           type="button"
           className="cat"
-          data-cat={cat}
-          aria-pressed={value === cat}
+          aria-pressed={value === cat.id}
           onClick={() => onChange(cat)}
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true">
-            {CAT_GLYPH[cat]}
+            {glyphFor(cat.name)}
           </svg>
-          <span className="cat-name">{CAT_LABEL[cat]}</span>
+          <span className="cat-name">{cat.name}</span>
         </button>
       ))}
-      <button type="button" className="cat cat-add" disabled aria-disabled="true" title="Скоро">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true">
-          <path d="M12 5v14M5 12h14" />
-        </svg>
-        Своя
-      </button>
+      {manageHref ? (
+        // Was a disabled «Скоро» stub. It is now the real door to the trip's category list, which
+        // is the whole point of UX-10 — you notice you need «Паром» while entering the ferry
+        // ticket, not later on a settings screen you had no reason to open.
+        <Link className="cat cat-add" to={manageHref}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Своя
+        </Link>
+      ) : null}
     </div>
   );
 }

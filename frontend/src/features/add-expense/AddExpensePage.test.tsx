@@ -3,7 +3,9 @@
 //
 //   1. Pre-selection + cascade: every participant chip renders is-on (aria-checked) by default;
 //      toggling one off shows "не участвует" in the ate list and removes it from the payer select.
-//   2. Branch reveal + renumber: selecting Магазин hides C–F and renumbers the payer step badge.
+//   2. Branch reveal + renumber: selecting a category that does NOT support alcohol hides C–F and
+//      renumbers the payer step badge — driven by the fetched category's own `supports_alcohol`
+//      flag (UX-10), not by a hardcoded 'food'|'store'|'exc' slug.
 //   3. Happy submit: the MSW-received POST /api/expenses/ body is the REAL composite shape
 //      (participations[{person,ate,drank}] / alcohol[{kind:'volume'|'item'}] / payments[{payer,
 //      amount}], money strings) WITH a stable Idempotency-Key header; the success toast fires and
@@ -87,6 +89,27 @@ async function waitForChips() {
   await waitFor(() => expect(chip("Женя")).toBeInTheDocument());
 }
 
+/** The category tiles region (step A). */
+function categoryRegion(): HTMLElement {
+  return screen.getByRole("group", { name: "Категория" });
+}
+
+/**
+ * Wait until the trip's category tiles have rendered AND one is selected.
+ *
+ * UX-10: the tiles ARE the fetched rows, so they cannot exist before the categories query resolves
+ * — there is no hardcoded three-tile grid any more. Every test that touches the category or submits
+ * has to wait for this, exactly as the real screen does.
+ */
+async function waitForCategories() {
+  await waitFor(() =>
+    expect(within(categoryRegion()).getByRole("button", { name: /Еда/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    ),
+  );
+}
+
 describe("AddExpensePage — EXP-02 pre-selection + cascade", () => {
   it("renders every participant chip is-on (aria-checked) by default", async () => {
     renderPage();
@@ -145,6 +168,95 @@ describe("AddExpensePage — branch reveal + renumber", () => {
     // The payer step «Кто платил?» renumbers to 3 (A=1, B=2, G=3 — never a hardcoded 7).
     const payerStep = document.querySelector('[data-step="G"]') as HTMLElement;
     expect(within(payerStep).getByText("3")).toBeInTheDocument();
+  });
+});
+
+describe("AddExpensePage — the trip's own category list (UX-10)", () => {
+  it("renders a tile per ACTIVE category, including one the trip invented", async () => {
+    renderPage();
+    await waitForCategories();
+
+    // «Паром» is not one of the three seeded defaults — under the old hardcoded
+    // 'food'|'store'|'exc' grid it could not be rendered, let alone selected, which is why a real
+    // trip's ferry tickets ended up filed as «Магазин».
+    const tiles = within(categoryRegion())
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    expect(tiles).toEqual(["Еда", "Магазин", "Экскурсии", "Паром"]);
+  });
+
+  it("does NOT offer a REMOVED category, even though the list returns it", async () => {
+    renderPage();
+    await waitForCategories();
+
+    // The fixture's «Такси» is status:"disabled". It stays in the API response on purpose — an
+    // expense filed under it must keep rendering its name in history — but offering it here would
+    // produce a bill the server rejects.
+    expect(within(categoryRegion()).queryByRole("button", { name: /Такси/ })).toBeNull();
+  });
+
+  it("selecting a trip-invented category hides C–F and posts ITS id", async () => {
+    const user = userEvent.setup();
+    let captured: Record<string, unknown> | null = null;
+    server.use(
+      http.post("*/api/expenses/", async ({ request }) => {
+        captured = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(greek.tavernaDetail, { status: 201 });
+      }),
+    );
+    renderPage();
+    await waitForChips();
+    await waitForCategories();
+
+    await user.click(within(categoryRegion()).getByRole("button", { name: /Паром/ }));
+    // «Паром» does not support alcohol, so the eater/alcohol branch is gone — the same shape the
+    // old 'store' slug produced, now derived from the category's own flag.
+    await waitFor(() => expect(screen.queryByText("Кто ел?")).not.toBeInTheDocument());
+
+    const total = screen.getByLabelText("Сумма по чеку") as HTMLInputElement;
+    await user.clear(total);
+    await user.type(total, "40.00");
+    const payerAmt = screen.getByLabelText("Сумма плательщика") as HTMLInputElement;
+    await user.clear(payerAmt);
+    await user.type(payerAmt, "40.00");
+    await user.click(screen.getAllByRole("button", { name: "Добавить расход" })[0]);
+
+    await waitFor(() => expect(captured).not.toBeNull());
+    // The REAL server id of the chosen row — never a guessed 1/2/3.
+    expect((captured as unknown as { category: number }).category).toBe(greek.CATEGORY_IDS.ferry);
+  });
+
+  it("keeps the selected category when the roster resolves after it", async () => {
+    // The roster and the category list are independent fetches. When categories landed first, the
+    // roster's reseed a moment later used to wipe the selection back to "none" — leaving the survey
+    // with no category and submit permanently disabled. Delaying /persons/ makes that ordering
+    // deterministic instead of a race the suite would only sometimes hit.
+    server.use(
+      http.get("*/api/persons/", async () => {
+        await new Promise((r) => setTimeout(r, 60));
+        return HttpResponse.json({ next: null, previous: null, results: greek.persons });
+      }),
+    );
+    renderPage();
+    await waitForCategories();
+    await waitForChips();
+
+    // Still selected after the reseed, and submit is not gated shut.
+    expect(within(categoryRegion()).getByRole("button", { name: /Еда/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getAllByRole("button", { name: "Добавить расход" })[0]).toBeEnabled();
+  });
+
+  it("offers «Своя» as a link to the trip's settings screen", async () => {
+    renderPage();
+    await waitForCategories();
+
+    // Was a disabled «Скоро» stub. You notice you need «Паром» while entering the ferry ticket —
+    // that is where the door to the category list has to be.
+    const manage = within(categoryRegion()).getByRole("link", { name: /Своя/ });
+    expect(manage).toHaveAttribute("href", `/trips/${greek.TRIP_ID}/settings`);
   });
 });
 

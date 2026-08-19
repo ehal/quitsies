@@ -29,10 +29,12 @@ import type { SurveyState } from "./surveyReducer";
  *
  * - `participations`: one row per INCLUDED member, merging the ate + drank flags (a member who is
  *   included but neither ate nor drank is still a row with both false). Excluded members produce no
- *   row at all. `ate` is the «кто ел» eater set for food; a store/excursion expense (no food
- *   question) has EVERY included member share the bill (ate:true for all — the engine splits the
- *   whole non-alcohol component over the eater set). `drank` is false unless the alcohol gate is on.
- * - `alcohol`: lines are submitted ONLY when the alcohol branch is active (food + gate on); each is
+ *   row at all. `ate` is the «кто ел» eater set — asked only for a category that supports alcohol,
+ *   where a drinker/eater split is possible. Any other category never asked the question, so EVERY
+ *   included member shares the bill (ate:true for all — the engine splits the whole non-alcohol
+ *   component over the eater set). `drank` is false unless the alcohol gate is on.
+ * - `alcohol`: lines are submitted ONLY when the alcohol branch is active (the category supports it
+ *   AND the gate is on); each is
  *   mapped to the server `kind` ('by-volume'→'volume', else 'item'); unit_price + qty are the typed
  *   strings. A non-alcohol expense submits an empty array.
  * - `payments`: each payer row mapped to {payer, amount} (memberId → payer); amount is the typed
@@ -52,20 +54,21 @@ import type { SurveyState } from "./surveyReducer";
 const dot = (s: string): string => s.trim().replace(",", ".");
 
 export function toPayload(state: SurveyState, tripId: number): ExpenseWriteBody {
-  // The food/alcohol dimensions only apply when their branch is visible. A store/excursion expense
-  // asks no "кто ел" question (ate:false for everyone) and submits no alcohol; the alcohol sub-split
-  // (drank + lines) only applies when the food category has the alcohol gate on. This mirrors the
-  // visibleSteps branch reveal — we never submit a dimension the user was not asked about.
-  const isFood = state.category === "food";
-  const hasAlcohol = isFood && state.alcohol;
+  // The eater/alcohol dimensions only apply when their branch was visible. A category that does not
+  // support alcohol asks no «кто ел» question and submits no alcohol lines; the sub-split (drank +
+  // lines) applies only when such a category ALSO has the gate on. This mirrors the visibleSteps
+  // branch reveal exactly — we never submit a dimension the user was not asked about (UX-10: the
+  // gate is the category's own `supports_alcohol` flag, not a hardcoded 'food' slug).
+  const asksWhoAte = state.categorySupportsAlcohol;
+  const hasAlcohol = asksWhoAte && state.alcohol;
 
   const participations: ParticipationInput[] = includedMembers(state).map((m) => ({
     person: m.id,
-    // Food: only the «кто ел» eaters share the food component. Non-food (store/excursion): there is
-    // no «кто ел» question, so EVERY included member shares the bill. The engine splits the whole
-    // (food) component over the EATER set, so for a non-food expense every included member must be
-    // ate:true — sending ate:false for all is rejected server-side with FOOD_REQUIRES_EATER (400).
-    ate: isFood ? !!state.ate[m.id] : true,
+    // Asked: only the «кто ел» eaters share the food component. Not asked: EVERY included member
+    // shares the bill. The engine splits the whole (non-alcohol) component over the EATER set, so
+    // when the question was never put, every included member must be ate:true — sending ate:false
+    // for all is rejected server-side with FOOD_REQUIRES_EATER (400).
+    ate: asksWhoAte ? !!state.ate[m.id] : true,
     drank: hasAlcohol ? !!state.drank[m.id] : false,
   }));
 

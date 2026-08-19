@@ -25,7 +25,6 @@ import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
-import { categoryLabel } from "../../lib/categoryLabel";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import {
@@ -342,7 +341,10 @@ function categoryNameResolver(
   const byId = new Map((categories ?? []).map((c) => [c.id, c.name]));
   return (categoryId) => {
     const name = byId.get(categoryId);
-    return name != null ? categoryLabel(name) : `#${categoryId}`;
+    // The trip's OWN name, verbatim (UX-10 — see the note in HistoryPage's resolver). The list
+    // includes tombstoned categories, so a bill filed under a since-removed one still reads its
+    // name here instead of «#id».
+    return name ?? `#${categoryId}`;
   };
 }
 

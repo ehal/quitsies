@@ -7,14 +7,17 @@
 //   1. INITIAL: every roster member is PRE-SELECTED (included=true — the literal EXP-02 behavior),
 //      ate defaults true for the included set, alcohol=false, drank all-false, one alcohol-line
 //      scaffold, and one payer row seeded to the first included member at "0.00".
-//   2. BRANCH REVEAL + RENUMBER: visibleSteps(state) yields [A,B,C,D,E,F,G] for food+alcohol,
-//      [A,B,C,D,G] for food-only, [A,B,G] for store/excursion; stepNumber() is the 1-based index
-//      WITHIN visibleSteps (so store reads A=1,B=2,G=3 — never a hardcoded "payer = 7").
+//   2. BRANCH REVEAL + RENUMBER: visibleSteps(state) yields [A,B,C,D,E,F,G] for an
+//      alcohol-capable category with the gate on, [A,B,C,D,G] with it off, and [A,B,G] for a
+//      category that does not support alcohol; stepNumber() is the 1-based index WITHIN
+//      visibleSteps (so the latter reads A=1,B=2,G=3 — never a hardcoded "payer = 7").
+//      UX-10: the gate is the CHOSEN CATEGORY'S OWN `supports_alcohol` flag, not a hardcoded
+//      'food' slug, so a category the trip invented branches correctly with no client vocabulary.
 //   3. CASCADE-ON-EXCLUDE: toggling a member off sets included=false, drops them from ate/drank
 //      ("не участвует"), removes them from the payer-select options, AND reassigns a payer row whose
 //      member is now excluded to the first still-included member.
-//   4. ALCOHOL GATE: alcohol=true (with food) reveals E/F; switching the category off food forces
-//      alcohol=false and hides C–F.
+//   4. ALCOHOL GATE: alcohol=true (on an alcohol-capable category) reveals E/F; switching to a
+//      category that does not support alcohol forces alcohol=false and hides C–F.
 
 import { describe, expect, it } from "vitest";
 
@@ -38,9 +41,24 @@ const ROSTER: SurveyMember[] = [
 
 const ALL_IDS = ROSTER.map((m) => m.id);
 
-/** Seed the initial survey state from the Greek roster (food category by default). */
-function init(): SurveyState {
+// Real server category ids — arbitrary on purpose. UX-10 removed the closed 'food'|'store'|'exc'
+// slug set, so what a category MEANS to the survey is its `supports_alcohol` flag and nothing else.
+const ALCOHOL_CATEGORY = { id: 7, supportsAlcohol: true }; // e.g. «Еда»
+const PLAIN_CATEGORY = { id: 8, supportsAlcohol: false }; // e.g. «Магазин»
+const ANOTHER_PLAIN_CATEGORY = { id: 42, supportsAlcohol: false }; // e.g. a trip-invented «Паром»
+
+/** The pristine draft, BEFORE any category is chosen (the real mount state). */
+function rawInit(): SurveyState {
   return initialSurveyState(ROSTER);
+}
+
+/** The draft with an alcohol-capable category chosen — the state most of these tests start from. */
+function init(): SurveyState {
+  return surveyReducer(rawInit(), {
+    type: "setCategory",
+    categoryId: ALCOHOL_CATEGORY.id,
+    supportsAlcohol: ALCOHOL_CATEGORY.supportsAlcohol,
+  });
 }
 
 describe("surveyReducer — INITIAL state (EXP-02 pre-selection)", () => {
@@ -63,14 +81,31 @@ describe("surveyReducer — INITIAL state (EXP-02 pre-selection)", () => {
     expect(s.payers.length).toBe(1);
     expect(s.payers[0].memberId).toBe(ROSTER[0].id);
     expect(s.payers[0].amount).toBe("0.00");
-    // Category defaults to food (the hero prefill); date/total are strings (RHF owns validation).
-    expect(s.category).toBe("food");
+    // date/total are strings (RHF owns validation).
     expect(typeof s.total).toBe("string");
+  });
+
+  it("chooses NO category until one is picked (never guesses an id)", () => {
+    const s = rawInit();
+    // The old reducer defaulted to a 'food' slug that the screen then resolved to a GUESSED server
+    // id (the seeded 1/2/3 fallback), which filed expenses under whatever category held that id in
+    // another trip. A pristine draft now simply has no category, and the screen selects the first
+    // real fetched one — so an id is never invented.
+    expect(s.categoryId).toBe(0);
+    expect(s.categorySupportsAlcohol).toBe(false);
+    // With nothing chosen, only the always-visible steps show.
+    expect(visibleSteps(s)).toEqual<SurveyStep[]>(["A", "B", "G"]);
+  });
+
+  it("setCategory carries the id and the alcohol flag together", () => {
+    const s = init();
+    expect(s.categoryId).toBe(ALCOHOL_CATEGORY.id);
+    expect(s.categorySupportsAlcohol).toBe(true);
   });
 });
 
 describe("surveyReducer — branch reveal + renumber (NEVER hardcode step 7 = payer)", () => {
-  it("food + alcohol reveals all 7 steps A..G; payer (G) is step 7", () => {
+  it("an alcohol-capable category + the gate on reveals all 7 steps A..G; payer (G) is step 7", () => {
     let s = init();
     s = surveyReducer(s, { type: "setAlcohol", on: true });
     expect(visibleSteps(s)).toEqual<SurveyStep[]>(["A", "B", "C", "D", "E", "F", "G"]);
@@ -78,8 +113,8 @@ describe("surveyReducer — branch reveal + renumber (NEVER hardcode step 7 = pa
     expect(stepNumber(s, "A")).toBe(1);
   });
 
-  it("food WITHOUT alcohol reveals 5 steps [A,B,C,D,G]; payer (G) is step 5 (E/F hidden)", () => {
-    const s = init(); // food, alcohol off by default
+  it("an alcohol-capable category with the gate OFF reveals [A,B,C,D,G]; payer (G) is step 5", () => {
+    const s = init(); // alcohol-capable, gate off by default
     expect(s.alcohol).toBe(false);
     expect(visibleSteps(s)).toEqual<SurveyStep[]>(["A", "B", "C", "D", "G"]);
     expect(stepNumber(s, "G")).toBe(5);
@@ -88,25 +123,57 @@ describe("surveyReducer — branch reveal + renumber (NEVER hardcode step 7 = pa
     expect(stepNumber(s, "F")).toBe(0);
   });
 
-  it("store/excursion reveals only [A,B,G]; payer (G) renumbers to 3 (C–F all hidden)", () => {
+  it("a category without alcohol reveals only [A,B,G]; payer (G) renumbers to 3 (C–F hidden)", () => {
     let s = init();
-    s = surveyReducer(s, { type: "setCategory", category: "store" });
+    s = surveyReducer(s, {
+      type: "setCategory",
+      categoryId: PLAIN_CATEGORY.id,
+      supportsAlcohol: false,
+    });
     expect(visibleSteps(s)).toEqual<SurveyStep[]>(["A", "B", "G"]);
     expect(stepNumber(s, "G")).toBe(3);
 
-    s = surveyReducer(s, { type: "setCategory", category: "exc" });
+    // A category the TRIP invented behaves identically — the branch keys on the flag, not the name.
+    s = surveyReducer(s, {
+      type: "setCategory",
+      categoryId: ANOTHER_PLAIN_CATEGORY.id,
+      supportsAlcohol: false,
+    });
     expect(visibleSteps(s)).toEqual<SurveyStep[]>(["A", "B", "G"]);
     expect(stepNumber(s, "G")).toBe(3);
   });
 
-  it("switching the category OFF food forces alcohol=false (hides C–F)", () => {
+  it("switching to a category that does not support alcohol forces alcohol=false (hides C–F)", () => {
     let s = init();
     s = surveyReducer(s, { type: "setAlcohol", on: true });
     expect(s.alcohol).toBe(true);
-    // Moving to a non-food category must force the alcohol gate off (no food → no alcohol sub-split).
-    s = surveyReducer(s, { type: "setCategory", category: "store" });
+    // Otherwise a half-filled alcohol section survives the switch, invisible, and gets submitted.
+    s = surveyReducer(s, {
+      type: "setCategory",
+      categoryId: PLAIN_CATEGORY.id,
+      supportsAlcohol: false,
+    });
     expect(s.alcohol).toBe(false);
     expect(visibleSteps(s)).toEqual<SurveyStep[]>(["A", "B", "G"]);
+  });
+
+  it("switching BACK to an alcohol-capable category leaves the gate off, not silently on", () => {
+    let s = init();
+    s = surveyReducer(s, { type: "setAlcohol", on: true });
+    s = surveyReducer(s, {
+      type: "setCategory",
+      categoryId: PLAIN_CATEGORY.id,
+      supportsAlcohol: false,
+    });
+    s = surveyReducer(s, {
+      type: "setCategory",
+      categoryId: ALCOHOL_CATEGORY.id,
+      supportsAlcohol: true,
+    });
+    // The gate is a per-bill answer, not a category property — re-revealing step D with «Да»
+    // already selected would submit an alcohol split nobody asked for on this bill.
+    expect(s.alcohol).toBe(false);
+    expect(visibleSteps(s)).toEqual<SurveyStep[]>(["A", "B", "C", "D", "G"]);
   });
 });
 

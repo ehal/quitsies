@@ -5,18 +5,28 @@
 // state ONLY — it holds NO money and does NO money arithmetic. The single permitted arithmetic in
 // the whole feature is the tally echo (tally.ts), which sums the user's OWN typed payer amounts.
 //
-// Two ids per row, deliberately:
-//   - `category` is the design SLUG ('food'|'store'|'exc') that drives the branch reveal/renumber.
-//   - `categoryId` is the REAL server category id that goes into the submit payload (toPayload).
-// They are set independently (the screen wires a CategoryGrid button to set BOTH the slug — for the
-// branch — and the matching real id — for the payload).
+// THE CATEGORY IS DATA, NOT A SLUG (UX-10). The survey used to carry a design slug
+// ('food'|'store'|'exc') that drove the branch reveal, alongside the real server id for the
+// payload. That closed set is why a trip's lodging, ferry tickets and taxis all had to be filed
+// under «Магазин». Now the survey carries the trip's REAL category id plus the one fact the branch
+// actually depends on:
+//   - `categoryId` is the server category id — the only thing that goes into the payload.
+//   - `categorySupportsAlcohol` is that category's own `supports_alcohol` flag, mirrored here so
+//     the reducer stays a pure function of its state and never has to look the category up.
+// Both are set together by a single `setCategory` action, so they cannot drift apart.
+//
+// `supports_alcohol` is the RIGHT gate rather than a convenient stand-in for "food": it is the same
+// flag the SERVER turns into `ExpenseInput.is_food`, i.e. the one thing that decides whether this
+// bill may carry an alcohol sub-split at all. Asking «кто ел» only where a drinker/eater split is
+// possible is exactly what that flag means; for every other category the question is a redundant
+// repeat of «кто участвует».
 //
 // The load-bearing behaviors (each proven in surveyReducer.test.ts):
 //   1. INITIAL pre-selects ALL members (included=true — the literal EXP-02 behavior), ate=true for
 //      the included set, alcohol=false, drank all-false, one alcohol-line scaffold, one payer at 0.00.
 //   2. visibleSteps/stepNumber DERIVE the visible-step list (never hardcode "payer = step 7").
 //   3. toggleIncluded CASCADES: drop from ate/drank, and reassign a now-excluded payer row.
-//   4. Switching the category off food forces alcohol=false (hides C–F).
+//   4. Switching to a category that does not support alcohol forces alcohol=false (hides C–F).
 
 // --------------------------------------------------------------------------- //
 // Domain shapes                                                                //
@@ -29,9 +39,6 @@ export interface SurveyMember {
   /** True for a payer node (settled_by === null) — drives the `.payer` avatar ring. */
   isPayerNode: boolean;
 }
-
-/** The design category slug — drives which steps are revealed (NOT the server id). */
-export type CategorySlug = "food" | "store" | "exc";
 
 /** The two alcohol-line entry modes (design shape; mapped to the server `kind` in toPayload). */
 export type AlcoholMode = "by-volume" | "by-item";
@@ -58,10 +65,15 @@ export interface PayerRow {
 export interface SurveyState {
   /** The roster the survey was seeded from (stable for the screen's lifetime). */
   members: SurveyMember[];
-  /** A — the design category slug (drives branch reveal). */
-  category: CategorySlug;
-  /** A — the REAL server category id (goes into the payload; 0 until set). */
+  /** A — the REAL server category id (goes into the payload; 0 until a category is chosen). */
   categoryId: number;
+  /**
+   * A — the chosen category's own `supports_alcohol` flag, mirrored into the draft.
+   *
+   * Drives the branch reveal (steps C–F) exactly as the old 'food' slug did, but data-driven, so a
+   * category the trip invented behaves correctly with no client-side vocabulary.
+   */
+  categorySupportsAlcohol: boolean;
   /** A — the bill's short human label (UX-08). Optional; "" means unnamed. */
   title: string;
   /** A — date string (YYYY-MM-DD); RHF owns validation. */
@@ -109,11 +121,12 @@ export type SurveyAction =
       members: SurveyMember[];
       date?: string;
       categoryId?: number;
+      categorySupportsAlcohol?: boolean;
       /** The participant the signed-in user claimed, if any — seeds the default payer. */
       viewerMemberId?: number;
     }
-  | { type: "setCategory"; category: CategorySlug }
-  | { type: "setCategoryId"; categoryId: number }
+  /** Pick a category: its id and its alcohol flag move together, so they cannot drift. */
+  | { type: "setCategory"; categoryId: number; supportsAlcohol: boolean }
   | { type: "setTitle"; title: string }
   | { type: "setDate"; date: string }
   | { type: "setTotal"; total: string }
@@ -161,8 +174,11 @@ function firstIncludedId(state: Pick<SurveyState, "members" | "included">): numb
 /**
  * Seed the initial survey state from a roster: ALL members pre-selected (EXP-02), ate=true for the
  * included set, alcohol off, drank all-false, one alcohol-line scaffold, and one payer row at the
- * first member, amount "0.00" (so the tally immediately flags the remaining amount). Category
- * defaults to the food branch (the hero Taverna prefill).
+ * first member, amount "0.00" (so the tally immediately flags the remaining amount).
+ *
+ * NO category is chosen (`categoryId: 0`): the trip's list is fetched, so the screen picks the
+ * first ACTIVE one the moment it arrives. Guessing an id here is what the old seeded 1/2/3 fallback
+ * did, and it filed expenses under whatever category happened to hold that id in another trip.
  */
 export function initialSurveyState(
   members: SurveyMember[],
@@ -175,8 +191,8 @@ export function initialSurveyState(
   const firstId = (viewerIsMember ? viewerMemberId : members[0]?.id) ?? 0;
   return {
     members,
-    category: "food",
     categoryId: 0,
+    categorySupportsAlcohol: false,
     title: "",
     date: "",
     total: "",
@@ -196,24 +212,36 @@ export function initialSurveyState(
 export function surveyReducer(state: SurveyState, action: SurveyAction): SurveyState {
   switch (action.type) {
     case "reseed": {
-      // Re-seed the draft from a freshly-loaded roster (the persons query resolves AFTER the lazy
-      // useReducer initializer ran with an empty roster). Preserves the caller's date/categoryId.
+      // Re-seed the draft from a freshly-loaded ROSTER (the persons query resolves AFTER the lazy
+      // useReducer initializer ran with an empty roster).
+      //
+      // The category is CARRIED OVER, not reset. The roster and the category list are two
+      // independent fetches, so whichever resolves second used to win: when categories landed first
+      // the screen selected one, and the roster's reseed a moment later wiped the selection back to
+      // 0 — leaving the survey with no category, submit disabled, and no way to recover short of
+      // tapping a tile. An explicit `categoryId` in the action still overrides (that is how a
+      // hydrated edit seeds its own), but the default is "leave the choice alone".
       const seeded = initialSurveyState(action.members, action.viewerMemberId);
       return {
         ...seeded,
         date: action.date ?? seeded.date,
-        categoryId: action.categoryId ?? seeded.categoryId,
+        categoryId: action.categoryId ?? state.categoryId,
+        categorySupportsAlcohol:
+          action.categorySupportsAlcohol ?? state.categorySupportsAlcohol,
       };
     }
 
     case "setCategory": {
-      // Switching OFF food forces the alcohol gate off (no food → no alcohol sub-split, hides C–F).
-      const alcohol = action.category === "food" ? state.alcohol : false;
-      return { ...state, category: action.category, alcohol };
+      // A category that does not support alcohol forces the gate off (hides C–F) — otherwise a
+      // half-filled alcohol section would survive the switch, invisible, and be submitted.
+      const alcohol = action.supportsAlcohol ? state.alcohol : false;
+      return {
+        ...state,
+        categoryId: action.categoryId,
+        categorySupportsAlcohol: action.supportsAlcohol,
+        alcohol,
+      };
     }
-
-    case "setCategoryId":
-      return { ...state, categoryId: action.categoryId };
 
     case "setTitle":
       return { ...state, title: action.title };
@@ -359,15 +387,18 @@ export function surveyReducer(state: SurveyState, action: SurveyAction): SurveyS
 /**
  * The visible steps for the current state, in A→H order. DERIVED, never hardcoded:
  *   - A, B, G are always visible.
- *   - C, D appear only for the food branch.
- *   - E, F appear only when food AND the alcohol gate is on.
- * So food+alcohol = [A,B,C,D,E,F,G], food-only = [A,B,C,D,G], store/excursion = [A,B,G].
+ *   - C, D appear only when the chosen category SUPPORTS ALCOHOL (a drinker/eater split is
+ *     possible, so «кто ел» is a real question rather than a repeat of «кто участвует»).
+ *   - E, F appear only when that holds AND the alcohol gate is on.
+ * So alcohol-capable + gate on = [A,B,C,D,E,F,G], alcohol-capable only = [A,B,C,D,G], everything
+ * else = [A,B,G] — the same three shapes as before, now driven by the category's own flag instead
+ * of a hardcoded 'food' slug (UX-10).
  */
 export function visibleSteps(state: SurveyState): SurveyStep[] {
-  const isFood = state.category === "food";
-  const showAlcohol = isFood && state.alcohol;
+  const asksWhoAte = state.categorySupportsAlcohol;
+  const showAlcohol = asksWhoAte && state.alcohol;
   const steps: SurveyStep[] = ["A", "B"];
-  if (isFood) steps.push("C", "D");
+  if (asksWhoAte) steps.push("C", "D");
   if (showAlcohol) steps.push("E", "F");
   steps.push("G");
   return steps;

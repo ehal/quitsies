@@ -172,12 +172,20 @@ export const ReceiptRead = z.object({
   created_at: z.string(),
 });
 
-// Category — minimal shape returned in the trip-setup body. Mirrors apps.expenses.models.Category
-// (id, name, supports_alcohol — supports_alcohol drives the engine's is_food / alcohol sub-split).
+// Category — mirrors apps.trips.models.Category. `supports_alcohol` drives the engine's is_food /
+// alcohol sub-split AND (client-side) which survey steps the add-expense form reveals.
+//
+// `status` DEFAULTS to "active" rather than being required, because the same schema parses two
+// bodies: GET /api/categories/ carries it (the list returns tombstoned categories too, so an
+// expense filed under a since-removed category can still render its NAME instead of «#id»), while
+// the POST /api/trips/setup/ body does not — those categories are freshly created, so "active" is
+// the only value they could have. Defaulting keeps one Category type across both without either a
+// second schema or a backend field that exists only to satisfy the parser.
 export const Category = z.object({
   id: z.number(),
   name: z.string(),
   supports_alcohol: z.boolean(),
+  status: StatusEnum.default("active"),
 });
 
 // GET /api/categories/?trip= — a PLAIN array of Category (not paginated; the cursor paginator is
