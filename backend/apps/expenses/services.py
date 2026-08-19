@@ -76,6 +76,15 @@ ALREADY_DISABLED = "ALREADY_DISABLED"
 #: restore/enable of an expense that is not currently disabled (guarded no-op — CC-71).
 NOT_DISABLED = "NOT_DISABLED"
 
+#: an attempt to turn a category's ``supports_alcohol`` flag OFF while expenses are already filed
+#: under it (UX-10). That flag becomes ``ExpenseInput.is_food``, which the engine re-reads on EVERY
+#: balance recompute — it is not frozen into the expense the way the payer overlay is. Flipping it
+#: off would therefore silently rewrite history: an existing bill's alcohol component collapses to
+#: 0, its shares move from the drinkers to the eaters, and a bill whose participants were
+#: drank-only (ate=False) makes the whole balances endpoint raise FOOD_REQUIRES_EATER — the trip's
+#: "who owes whom" screen simply stops loading. Mapped to HTTP 400.
+CATEGORY_ALCOHOL_LOCKED = "CATEGORY_ALCOHOL_LOCKED"
+
 #: an ``Idempotency-Key`` was reused within a trip for a DIFFERENT logical payload (G1). The key
 #: promised "this is the same request"; a different payload means the client reused the key by
 #: mistake. The view maps this to HTTP 409 (a conflict — the same mechanism as the re-disable 409),
@@ -1315,3 +1324,22 @@ def _idempotency_reserve(trip, idempotency_key, expense, payload_hash):
             )
     except IntegrityError as exc:
         raise _IdempotencyRace from exc
+
+
+def assert_alcohol_flag_removable(category):
+    """Raise ``CATEGORY_ALCOHOL_LOCKED`` if ``category`` already has expenses filed under it.
+
+    Guards the ONE category edit that is not safe after the fact — see the code's comment above for
+    why. Counts TOMBSTONED expenses too (``all_objects``): a soft-deleted expense can be restored,
+    and it would come back mis-split. Turning the flag ON is always safe (an expense with no
+    alcohol lines resolves a 0 alcohol component either way), so only the OFF direction calls this.
+
+    Lives here rather than in ``apps.trips.services`` beside its sibling category guards because it
+    is the only one that has to look at the ledger, and ``trips`` must not import ``expenses``.
+    """
+    if Expense.all_objects.filter(category=category).exists():
+        raise DomainValidationError(
+            CATEGORY_ALCOHOL_LOCKED,
+            "Expenses are already filed under this category, so its alcohol setting can no "
+            "longer be turned off — create a new category instead.",
+        )

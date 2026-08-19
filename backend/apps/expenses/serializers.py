@@ -468,21 +468,36 @@ class ReceiptReadSerializer(serializers.ModelSerializer):
 # Category serializer (EXP-01 / EXP-03) — read-only list of a trip's categories.
 # --------------------------------------------------------------------------- #
 class CategorySerializer(serializers.ModelSerializer):
-    """Serialize a trip ``Category`` for the read-only ``GET /api/categories/?trip=`` list.
+    """Serialize a trip ``Category`` for ``/api/categories/`` (read AND write — UX-10).
 
-    EXPLICIT ``fields`` (never ``__all__`` — T-02-19 mass-assignment guard) and ALL fields
-    read-only (IN-03): this drives a ``ReadOnlyModelViewSet`` (list + retrieve only; categories
-    are seeded by ``setup_trip`` and have NO v1 mutation surface), so there is no write path to
-    mass-assign through. The field set ``{id, name, supports_alcohol}`` matches the frontend
-    ``Category`` zod schema (``frontend/src/api/dto.ts``) VERBATIM — the "zero field-name
-    mismatch" contract — so the SPA resolves the real per-trip category ids + names (removing the
-    latent ``SEEDED_CATEGORY_IDS`` cross-trip 400) and ``supports_alcohol`` drives the food/alcohol
-    UI gate. Mirrors ``ExpenseReadSerializer.Meta`` (explicit fields, ``read_only_fields = fields``).
+    EXPLICIT ``fields`` (never ``__all__`` — T-02-19 mass-assignment guard). Only ``name`` and
+    ``supports_alcohol`` are writable; ``id`` and ``status`` are server-set, and ``trip`` is not a
+    field at all — the target trip is resolved server-side through the membership-scoped queryset
+    (``CategoryViewSet._scoped_trip``), exactly as on ``PersonViewSet``, so a client can never
+    mass-assign a category into a trip it does not belong to (the CR-02 write-hole pattern).
+
+    ``status`` is EXPOSED on the read because the list returns tombstoned categories too: an
+    expense filed last week under a category the user has since removed still has to render its
+    name in history/detail/reports, and the client filters ``status === "active"`` for the picker.
+
+    ``supports_alcohol`` is the ONE field the ENGINE reads (it becomes ``ExpenseInput.is_food`` —
+    Pitfall 4), which is why it is a user-visible choice rather than something inferred from the
+    name: it decides whether the bill may carry an alcohol sub-split at all.
     """
 
     class Meta:
         model = Category
         # EXPLICIT fields — never "__all__" (T-02-19). Must equal the frontend Category zod schema.
-        fields = ["id", "name", "supports_alcohol"]
-        # Output-only serializer -> every field read-only (IN-03 mass-assignment hardening).
-        read_only_fields = fields
+        fields = ["id", "name", "supports_alcohol", "status"]
+        read_only_fields = ["id", "status"]
+
+    def validate_name(self, value):
+        """Reject whitespace-only / blank names (IN-04 data-quality guard, as on Trip/Person).
+
+        A blank category name would render as an empty chip in the picker and an empty cell in
+        every history row — unusable, and impossible to tell apart from the next blank one.
+        """
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Category name must not be blank.")
+        return name

@@ -20,7 +20,7 @@ from django.utils import timezone
 from apps.audit.services import serialize_snapshot, write_audit
 from domain.errors import DomainValidationError
 
-from .models import Invitation, Membership, Person, Trip
+from .models import Category, Invitation, Membership, Person, Trip
 
 #: settled_by points outside the trip, or forms a chain/cycle (single-level only). The
 #: service-tier mirror of Person.clean()'s overlay checks; mapped to HTTP 400 in Phase 3.
@@ -33,6 +33,17 @@ OVERLAY_INVALID = "OVERLAY_INVALID"
 #: guard that already lives in Person.clean()/validate_overlay (a payer-with-dependents may neither
 #: be demoted via PATCH nor disabled via DELETE without first re-homing its dependents).
 PAYER_HAS_DEPENDENTS = "PAYER_HAS_DEPENDENTS"
+
+#: two ACTIVE categories in one trip would carry the same name (case-insensitively). The category
+#: name is the ONLY thing the picker and every history row show, so two identical names make an
+#: expense's category unreadable — you cannot tell which «Такси» a bill was filed under, and the
+#: reports break into two rows that mean the same thing. Mapped to HTTP 400.
+CATEGORY_NAME_TAKEN = "CATEGORY_NAME_TAKEN"
+
+#: an attempt to disable the LAST active category of a trip. The add-expense form has no valid
+#: choice left afterwards, so the trip can no longer record a single expense — a dead end reachable
+#: with one tap and not undoable from the same screen. Mapped to HTTP 400.
+CATEGORY_LAST_ACTIVE = "CATEGORY_LAST_ACTIVE"
 
 
 def validate_overlay(person):
@@ -308,3 +319,112 @@ def claim_person(*, person, user):
         )
 
     return _link_person_to_user(person=person, user=user, reason="participant self-claimed")
+
+
+# --------------------------------------------------------------------------- #
+# Categories (UX-10) — a trip's OWN vocabulary for what a bill was for.
+#
+# v1 seeded three fixed categories per trip («Еда»/«Магазин»/«Экскурсия») and exposed no mutation
+# surface, so a real trip's lodging, ferry tickets and taxis all landed in «Магазин» — the reports
+# screen then answered "where did the money go?" with one meaningless bucket. These three services
+# are the write path behind ``/api/categories/``; each is atomic and audited, mirroring the
+# invitation/person services above.
+#
+# ``supports_alcohol`` is the ONE field the ENGINE reads (``ExpenseInput.is_food`` — Pitfall 4): it
+# gates the alcohol sub-split. It is therefore a real semantic flag the user is choosing, not a
+# label, which is why the UI asks about it explicitly rather than inferring it from the name.
+# --------------------------------------------------------------------------- #
+
+
+def _assert_category_name_free(*, trip, name, exclude_pk=None):
+    """Raise ``CATEGORY_NAME_TAKEN`` if another ACTIVE category of ``trip`` already has ``name``.
+
+    Case-insensitive: «такси» and «Такси» are the same category to a human reading a history row,
+    so they must not coexist. Only ACTIVE rows collide — a removed category's name is free to reuse
+    (its tombstone still names the historical expenses that point at it, which is why the read
+    endpoint returns disabled rows too).
+    """
+    clash = Category.objects.filter(trip=trip, name__iexact=name)
+    if exclude_pk is not None:
+        clash = clash.exclude(pk=exclude_pk)
+    if clash.exists():
+        raise DomainValidationError(
+            CATEGORY_NAME_TAKEN,
+            "A category with this name already exists in this trip.",
+        )
+
+
+@transaction.atomic
+def create_category(*, trip, actor, name, supports_alcohol=False):
+    """Create one trip-scoped category + its append-only ``create`` audit row.
+
+    The caller (the viewset) is responsible for having membership-checked ``trip``.
+    """
+    _assert_category_name_free(trip=trip, name=name)
+    category = Category.objects.create(trip=trip, name=name, supports_alcohol=supports_alcohol)
+    write_audit(
+        trip=trip,
+        actor=actor,
+        action="create",
+        target=category,
+        before=None,
+        after=serialize_snapshot(category),
+        reason="category created",
+    )
+    return category
+
+
+@transaction.atomic
+def update_category(*, category, actor, name=None, supports_alcohol=None):
+    """Rename a category and/or flip its alcohol gate, audited as an ``edit``.
+
+    Both arguments are optional so a PATCH of one field leaves the other alone. Nothing is written
+    when neither actually changes — an audit row that records no change is noise in the one log
+    that has to stay readable.
+
+    Flipping ``supports_alcohol`` OFF does NOT rewrite history: each expense froze its own
+    ``overlay_snapshot`` at write time, and the engine re-reads ``category.supports_alcohol`` on
+    every balance recompute — so an existing food expense with alcohol lines would silently lose
+    its alcohol component. That is why the viewset refuses the flip once the category has expenses
+    (see ``CategoryViewSet.perform_update``); this service stays a pure, guard-free writer so the
+    guard lives in exactly one place.
+    """
+    before = serialize_snapshot(category)
+    changed = []
+    if name is not None and name != category.name:
+        _assert_category_name_free(trip=category.trip, name=name, exclude_pk=category.pk)
+        category.name = name
+        changed.append("name")
+    if supports_alcohol is not None and supports_alcohol != category.supports_alcohol:
+        category.supports_alcohol = supports_alcohol
+        changed.append("supports_alcohol")
+
+    if not changed:
+        return category
+
+    category.save(update_fields=changed)
+    write_audit(
+        trip=category.trip,
+        actor=actor,
+        action="edit",
+        target=category,
+        before=before,
+        after=serialize_snapshot(category),
+        reason="category updated",
+    )
+    return category
+
+
+def assert_not_last_active_category(category):
+    """Raise ``CATEGORY_LAST_ACTIVE`` if disabling ``category`` would leave the trip with none.
+
+    Called by the viewset BEFORE the audited soft-delete. Mirrors the frontend's "never exclude the
+    last participant" invariant: a state the user can reach with one tap and cannot leave from the
+    same screen is a bug, not a permission.
+    """
+    remaining = Category.objects.filter(trip=category.trip).exclude(pk=category.pk).count()
+    if remaining == 0:
+        raise DomainValidationError(
+            CATEGORY_LAST_ACTIVE,
+            "A trip must keep at least one category — expenses cannot be filed without one.",
+        )

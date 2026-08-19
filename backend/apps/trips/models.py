@@ -221,7 +221,13 @@ class Invitation(SoftDeleteModel):
 
 
 class Category(SoftDeleteModel):
-    """A trip-scoped expense category (Food / Store-market / Excursion-rental, extensible)."""
+    """A trip-scoped expense category — seeded with three defaults, then owned by the trip (UX-10).
+
+    v1 seeded «Еда»/«Магазин»/«Экскурсия» and exposed no way to change them, so a real trip's
+    lodging, ferry tickets and taxis all had to be filed under «Магазин» — and the reports screen
+    then answered "where did the money go?" with one meaningless bucket. Categories are now
+    creatable/renameable/removable per trip through ``/api/categories/``.
+    """
 
     trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="categories")
     name = models.CharField(max_length=80)
@@ -229,10 +235,31 @@ class Category(SoftDeleteModel):
     # sub-splits are allowed only for food-type categories. ``default=False`` so the additive
     # migration applies without prompting for an existing-rows default; per-trip seeding sets
     # Food=True (Phase 3 Wave 3).
+    #
+    # UX-10 CAVEAT (the one thing that is NOT snapshotted): unlike the payer overlay, which each
+    # Expense freezes at write time (CC-23), this flag is read LIVE on every balance recompute. So
+    # turning it OFF once expenses exist would silently re-split history — guarded at the write
+    # surface by ``apps.expenses.services.assert_alcohol_flag_removable``. The CC-23-consistent
+    # fix (an ``is_food`` snapshot column on Expense) is deliberately deferred: it is a data
+    # migration touching the single line the whole correctness story hangs on.
     supports_alcohol = models.BooleanField(default=False)
 
     class Meta:
+        # A user-managed list needs a stable order, or the picker tiles reshuffle between requests.
+        # Insertion order (id) keeps the three seeds in their documented order and appends new ones.
+        ordering = ["id"]
         indexes = [models.Index(fields=["trip"], name="idx_category_trip")]
+        constraints = [
+            # Two ACTIVE «Такси» in one trip make an expense's category unreadable (which one is
+            # this bill in?) and split the reports into two bars meaning the same thing. PARTIAL —
+            # scoped to active rows — because a removed category's name must be free to reuse, and
+            # its tombstone still has to keep naming the historical expenses that point at it.
+            models.UniqueConstraint(
+                fields=["trip", "name"],
+                condition=models.Q(status="active"),
+                name="uq_category_trip_name_active",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.name} @ {self.trip}"

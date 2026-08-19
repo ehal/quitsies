@@ -40,10 +40,15 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.common.mixins import TripScopedQuerysetMixin
+from apps.common.mixins import SoftDeleteDestroyMixin, TripScopedQuerysetMixin
 from apps.common.permissions import IsTripMember
 from apps.common.queryparams import coerce_trip_pk_or_404, parse_optional_trip_filter
 from apps.trips.models import Category, Trip
+from apps.trips.services import (
+    assert_not_last_active_category,
+    create_category,
+    update_category,
+)
 from domain.errors import DomainValidationError
 
 from .models import Expense, ReceiptPhoto, Settlement
@@ -59,6 +64,7 @@ from .serializers import (
 )
 from .services import (
     ALREADY_DISABLED,
+    assert_alcohol_flag_removable,
     IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
     NOT_DISABLED,
     _serialize_expense_result,
@@ -548,46 +554,125 @@ class TripSetupView(APIView):
 # REAL category ids + names instead of the hardcoded SEEDED_CATEGORY_IDS={food:1,
 # store:2,exc:3} guess that posts a FOREIGN category id -> 400 on any 2nd+ trip.
 # =========================================================================== #
-class CategoryViewSet(TripScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
-    """``GET /api/categories/?trip=<id>`` — a trip's categories (list + retrieve only).
+class CategoryViewSet(
+    SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.ModelViewSet
+):
+    """``/api/categories/`` — a trip's OWN expense vocabulary (UX-10). Full CRUD, soft-delete only.
 
-    A ``ReadOnlyModelViewSet`` (routes ONLY ``list``/``retrieve``; POST/PUT/PATCH/DELETE auto-405)
-    — categories are seeded by ``setup_trip`` and have NO v1 mutation surface. It reuses the
-    established list-IDOR spine (``TripScopedQuerysetMixin`` + ``[IsAuthenticated, IsTripMember]``),
-    exactly like ``ExpenseViewSet``, and resolves the trip from the ``?trip=`` query param like
-    ``listExpenses``/``listPersons``.
+    v1 seeded three fixed categories per trip and exposed no mutation surface, so lodging, ferry
+    tickets and taxis all landed in «Магазин» and the reports screen answered "where did the money
+    go?" with one meaningless bucket. This is now a ``ModelViewSet``: create, rename, flip the
+    alcohol gate, and remove (the audited soft-delete, never a row deletion — ``Expense.category``
+    is ``on_delete=PROTECT``, so a hard delete is impossible by construction anyway).
 
-    The LIST is scoped to BOTH the ``?trip=`` param AND ``trip__memberships__user`` so a non-member,
-    a missing ``?trip=``, or a foreign trip each get ``[]`` — DRF object perms do NOT cover list
-    endpoints (Pitfall 10), so the membership-scoped queryset is the real list-IDOR guard.
-    ``IsTripMember.has_permission`` returns ``True`` for this flat collection (no ``trip_id`` URL
-    kwarg) — the scoped queryset is what enforces isolation, mirroring ``/api/expenses/``.
+    The IDOR spine is copied VERBATIM from ``PersonViewSet``: the membership-scoped queryset is the
+    LIST guard (DRF object perms do not cover lists — Pitfall 10), ``_scoped_trip()`` resolves the
+    create-target trip through the caller's memberships so a foreign/missing ``trip`` 404s BEFORE
+    any insert, and ``trip`` is absent from the serializer so it can never be mass-assigned.
+
+    THE LIST RETURNS TOMBSTONED CATEGORIES TOO (and carries ``status``). An expense filed last week
+    under a category the user has since removed still has to render its NAME in history, on the
+    detail card and in reports; an active-only list would degrade all three to «#id». The SPA
+    filters ``status === "active"`` for the picker. Detail actions stay ACTIVE-only, so editing or
+    re-removing a tombstone is a clean 404.
+
+    No ``pagination_class`` on purpose: the client contract is a PLAIN array
+    (``CategoryList = z.array(Category)`` in dto.ts), and a copy-pasted paginator would silently
+    wrap it in an envelope that fails the zod parse at the boundary.
 
     This viewset touches ONLY ``trips.Category`` (no engine import) — the ``single-engine-importer``
     import-linter contract stays KEPT.
     """
 
-    queryset = Category.objects.all()  # ACTIVE only (SoftDeleteModel.objects)
+    # ``all_objects`` so the LIST can carry tombstones (see the class docstring); the membership
+    # filter is layered by TripScopedQuerysetMixin and the per-action narrowing by get_queryset.
+    queryset = Category.all_objects.all()
     serializer_class = CategorySerializer
     permission_classes = [IsAuthenticated, IsTripMember]
 
     def get_queryset(self):
-        """Scope to the ``?trip=`` param AND membership -> non-member / missing / foreign trip = [].
+        """Membership scope (always) + ``?trip=`` narrowing on LIST + active-only on detail actions.
 
-        A missing ``?trip=`` returns ``[]`` (``none()``) rather than listing every trip's categories
-        — the SPA always names the trip whose categories it wants. The membership filter
-        (``trip__memberships__user``) eliminates a foreign trip named by a non-member, so a stranger
-        never sees another trip's categories (the list-IDOR guarantee). ``Category.objects`` is the
-        ACTIVE-only manager (soft-deleted categories drop out automatically).
+        ``super().get_queryset()`` is ``TripScopedQuerysetMixin``, which applies
+        ``trip__memberships__user`` — the real list-IDOR guard — to EVERY branch. On top of that:
+
+        * LIST: a missing/empty ``?trip=`` returns ``[]`` rather than every trip's categories (the
+          SPA always names the trip whose categories it wants); a non-integer ``?trip=`` is a clean
+          400 from ``parse_optional_trip_filter``, never a 500 from ``filter(trip_id="abc")``. ALL
+          statuses are returned so historical expenses keep resolving their category NAME.
+        * detail (retrieve/update/destroy): ACTIVE only, so touching a tombstone 404s.
         """
-        # A non-integer ?trip= is a clean 400 (parse_optional_trip_filter); a missing/empty ?trip=
-        # returns [] (none()) — the SPA always names the trip whose categories it wants.
-        trip_id = parse_optional_trip_filter(self.request.query_params.get("trip"))
-        if trip_id is None:
-            return Category.objects.none()
-        return Category.objects.filter(
-            trip_id=trip_id, trip__memberships__user=self.request.user
-        ).distinct()
+        qs = super().get_queryset()
+        if getattr(self, "action", None) == "list":
+            trip_id = parse_optional_trip_filter(self.request.query_params.get("trip"))
+            if trip_id is None:
+                return qs.none()
+            return qs.filter(trip_id=trip_id)
+        return qs.filter(status=Category.Status.ACTIVE)
+
+    def _scoped_trip(self):
+        """Resolve the create-target trip from the payload, membership-checked (cached).
+
+        Verbatim the ``PersonViewSet`` pattern: the client names ``trip`` in the body, we look it up
+        through the trips the caller is a member of, so a foreign/unknown/missing/malformed ``trip``
+        404s before any insert (never a cross-trip create, never a NOT-NULL 500).
+        """
+        if not hasattr(self, "_scoped_trip_cache"):
+            trip_id = coerce_trip_pk_or_404(self.request.data.get("trip"))
+            self._scoped_trip_cache = get_object_or_404(
+                Trip.objects.filter(memberships__user=self.request.user).distinct(),
+                pk=trip_id,
+            )
+        return self._scoped_trip_cache
+
+    def perform_create(self, serializer):
+        """Delegate to the audited ``create_category`` service and bind the real row for the 201.
+
+        A duplicate name raises ``CATEGORY_NAME_TAKEN`` -> 400 via the global handler, so the user
+        gets a stable code instead of the IntegrityError the partial-unique constraint would raise.
+        """
+        serializer.instance = create_category(
+            trip=self._scoped_trip(),
+            actor=self.request.user,
+            name=serializer.validated_data["name"],
+            supports_alcohol=serializer.validated_data.get("supports_alcohol", False),
+        )
+
+    def perform_update(self, serializer):
+        """Rename / flip the alcohol gate via the audited ``update_category`` service.
+
+        THE ONE GUARD THAT MATTERS: turning ``supports_alcohol`` OFF once expenses are filed under
+        the category is refused (``CATEGORY_ALCOHOL_LOCKED`` -> 400). The flag is not snapshotted
+        per expense the way the payer overlay is — the engine re-reads it on every balance
+        recompute — so the flip would silently re-split closed bills, and a drank-only participant
+        would make the whole balances endpoint raise ``FOOD_REQUIRES_EATER``. Turning it ON is
+        always safe (an expense with no alcohol lines resolves a 0 alcohol component either way).
+        """
+        category = serializer.instance
+        data = serializer.validated_data
+        supports_alcohol = data.get("supports_alcohol")
+        if supports_alcohol is False and category.supports_alcohol:
+            assert_alcohol_flag_removable(category)
+        update_category(
+            category=category,
+            actor=self.request.user,
+            name=data.get("name"),
+            supports_alcohol=supports_alcohol,
+        )
+        category.refresh_from_db()
+        serializer.instance = category
+
+    def perform_destroy(self, instance):
+        """Refuse to remove a trip's LAST active category, then delegate to the audited soft-delete.
+
+        Without the guard the add-expense form has no valid choice left, so the trip can no longer
+        record a single expense — a dead end reachable with one tap and not undoable from the same
+        screen. Mirrors ``PersonViewSet``'s dependents guard and the SPA's own "never exclude the
+        last participant" invariant. Removing a category that still HAS expenses is deliberately
+        allowed: those expenses keep pointing at the tombstone, whose name the list still returns.
+        """
+        assert_not_last_active_category(instance)
+        super().perform_destroy(instance)
 
 
 # =========================================================================== #

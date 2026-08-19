@@ -32,8 +32,9 @@ from .views import (
 router = DefaultRouter()
 router.register("expenses", ExpenseViewSet, basename="expense")
 router.register("settlements", SettlementViewSet, basename="settlement")
-# Phase 6 — read-only categories list (EXP-01/EXP-03): GET /api/categories/?trip=<id>.
-# ReadOnlyModelViewSet routes only list/retrieve (writes auto-405); membership-scoped to ?trip=.
+# Categories (EXP-01/EXP-03 + UX-10): GET /api/categories/?trip=<id> plus the full write
+# surface (POST create, PATCH rename / flip the alcohol gate, DELETE = audited soft-delete).
+# A ModelViewSet — membership-scoped to ?trip= on the list, active-only on detail actions.
 router.register("categories", CategoryViewSet, basename="category")
 
 # Nested singleton reads + the guided trip-setup CREATE (Plan 04) — appended AFTER the router
