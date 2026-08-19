@@ -13,8 +13,10 @@
 //                          who/reason are server-owned (the audit log); rendered from the row when the
 //                          backend exposes them (FOLLOW-UP), with a calm fallback when it does not.
 //   - settlement         : .x-row.transfer — visually distinct (coral). «{from} → {to}» transfer-edge,
-//                          a «Перевод · погашение долга» meta, the amount <Money>. (No detail route in
-//                          this phase — the settlement record screen is out of scope; rendered inert.)
+//                          a «Перевод · погашение долга» meta, the amount <Money>. There is still no
+//                          settlement detail route, so the row itself stays non-navigable — but it
+//                          now carries ONE control, «Удалить» (UX-06), when the parent passes
+//                          onDeleteSettlement. Without that handler the reading is unchanged.
 //
 // NO per-row payer label / participant count / alcohol amount — those are NOT on a list row (they live
 // on the detail; 05-RESEARCH "History"). No element scroll-into-view API anywhere (CLAUDE.md §5).
@@ -49,6 +51,11 @@ export interface HistoryRowProps {
   onRestore?: (expenseId: number) => void;
   /** True while THIS row's restore mutation is in flight (disables the control). */
   restoring?: boolean;
+  /**
+   * Soft-delete a wrongly recorded transfer (UX-06). Optional: when omitted the transfer row keeps
+   * its original inert reading, so nothing that renders this component without the handler changes.
+   */
+  onDeleteSettlement?: (settlementId: number) => void;
 }
 
 /** True when a money string is zero (any sign / fraction width) — the calm comped reading. */
@@ -65,6 +72,7 @@ export function HistoryRow({
   personName,
   onRestore,
   restoring = false,
+  onDeleteSettlement,
 }: HistoryRowProps) {
   // ── SETTLEMENT / transfer row ───────────────────────────────────────────── //
   if (row.kind === "settlement") {
@@ -88,6 +96,19 @@ export function HistoryRow({
         </span>
         <span className="x-right">
           <Money value={s.amount} currency={currency} minorUnits={minorUnits} />
+          {onDeleteSettlement ? (
+            // The transfer row used to be entirely inert, which made a mistyped settlement
+            // unrecoverable in-app: it skewed every balance for the rest of the trip. The row
+            // itself stays non-navigable (there is still no settlement detail screen) — this is
+            // the one interactive affordance on it.
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onDeleteSettlement(s.id)}
+            >
+              Удалить
+            </button>
+          ) : null}
         </span>
       </div>
     );

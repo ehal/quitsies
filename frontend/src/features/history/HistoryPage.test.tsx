@@ -303,3 +303,38 @@ describe("HistoryPage — settlement transfer row", () => {
     expect(dayKeys).toEqual(["2026-05-04", "2026-05-02"]);
   });
 });
+
+// --------------------------------------------------------------------------- //
+// UX-06 — a wrongly recorded transfer can finally be removed                    //
+// --------------------------------------------------------------------------- //
+describe("HistoryPage — deleting a transfer", () => {
+  it("offers «Удалить» on a transfer row and soft-deletes it with a reason", async () => {
+    const user = userEvent.setup();
+    renderHistory();
+
+    // Transfer rows used to be entirely inert: a settlement typed as 60 € when it was 50 skewed
+    // every balance for the rest of the trip with no in-app way back.
+    const remove = await screen.findByRole("button", { name: "Удалить" });
+    await user.click(remove);
+
+    expect(await screen.findByText("Удалить перевод?")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Причина удаления"), "ошиблись суммой");
+    await user.click(screen.getByRole("button", { name: "Удалить перевод" }));
+
+    expect(await screen.findByText("Перевод удалён")).toBeInTheDocument();
+  });
+
+  it("refuses to submit a blank reason (no request leaves the client)", async () => {
+    const user = userEvent.setup();
+    renderHistory();
+
+    await user.click(await screen.findByRole("button", { name: "Удалить" }));
+    await screen.findByText("Удалить перевод?");
+    await user.click(screen.getByRole("button", { name: "Удалить перевод" }));
+
+    // The audit needs a reason; the sheet stays open and says so.
+    expect(await screen.findByText("Нужна причина для записи в аудит.")).toBeInTheDocument();
+    expect(screen.getByText("Удалить перевод?")).toBeInTheDocument();
+  });
+});

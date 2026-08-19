@@ -229,3 +229,77 @@ describe("surveyReducer — payer + alcohol-line repeaters", () => {
     expect(s.alcoholLines[0].unitPrice).toBe("18.00");
   });
 });
+
+// --------------------------------------------------------------------------- //
+// FE-ADD-EXPENSE-PAYER-MIRROR — the typed total mirrors into the sole payer row  //
+// --------------------------------------------------------------------------- //
+describe("payer-amount mirror", () => {
+  it("mirrors the typed total into the single payer row", () => {
+    // Before this, the sole payer row stayed at "0.00" while the total was typed, so the tally
+    // flagged the whole bill outstanding and submit stayed blocked until the SAME number was
+    // entered a second time — on every single expense.
+    const s = surveyReducer(initialSurveyState(ROSTER), { type: "setTotal", total: "120.00" });
+
+    expect(s.total).toBe("120.00");
+    expect(s.payers).toHaveLength(1);
+    expect(s.payers[0].amount).toBe("120.00");
+  });
+
+  it("keeps mirroring while the user is still typing", () => {
+    let s = initialSurveyState(ROSTER);
+    for (const keystroke of ["1", "12", "120", "120.", "120.5"]) {
+      s = surveyReducer(s, { type: "setTotal", total: keystroke });
+      expect(s.payers[0].amount).toBe(keystroke);
+    }
+  });
+
+  it("STOPS mirroring once the user edits the payer amount", () => {
+    let s = initialSurveyState(ROSTER);
+    s = surveyReducer(s, { type: "setTotal", total: "100.00" });
+    s = surveyReducer(s, { type: "setPayerAmount", index: 0, amount: "40.00" });
+    s = surveyReducer(s, { type: "setTotal", total: "200.00" });
+
+    // The amount on screen is the user's own — overwriting it would be worse than double entry.
+    expect(s.payers[0].amount).toBe("40.00");
+    expect(s.total).toBe("200.00");
+  });
+
+  it("never touches a multi-payer split", () => {
+    let s = initialSurveyState(ROSTER);
+    s = surveyReducer(s, { type: "setTotal", total: "100.00" });
+    s = surveyReducer(s, { type: "addPayer" });
+    s = surveyReducer(s, { type: "setTotal", total: "150.00" });
+
+    expect(s.payers).toHaveLength(2);
+    expect(s.payers[0].amount).toBe("100.00"); // the pre-split mirror, left alone
+    expect(s.payers[1].amount).toBe("0.00");
+  });
+
+  it("does not re-arm the mirror after dropping back to one payer row", () => {
+    let s = initialSurveyState(ROSTER);
+    s = surveyReducer(s, { type: "addPayer" });
+    s = surveyReducer(s, { type: "removePayer", index: 1 });
+    s = surveyReducer(s, { type: "setTotal", total: "77.00" });
+
+    expect(s.payers).toHaveLength(1);
+    expect(s.payers[0].amount).toBe("0.00");
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// MEMBER-02 — the claimed participant is the default payer                     //
+// --------------------------------------------------------------------------- //
+describe("default payer", () => {
+  it("seeds the payer row to the participant the viewer claimed", () => {
+    const target = ROSTER[2].id;
+    expect(initialSurveyState(ROSTER, target).payers[0].memberId).toBe(target);
+  });
+
+  it("falls back to the first roster member when nobody is claimed", () => {
+    expect(initialSurveyState(ROSTER).payers[0].memberId).toBe(ROSTER[0].id);
+  });
+
+  it("ignores a viewer id that is not in this trip's roster", () => {
+    expect(initialSurveyState(ROSTER, 99999).payers[0].memberId).toBe(ROSTER[0].id);
+  });
+});

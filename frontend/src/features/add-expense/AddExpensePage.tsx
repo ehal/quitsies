@@ -37,6 +37,7 @@ import type { SurveyStep as ErrorStep } from "../../lib/errors";
 import { newIdempotencyKey } from "../../lib/idempotency";
 import { formatParts } from "../../lib/money";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { useSession } from "../../app/SessionProvider";
 import { AppShell, Banner, Button, Field, Input } from "../../components";
 import type { NavItem } from "../../components";
 import {
@@ -113,6 +114,12 @@ export function AddExpensePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { tripId, trip, persons, currency, minorUnits } = useActiveTrip();
+  const { user } = useSession();
+
+  // The participant the signed-in user claimed (MEMBER-02), if any — the default payer. Guided
+  // setup creates every Person unlinked, so this is undefined until someone uses «Это я»; the
+  // reducer then falls back to the first person in the roster exactly as before.
+  const viewerMemberId = user ? persons.find((p) => p.user === user.id)?.id : undefined;
 
   // Build the survey roster from the trip's persons (presentation facts; isPayerNode = settled_by null).
   const members: SurveyMember[] = useMemo(
@@ -171,8 +178,14 @@ export function AddExpensePage() {
   useEffect(() => {
     if (seededRef.current || members.length === 0) return;
     seededRef.current = true;
-    dispatch({ type: "reseed", members, date: today(), categoryId: categoryIds.food });
-  }, [members, categoryIds.food]);
+    dispatch({
+      type: "reseed",
+      members,
+      date: today(),
+      categoryId: categoryIds.food,
+      viewerMemberId,
+    });
+  }, [members, categoryIds.food, viewerMemberId]);
 
   const {
     register,

@@ -28,13 +28,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "../../test/handlers";
 import * as greek from "../../test/fixtures/greek-trip";
 import { ActiveTripProvider } from "../../app/ActiveTripProvider";
+import { SessionProvider } from "../../app/SessionProvider";
 import { AddExpensePage } from "./AddExpensePage";
 
 function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
   const utils = render(
+    // SessionProvider is now required: the page defaults the sole payer to the participant the
+    // signed-in user claimed (MEMBER-02), which needs the ['me'] identity. In the real app the
+    // provider wraps the router in main.tsx, so this mirrors production rather than accommodating
+    // the test.
     <QueryClientProvider client={queryClient}>
+      <SessionProvider>
       <MemoryRouter initialEntries={[`/trips/${greek.TRIP_ID}/expenses/new`]}>
         <Routes>
           <Route
@@ -50,6 +56,7 @@ function renderPage() {
           />
         </Routes>
       </MemoryRouter>
+      </SessionProvider>
     </QueryClientProvider>,
   );
   return { ...utils, invalidateSpy };

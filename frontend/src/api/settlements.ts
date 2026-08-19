@@ -79,3 +79,16 @@ export async function restoreSettlement(id: number, reason: string): Promise<Set
   const res = await api.post(`/settlements/${id}/restore/`, { reason });
   return Settlement.parse(res.data);
 }
+
+/**
+ * DELETE /api/settlements/:id/ — soft-delete a wrongly recorded transfer (UX-06).
+ *
+ * The endpoint has always existed (SettlementViewSet routes `delete` to the audited soft-delete);
+ * the SPA simply never called it, so a transfer typed as «60» when it was «50» silently skewed the
+ * balances for the rest of the trip with no in-app recovery. `reason` is REQUIRED — a blank one
+ * 400s REASON_REQUIRED server-side, and the row lands in the append-only audit log with the actor.
+ * Reversible: restoreSettlement re-opens it.
+ */
+export async function deleteSettlement(id: number, reason: string): Promise<void> {
+  await api.delete(`/settlements/${id}/`, { data: { reason } });
+}

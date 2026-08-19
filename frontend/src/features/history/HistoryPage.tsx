@@ -30,6 +30,7 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import { listExpenses, restoreExpense } from "../../api/expenses";
+import { DeleteSettlementSheet } from "./DeleteSettlementSheet";
 import { listSettlements } from "../../api/settlements";
 import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
@@ -57,6 +58,7 @@ import styles from "./HistoryPage.module.css";
 
 const TRIPS_ROUTE = "/trips";
 const RESTORED_TOAST = "Операция восстановлена";
+const SETTLEMENT_DELETED_TOAST = "Перевод удалён";
 // A descriptive, accountable reason for a one-click restore from History (ACCOUNTS-AUDIT-COMMON-2:
 // restore is an accountable enable that requires a non-blank reason server-side).
 const RESTORE_REASON = "Восстановлено из истории";
@@ -119,6 +121,8 @@ export function HistoryPage() {
 
   const [toast, setToast] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<number | null>(null);
+  // UX-06: which transfer the reason sheet is open for (null = closed).
+  const [deletingSettlementId, setDeletingSettlementId] = useState<number | null>(null);
 
   const enabled = Number.isFinite(tripId);
 
@@ -258,8 +262,19 @@ export function HistoryPage() {
           onLoadMore={() => historyQuery.fetchNextPage()}
           onRestore={(id) => restore.mutate(id)}
           restoringId={restoringId}
+          onDeleteSettlement={setDeletingSettlementId}
         />
       )}
+
+      {deletingSettlementId !== null ? (
+        <DeleteSettlementSheet
+          open
+          settlementId={deletingSettlementId}
+          tripId={tripId}
+          onClose={() => setDeletingSettlementId(null)}
+          onDeleted={() => setToast(SETTLEMENT_DELETED_TOAST)}
+        />
+      ) : null}
 
       {toast ? (
         <div className={styles.toastHost}>
@@ -285,6 +300,7 @@ function LedgerList({
   onLoadMore,
   onRestore,
   restoringId,
+  onDeleteSettlement,
 }: {
   groups: ReturnType<typeof groupByDay>;
   persons: PersonT[];
@@ -297,6 +313,7 @@ function LedgerList({
   onLoadMore: () => void;
   onRestore: (expenseId: number) => void;
   restoringId: number | null;
+  onDeleteSettlement: (settlementId: number) => void;
 }) {
   const categoryName = categoryResolver(categories);
   const personName = nameResolver(persons);
@@ -326,6 +343,7 @@ function LedgerList({
                   personName={personName}
                   onRestore={onRestore}
                   restoring={row.kind === "expense" && restoringId === row.id}
+                  onDeleteSettlement={onDeleteSettlement}
                 />
               ))}
             </div>

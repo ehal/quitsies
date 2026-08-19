@@ -94,6 +94,8 @@ export const handlers = [
     HttpResponse.json(greek.settlements[0], { status: 200 }),
   ),
   http.post("*/api/settlements/", () => HttpResponse.json(greek.settlements[0], { status: 201 })),
+  // UX-06: the audited soft-delete of a wrongly recorded transfer (204, no body).
+  http.delete("*/api/settlements/:id/", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/settlements/", () => HttpResponse.json(greek.settlementsPage)),
 
   // --- Receipts (auth-gated serve) ----------------------------------------- //

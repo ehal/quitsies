@@ -78,6 +78,21 @@ export interface SurveyState {
   alcoholLines: AlcoholLine[];
   /** G — payer rows. */
   payers: PayerRow[];
+  /**
+   * FE-ADD-EXPENSE-PAYER-MIRROR: has the user taken control of the payer amounts yet?
+   *
+   * While this is false and there is exactly ONE payer row, the typed bill total is mirrored into
+   * that row. Before this, EVERY expense cost the user the same three moves — type the total,
+   * change the payer select, retype the identical total — because the sole payer row was seeded at
+   * "0.00" and nothing ever synced it, so the live tally flagged the whole bill as outstanding and
+   * submit stayed blocked until the number was entered twice. Across ~50 expenses on a real trip
+   * that is the dominant entry cost of the whole form.
+   *
+   * It flips the moment the user edits an amount or changes the number of payer rows — from then on
+   * the amounts are theirs and nothing overwrites them, which is what makes a genuine multi-payer
+   * split (the case the mirror must not touch) behave exactly as before.
+   */
+  payerAmountTouched: boolean;
 }
 
 /** The seven survey steps, in canonical A→H order (H = the submit bar, not a card). */
@@ -87,7 +102,14 @@ export type SurveyStep = "A" | "B" | "C" | "D" | "E" | "F" | "G";
 // Actions                                                                      //
 // --------------------------------------------------------------------------- //
 export type SurveyAction =
-  | { type: "reseed"; members: SurveyMember[]; date?: string; categoryId?: number }
+  | {
+      type: "reseed";
+      members: SurveyMember[];
+      date?: string;
+      categoryId?: number;
+      /** The participant the signed-in user claimed, if any — seeds the default payer. */
+      viewerMemberId?: number;
+    }
   | { type: "setCategory"; category: CategorySlug }
   | { type: "setCategoryId"; categoryId: number }
   | { type: "setDate"; date: string }
@@ -139,8 +161,15 @@ function firstIncludedId(state: Pick<SurveyState, "members" | "included">): numb
  * first member, amount "0.00" (so the tally immediately flags the remaining amount). Category
  * defaults to the food branch (the hero Taverna prefill).
  */
-export function initialSurveyState(members: SurveyMember[]): SurveyState {
-  const firstId = members[0]?.id ?? 0;
+export function initialSurveyState(
+  members: SurveyMember[],
+  viewerMemberId?: number,
+): SurveyState {
+  // Default the sole payer to the person the signed-in user claimed. In the overwhelmingly common
+  // case ("I paid for this") that removes the second of the three moves; falling back to the first
+  // person in the roster is what made the payer select a mandatory edit for everyone but one user.
+  const viewerIsMember = viewerMemberId != null && members.some((m) => m.id === viewerMemberId);
+  const firstId = (viewerIsMember ? viewerMemberId : members[0]?.id) ?? 0;
   return {
     members,
     category: "food",
@@ -153,6 +182,7 @@ export function initialSurveyState(members: SurveyMember[]): SurveyState {
     drank: recordOver(members, false),
     alcoholLines: [blankAlcoholLine()],
     payers: [{ memberId: firstId, amount: "0.00" }],
+    payerAmountTouched: false,
   };
 }
 
@@ -164,7 +194,7 @@ export function surveyReducer(state: SurveyState, action: SurveyAction): SurveyS
     case "reseed": {
       // Re-seed the draft from a freshly-loaded roster (the persons query resolves AFTER the lazy
       // useReducer initializer ran with an empty roster). Preserves the caller's date/categoryId.
-      const seeded = initialSurveyState(action.members);
+      const seeded = initialSurveyState(action.members, action.viewerMemberId);
       return {
         ...seeded,
         date: action.date ?? seeded.date,
@@ -184,8 +214,20 @@ export function surveyReducer(state: SurveyState, action: SurveyAction): SurveyS
     case "setDate":
       return { ...state, date: action.date };
 
-    case "setTotal":
-      return { ...state, total: action.total };
+    case "setTotal": {
+      // Mirror the bill total into the sole payer row until the user takes over the amounts (see
+      // `payerAmountTouched`). Mirroring the raw string, not a parsed value, keeps this a pure
+      // echo: the tally and the submit guard parse `total` and the payer amount through the same
+      // path, so a half-typed "12." stays consistent between them instead of diverging.
+      const mirror = !state.payerAmountTouched && state.payers.length === 1;
+      return {
+        ...state,
+        total: action.total,
+        payers: mirror
+          ? [{ ...state.payers[0], amount: action.total }]
+          : state.payers,
+      };
+    }
 
     case "toggleIncluded": {
       const id = action.memberId;
@@ -260,13 +302,25 @@ export function surveyReducer(state: SurveyState, action: SurveyAction): SurveyS
       // A fresh payer row targets the first still-included member, amount "0.00" so the tally flags
       // the remaining amount immediately (a committed 0-amount payer is a validation error later).
       const memberId = firstIncludedId(state) ?? state.members[0]?.id ?? 0;
-      return { ...state, payers: [...state.payers, { memberId, amount: "0.00" }] };
+      // A second payer means a real split — the mirror must never touch these amounts again.
+      return {
+        ...state,
+        payers: [...state.payers, { memberId, amount: "0.00" }],
+        payerAmountTouched: true,
+      };
     }
 
     case "removePayer": {
       // Keep at least one payer row (a bill always has ≥1 payer).
       if (state.payers.length <= 1) return state;
-      return { ...state, payers: state.payers.filter((_, i) => i !== action.index) };
+      // Dropping back to one row does NOT re-arm the mirror: the amounts on screen are the user's
+      // own, and silently overwriting them on the next total keystroke would be worse than the
+      // original double entry.
+      return {
+        ...state,
+        payers: state.payers.filter((_, i) => i !== action.index),
+        payerAmountTouched: true,
+      };
     }
 
     case "setPayerMember":
@@ -280,6 +334,7 @@ export function surveyReducer(state: SurveyState, action: SurveyAction): SurveyS
     case "setPayerAmount":
       return {
         ...state,
+        payerAmountTouched: true,
         payers: state.payers.map((p, i) =>
           i === action.index ? { ...p, amount: action.amount } : p,
         ),
