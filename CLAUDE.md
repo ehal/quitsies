@@ -200,11 +200,24 @@ If everything else fails, the money math must be **provably correct** and the le
 
 **Local dev environment (Windows host):**
 - Shell is **PowerShell** (use `python -m pip`, `python -m pytest`, `python backend/manage.py ...`). Avoid Unix-only console-script shims.
+- When editing files with a Python patch script, WRITE THE SCRIPT TO A FILE and run it — do not pipe it
+  through a bash heredoc. A heredoc mangles backslashes (`\restrict` arrived as CR + `estrict`), which
+  silently corrupted a shell script here on 2026-08-20.
 - Only **Python 3.11.9** is installed locally (no `uv`/`poetry`). The Docker image targets **3.13** — develop/test on 3.11; do NOT require 3.13 locally.
 - Console entry-point scripts are **not on PATH** (Windows Store Python). Run tools via their module: `python -m pytest`, `python -m pip`. **import-linter has no `__main__`** — run the purity gate as: `python -c "from importlinter.cli import lint_imports; import sys; sys.exit(lint_imports())"`.
 - **Postgres daemon is not running locally** — the test suite defaults to **sqlite-fast**; Postgres-fidelity (JSONB) tests are marked `@pytest.mark.postgres` and skipped by default. Critical logic/isolation assertions MUST also run unmarked on sqlite-fast (never gate a correctness check behind the postgres marker).
-- **Docker daemon is not running locally** — `docker compose config` validates, but `docker build` / `docker compose up` cannot run here; treat the full Docker smoke as deferred manual verification (tracked in `02-HUMAN-UAT.md`).
-- Pinned dependency reality on 3.11.9: DRF **3.16.x** (not 3.17), drf-spectacular 0.28, gunicorn 23 — use what resolves, per the research version notes.
+- **Docker IS available locally** (corrected 2026-08-20 — this line used to say the opposite, and that
+  stale claim caused real verification to be skipped as "deferred"). `docker build`, `docker compose up`
+  and `docker compose exec` all work; the whole backup/restore pipeline was exercised end to end this
+  way. Two host quirks:
+  - Prefix `docker compose exec` with `MSYS_NO_PATHCONV=1` under Git Bash, or an absolute
+    in-container path like `/backup.sh` is rewritten to `C:/Program Files/Git/backup.sh`.
+  - The local `.env` is a DEV/tunnel file (`DEBUG=True` + ngrok hosts). Running the prod overlay
+    against it works for backend work, but supply prod-ish interpolation values with
+    `--env-file <scratch>`; never edit the real `.env`.
+  What still cannot be verified here: ACME issuance against a public domain, and anything needing a
+  phone (PWA install, safe-area layout).
+- Pinned dependency reality on 3.11.9: DRF **3.16.x** (not 3.17), drf-spectacular 0.28, gunicorn 23, sentry-sdk 2.48 — use what resolves, per the research version notes.
 
 **Code conventions established so far:**
 - Money: integer **minor units** + `Decimal` at boundaries — **never `float`** in the money path. `domain/` stays Django-free (import-linter contract enforced).
