@@ -293,4 +293,46 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 11 * 1024 * 1024
 # the hardened posture this project intends (the prod.py SSL settings already signal that intent).
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
+# --------------------------------------------------------------------------- #
+# Logging — explicit, because Django's built-in default is SILENT in production.
+# --------------------------------------------------------------------------- #
+# Django's DEFAULT_LOGGING gates its console handler behind ``require_debug_true`` and routes
+# ``django.request`` errors to the ``mail_admins`` handler only. With DEBUG=False and ADMINS=[]
+# — the exact production configuration — an unhandled 500 therefore produces NO output anywhere:
+# the user sees a bare error page and ``docker compose logs web`` shows nothing. On an unattended
+# deploy that is the difference between a five-minute fix and a ruined ledger.
+#
+# So: log to stderr unconditionally. Under Docker stderr IS the log stream, and the prod overlay
+# caps and rotates it (``logging: json-file, max-size 10m, max-file 3``) so this cannot fill the
+# disk. Nothing here is prod-specific — dev benefits identically, and the tests capture it.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "{asctime} {levelname} {name} {message}",
+            "style": "{",
+        },
+    },
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "standard"},
+    },
+    "root": {"handlers": ["console"], "level": env("LOG_LEVEL", default="INFO")},
+    "loggers": {
+        # Unhandled exceptions on the request path — the one logger that must never be silent.
+        # ERROR (not WARNING) on purpose: this logger reports 4xx at WARNING too, and a client
+        # looping on 401/403 would bury the 5xx tracebacks. 4xx visibility comes from gunicorn's
+        # access log instead (`--access-logfile -` in docker/entrypoint.sh), which records the
+        # status of every request; this handler exists for the stack traces that log has no room
+        # for. The two together are the whole picture.
+        "django.request": {"handlers": ["console"], "level": "ERROR", "propagate": False},
+        # DisallowedHost / SuspiciousOperation. A misconfigured ALLOWED_HOSTS after a DNS change
+        # is otherwise indistinguishable from "the site is down".
+        "django.security": {"handlers": ["console"], "level": "WARNING", "propagate": False},
+        # Pinned above root on purpose: at DEBUG this logger prints every SQL statement, which
+        # would drown the request log the moment someone sets LOG_LEVEL=DEBUG to diagnose.
+        "django.db.backends": {"level": "WARNING"},
+    },
+}
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
