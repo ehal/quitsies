@@ -4,6 +4,8 @@ DEBUG off, secure cookies, ALLOWED_HOSTS from env. SECRET_KEY and DATABASE_URL m
 be provided via the environment (T-02-01); there is no insecure default in prod.
 """
 
+from config.observability import init_sentry
+
 from .base import *  # noqa: F401,F403
 from .base import DATABASES, env
 
@@ -51,3 +53,14 @@ SECURE_REDIRECT_EXEMPT = [r"^api/healthz/$"]
 SECURE_HSTS_SECONDS = env.int("SECURE_HSTS_SECONDS", default=31536000)
 SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=True)
 SECURE_HSTS_PRELOAD = env.bool("SECURE_HSTS_PRELOAD", default=True)
+
+# --------------------------------------------------------------------------- #
+# Error reporting (Wave 2). A TRUE no-op without SENTRY_DSN — see config/observability.py for the
+# reasoning and for the two kwargs that are security decisions rather than preferences. Called
+# LAST, so it sees the fully-resolved settings module.
+#
+# Note that sentry-sdk's LoggingIntegration is on by default: every ERROR-level record becomes an
+# event, which is what makes `logger.exception("healthz: database probe failed")` useful. It also
+# means a flapping database emits one event per healthcheck per worker — see DEPLOY.md §11 before
+# pointing this at a free-tier project.
+SENTRY_ENABLED = init_sentry(env)

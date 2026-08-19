@@ -19,3 +19,7 @@ drf-spectacular~=0.28
 whitenoise~=6.12
 gunicorn~=23.0
 Pillow~=12.2
+# Error reporting (Wave 2). Inert without SENTRY_DSN — config/observability.py returns before
+# importing it, so an unconfigured deploy pays nothing. NOT the [django] extra: DjangoIntegration
+# ships in the base package, and the extra would pin a Django range this project already pins.
+sentry-sdk~=2.48
