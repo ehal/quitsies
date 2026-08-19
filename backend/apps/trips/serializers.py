@@ -16,7 +16,7 @@ from rest_framework import serializers
 from apps.common.constants import ALLOWED_CURRENCIES
 from domain.errors import DomainValidationError
 
-from .models import Person, Trip
+from .models import Invitation, Person, Trip
 from .services import validate_overlay
 
 
@@ -86,7 +86,14 @@ class PersonSerializer(serializers.ModelSerializer):
         model = Person
         # EXPLICIT fields — never "__all__".
         fields = ["id", "trip", "display_name", "user", "settled_by", "status"]
-        read_only_fields = ["id", "trip", "status"]
+        # ``user`` is READ-ONLY (MEMBER-02). It used to be writable, which meant any member could
+        # POST/PATCH an arbitrary registered account onto a Person in their own trip — attaching a
+        # stranger to your roster with no consent from that account. That is exactly what CR-03
+        # forbade on the guided-setup path (see the comment in apps.expenses.services.setup_trip);
+        # the flat Person endpoint simply never got the same treatment. The account link is now set
+        # ONLY by ``services.claim_person`` (you may claim yourself) or by accepting an invitation
+        # (you consent by accepting) — both of which attach the REQUESTING user and nobody else.
+        read_only_fields = ["id", "trip", "user", "status"]
 
     def validate_display_name(self, value):
         """Reject whitespace-only / blank display names (IN-04 data-quality guard)."""
@@ -139,3 +146,74 @@ class PersonSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"settled_by": str(exc)}) from exc
 
         return attrs
+
+
+class InvitationSerializer(serializers.ModelSerializer):
+    """Read representation of a PENDING invite, for the inviter's management list.
+
+    Carries no token — the raw token exists exactly once, in the create response, and only its
+    SHA-256 is stored (see ``Invitation``). ``person_display_name`` is denormalised in so the
+    UI can say "invite for Галя" without a second round-trip to the persons list.
+    """
+
+    # A method field, not source="person.display_name": DRF asserts you may not combine
+    # read_only with default, and without a default the traversal raises on a null person.
+    person_display_name = serializers.SerializerMethodField()
+
+    def get_person_display_name(self, obj):
+        return obj.person.display_name if obj.person_id else None
+
+    class Meta:
+        model = Invitation
+        # EXPLICIT fields — never "__all__". token_hash is deliberately absent: it is useless to
+        # a client and its presence in a response body is a needless invitation to log it.
+        fields = [
+            "id",
+            "person",
+            "person_display_name",
+            "created_at",
+            "expires_at",
+            "accepted_at",
+        ]
+        read_only_fields = fields
+
+
+class InvitationCreateSerializer(serializers.Serializer):
+    """The create body: an optional ``person`` to bind the invite to.
+
+    A plain ``Serializer`` (not a ModelSerializer) because every other field on ``Invitation``
+    is server-set — token, expiry, creator, trip. Letting a ModelSerializer near this row would
+    mean listing four read-only fields to protect what the client should not be able to name at
+    all. The ``person`` id is resolved against the membership-scoped trip by the view.
+    """
+
+    person = serializers.IntegerField(required=False, allow_null=True)
+
+
+class InvitationTokenSerializer(serializers.Serializer):
+    """The body of preview/accept — the raw token.
+
+    THE TOKEN TRAVELS IN A BODY, NOT A URL, ON PURPOSE. The shareable link
+    (``https://<host>/invite/<token>``) is a FRONTEND route; the SPA reads the token out of its
+    own address bar and posts it here. Had the API taken it as a path segment, every invite
+    token would be written verbatim into the gunicorn access log and the nginx/Caddy logs — a
+    live credential sitting in plaintext on disk and in any log shipper, for the lifetime of the
+    retention policy. This costs one unRESTful POST-for-a-read and buys that away.
+    """
+
+    token = serializers.CharField(max_length=128, trim_whitespace=True)
+
+
+class InvitationPreviewSerializer(serializers.Serializer):
+    """What an ANONYMOUS holder of a valid token is told, before they register or log in.
+
+    Deliberately minimal, and deliberately excludes the inviter's identity: the caller here is
+    unauthenticated by definition, and an e-mail address is personal data that a leaked link
+    would otherwise hand to whoever found it. The trip name and the participant slot are what a
+    person needs to decide whether the link is meant for them.
+    """
+
+    trip_name = serializers.CharField()
+    currency = serializers.CharField()
+    person_display_name = serializers.CharField(allow_null=True)
+    expires_at = serializers.DateTimeField()

@@ -16,8 +16,10 @@ override is ever added, it MUST call ``self.check_object_permissions(request, ob
 from django.shortcuts import get_object_or_404
 from rest_framework import status as http_status
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.decorators import action
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.audit.services import disable
 from apps.common.mixins import TripScopedQuerysetMixin
@@ -25,10 +27,24 @@ from apps.common.permissions import IsTripMember
 from apps.common.queryparams import coerce_trip_pk_or_404, parse_optional_trip_filter
 from domain.errors import DomainValidationError
 
-from .models import Person, Trip
+from .models import Invitation, Person, Trip
 from .pagination import TripListPagination
-from .serializers import PersonSerializer, TripSerializer
-from .services import PAYER_HAS_DEPENDENTS, create_trip
+from .serializers import (
+    InvitationCreateSerializer,
+    InvitationPreviewSerializer,
+    InvitationSerializer,
+    InvitationTokenSerializer,
+    PersonSerializer,
+    TripSerializer,
+)
+from .services import (
+    PAYER_HAS_DEPENDENTS,
+    accept_invitation,
+    claim_person,
+    create_invitation,
+    create_trip,
+    resolve_invitation,
+)
 
 
 class _SoftDeleteDestroyMixin:
@@ -177,3 +193,159 @@ class PersonViewSet(_SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.M
                 "re-home or self-settle each dependent first.",
             )
         super().perform_destroy(instance)
+
+    @action(detail=True, methods=["post"])
+    def claim(self, request, pk=None):
+        """``POST /api/persons/{id}/claim/`` — "this participant is me" (MEMBER-02).
+
+        The ONLY route that sets ``Person.user``, and it can only ever attach the CALLING
+        account: consent is structural, not checked. This replaces the old writable ``user``
+        serializer field, which let any member attach a stranger's account to their roster.
+
+        Membership is enforced by the scoped queryset behind ``get_object`` (a non-member 404s
+        before this body runs). ``claim_person`` refuses a participant someone else already
+        occupies, and refuses a caller who already occupies a different participant in the same
+        trip — both as 400s carrying a stable code, via the global handler.
+
+        Beyond bookkeeping this is what makes the personal balance render at all: the SPA
+        resolves "you" as ``persons.find(p => p.user === userId)``, and guided setup creates
+        every Person unlinked, so before this endpoint existed that lookup could never match.
+        """
+        person = self.get_object()
+        claim_person(person=person, user=request.user)
+        person.refresh_from_db()
+        return Response(PersonSerializer(person).data, status=http_status.HTTP_200_OK)
+
+
+class TripInvitationsView(APIView):
+    """``/api/trips/{trip_id}/invitations/`` — list pending invites (GET) or mint one (POST).
+
+    Membership is enforced twice, deliberately, exactly as ``BalancesView`` does it (WR-01):
+    ``IsTripMember.has_permission`` resolves the ``trip_id`` kwarg and 404s a non-member before
+    the handler runs, AND the handler re-resolves the trip through the membership-scoped
+    queryset. Neither is load-bearing alone; a refactor dropping one is still caught by the
+    other, and both agree on 404 so a stranger never learns the trip exists.
+    """
+
+    permission_classes = [IsAuthenticated, IsTripMember]
+
+    def _scoped_trip(self, request, trip_id):
+        return get_object_or_404(
+            Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
+        )
+
+    def get(self, request, trip_id):
+        """Pending invites only.
+
+        Revoked ones are excluded by the ACTIVE-only default manager (revocation is the audited
+        soft-delete); accepted ones are excluded here, because a consumed single-use link is
+        history rather than something the inviter can act on.
+        """
+        trip = self._scoped_trip(request, trip_id)
+        pending = (
+            Invitation.objects.filter(trip=trip, accepted_at__isnull=True)
+            .select_related("person")
+            .order_by("-created_at", "-id")
+        )
+        return Response(InvitationSerializer(pending, many=True).data)
+
+    def post(self, request, trip_id):
+        """Mint a single-use invite. The raw token is in THIS response and nowhere else, ever.
+
+        ``invite_path`` is the SPA route the inviter shares; the token is a path segment of the
+        FRONTEND url only — the API itself never accepts it in a url, so it never reaches an
+        access log (see ``InvitationTokenSerializer``).
+        """
+        trip = self._scoped_trip(request, trip_id)
+        body = InvitationCreateSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+
+        person = None
+        person_id = body.validated_data.get("person")
+        if person_id is not None:
+            # Scoped to THIS trip: naming another trip's person 404s rather than leaking that it
+            # exists (create_invitation re-checks the same invariant as a service-tier guard).
+            person = get_object_or_404(Person.objects.filter(trip=trip), pk=person_id)
+
+        invitation, raw_token = create_invitation(
+            trip=trip, created_by=request.user, person=person
+        )
+        data = InvitationSerializer(invitation).data
+        data["token"] = raw_token
+        data["invite_path"] = f"/invite/{raw_token}"
+        return Response(data, status=http_status.HTTP_201_CREATED)
+
+
+class TripInvitationDetailView(APIView):
+    """``DELETE /api/trips/{trip_id}/invitations/{pk}/`` — revoke a pending invite.
+
+    Revocation is the project's audited soft-delete, not a row removal: the invite flips to
+    disabled with an actor and a required reason, and the ACTIVE-only manager then makes the
+    token indistinguishable from one that never existed. A blank reason is a 400
+    (``REASON_REQUIRED``), symmetric with every other DELETE in this codebase.
+    """
+
+    permission_classes = [IsAuthenticated, IsTripMember]
+
+    def delete(self, request, trip_id, pk):
+        trip = get_object_or_404(
+            Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
+        )
+        invitation = get_object_or_404(Invitation.objects.filter(trip=trip), pk=pk)
+        disable(invitation, actor=request.user, reason=request.data.get("reason", ""))
+        return Response(status=http_status.HTTP_204_NO_CONTENT)
+
+
+class InvitationPreviewView(APIView):
+    """``POST /api/invitations/preview/`` — what a logged-out link-holder is shown.
+
+    The one genuinely PUBLIC endpoint in the domain surface, so it is built defensively:
+
+      * ``authentication_classes = []`` — no cookie is read, so no CSRF machinery applies and a
+        stale/garbage auth cookie cannot turn a valid link into a 401;
+      * ``AllowAny`` means DRF's permission check no longer short-circuits before throttling, so
+        ``AnonRateThrottle`` genuinely binds here (it does not on the rest of the API, where
+        ``IsAuthenticated`` 401s first) — plus the tighter ``invitation`` scope below;
+      * the token arrives in the BODY, so it is never written to an access log;
+      * every failure is the single ``INVITATION_INVALID`` code, so this cannot be used as an
+        oracle to distinguish revoked from expired from never-existed.
+    """
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+    throttle_scope = "invitation"
+
+    def post(self, request):
+        body = InvitationTokenSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        invitation = resolve_invitation(body.validated_data["token"])
+        return Response(
+            InvitationPreviewSerializer(
+                {
+                    "trip_name": invitation.trip.name,
+                    "currency": invitation.trip.currency,
+                    "person_display_name": (
+                        invitation.person.display_name if invitation.person_id else None
+                    ),
+                    "expires_at": invitation.expires_at,
+                }
+            ).data
+        )
+
+
+class InvitationAcceptView(APIView):
+    """``POST /api/invitations/accept/`` — the consent boundary (MEMBER-02 / CR-03).
+
+    Authenticated on purpose: the Membership is created by the INVITEE's own request, which is
+    what makes this consented rather than the unsolicited account-linking CR-03 forbade. The
+    SPA sends a logged-out visitor through registration first and returns them here.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "invitation"
+
+    def post(self, request):
+        body = InvitationTokenSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        trip = accept_invitation(raw_token=body.validated_data["token"], user=request.user)
+        return Response(TripSerializer(trip).data, status=http_status.HTTP_200_OK)

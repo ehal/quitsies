@@ -144,6 +144,82 @@ class Person(SoftDeleteModel):
         return f"{self.display_name} @ {self.trip}"
 
 
+class Invitation(SoftDeleteModel):
+    """A consented, single-use, expiring invite to join a trip (MEMBER-02).
+
+    THE CONSENT RULE (CR-03) THIS EXISTS TO SATISFY:
+        Guided setup deliberately refuses to attach a registered ``user`` to a Person, because
+        naming someone else's account in *your* payload is unsolicited membership injection —
+        the invitee never agreed. An invitation inverts that: the trip side only offers a link,
+        and the ``Membership`` (and the optional ``Person.user`` link) is created by the
+        INVITEE's own authenticated request to accept it. Consent is the accept, not the offer.
+
+    THE TOKEN IS NEVER STORED (only its SHA-256):
+        ``token_hash`` holds ``sha256(raw).hexdigest()``; the raw token is returned exactly once,
+        in the 201 that creates the invitation, and is unrecoverable afterwards. A dump of this
+        table therefore grants nobody access to any trip. Plain SHA-256 (not a slow KDF) is
+        correct here precisely because the input is 256 bits of ``secrets`` entropy rather than a
+        human-chosen password — there is nothing to brute-force offline.
+
+    SOFT-DELETE IS THE REVOCATION MECHANISM:
+        Revoking an invite is ``apps.audit.services.disable`` like every other removal in this
+        project, so a revocation is soft, audited, actor-attributed and reason-carrying for free.
+        The ACTIVE-only default manager then hides revoked rows, which is also why token lookup
+        goes through ``objects`` — a revoked token and an unknown token are indistinguishable to
+        the caller by construction, not by remembering to write an if-branch.
+    """
+
+    trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="invitations")
+    # WHICH participant the invitee becomes. Optional: an invite with no person still grants
+    # membership (they can see the trip), but naming one is what makes the invitee's personal
+    # balance render, so the UI always sets it.
+    person = models.ForeignKey(
+        Person,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="invitations",
+    )
+    #: sha256 hex of the raw token — 64 chars. Globally unique: a token, once issued, can never
+    #: be issued again, revoked or not.
+    token_hash = models.CharField(max_length=64, unique=True, editable=False)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_invitations",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    # Single-use: set together, exactly once, by accept_invitation.
+    accepted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="accepted_invitations",
+    )
+    accepted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["trip"], name="idx_invitation_trip")]
+        constraints = [
+            # accepted_by / accepted_at are one fact recorded in two columns; a row carrying only
+            # half of it would make "is this invite still usable?" ambiguous, and that question is
+            # the whole security contract of a single-use token.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(accepted_at__isnull=True, accepted_by__isnull=True)
+                    | models.Q(accepted_at__isnull=False, accepted_by__isnull=False)
+                ),
+                name="ck_invitation_accepted_pair",
+            ),
+        ]
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"invite to {self.trip} ({'accepted' if self.accepted_at else 'pending'})"
+
+
 class Category(SoftDeleteModel):
     """A trip-scoped expense category (Food / Store-market / Excursion-rental, extensible)."""
 

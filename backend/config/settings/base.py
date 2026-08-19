@@ -161,6 +161,14 @@ REST_FRAMEWORK = {
         # rate or DRF raises ImproperlyConfigured. These cover the library views we do not override.
         "dj_rest_auth": "30/min",
         "dj_rest_auth_mfa_verify": "10/min",
+        # MEMBER-02. The invitation preview is the ONE unauthenticated route in the domain
+        # surface, addressable by anyone holding a string, so it is the only place where
+        # guessing is even theoretically on the table. The token is 256 bits from `secrets`,
+        # which makes brute force absurd on its own; this rate exists so that trying anyway
+        # costs an attacker a rate-limited trickle rather than free unlimited attempts, and so
+        # the log noise is bounded. Shared with the accept endpoint, which is authenticated but
+        # consumes the same tokens.
+        "invitation": "20/min",
     },
 }
 
