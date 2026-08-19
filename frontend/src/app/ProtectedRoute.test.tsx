@@ -79,3 +79,42 @@ describe("ProtectedRoute", () => {
     await waitFor(() => expect(screen.getByText("PROTECTED CONTENT")).toBeInTheDocument());
   });
 });
+
+// --------------------------------------------------------------------------- //
+// FE-01 — a failed probe is not a logged-out user                              //
+// --------------------------------------------------------------------------- //
+describe("ProtectedRoute — offline / server-down bootstrap", () => {
+  it("does NOT sign the user out when the probe fails with no response (offline)", async () => {
+    // A phone in a dead zone: the request never reaches a server, so there is no 401 — and no
+    // evidence the session ended. Redirecting here logged authenticated users out of a working
+    // app and, because the redirect replaces history, discarded the link they had tapped.
+    server.use(http.get("*/api/auth/user/", () => HttpResponse.error()));
+    server.use(http.post("*/api/auth/token/refresh/", () => HttpResponse.error()));
+
+    renderGuarded();
+
+    expect(await screen.findByText(/Не удалось связаться с сервером/)).toBeInTheDocument();
+    expect(screen.queryByText("LOGIN SCREEN")).not.toBeInTheDocument();
+    expect(screen.queryByText("PROTECTED CONTENT")).not.toBeInTheDocument();
+  });
+
+  it("does NOT sign the user out on a 5xx", async () => {
+    server.use(http.get("*/api/auth/user/", () => new HttpResponse(null, { status: 503 })));
+
+    renderGuarded();
+
+    expect(await screen.findByText(/Не удалось связаться с сервером/)).toBeInTheDocument();
+    expect(screen.queryByText("LOGIN SCREEN")).not.toBeInTheDocument();
+  });
+
+  it("still redirects on a real 401 after the refresh also fails", async () => {
+    server.use(http.get("*/api/auth/user/", () => new HttpResponse(null, { status: 401 })));
+    server.use(
+      http.post("*/api/auth/token/refresh/", () => new HttpResponse(null, { status: 401 })),
+    );
+
+    renderGuarded();
+
+    expect(await screen.findByText("LOGIN SCREEN")).toBeInTheDocument();
+  });
+});

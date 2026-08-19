@@ -21,6 +21,22 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       refetchOnWindowFocus: false,
+      // FE-01/FE-04: default networkMode "online" PAUSES a query when navigator.onLine is false —
+      // status stays 'pending' with fetchStatus 'paused', so isLoading is false AND data is
+      // undefined. Every screen's loading/error/empty branches then all evaluate false at once, and
+      // the UI silently lies: the trip list rendered «Пока нет поездок» (reads as data loss on a
+      // shared ledger) while the trip screens sat on a skeleton that never resolved and never
+      // errored. "always" makes the request actually happen and fail, which routes into the honest
+      // retryable-error states those screens already have.
+      networkMode: "always",
+    },
+    mutations: {
+      // FE-02: the same pause left a submitted expense on «Сохраняю…» forever — onError never fired,
+      // so the button stayed disabled with no message and no way out. Failing fast is better here
+      // even though it gives up auto-resume-on-reconnect: AddExpensePage already preserves every
+      // survey answer on error AND reuses the same Idempotency-Key, so retrying replays server-side
+      // instead of duplicating. A visible "try again" beats an invisible queue.
+      networkMode: "always",
     },
   },
 });
