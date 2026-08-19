@@ -277,3 +277,39 @@ export const legacyBalancesPayload = {
   perPayer: [{ payerId: PERSON_IDS.zhenya, net: 142.5 }],
   edges: [{ fromPayerId: PERSON_IDS.tolya, toPayerId: PERSON_IDS.zhenya, amount: 100.0 }],
 };
+
+// --------------------------------------------------------------------------- //
+// Invitations (MEMBER-02) — InvitationSerializer {id, person, person_display_name, created_at,
+// expires_at, accepted_at}. The create response additionally carries the raw token ONCE, which
+// is the only place it ever exists (the server stores only its SHA-256).
+// --------------------------------------------------------------------------- //
+export const INVITE_TOKEN = "vJ8kQ2mR7xN4pL0sT6wY1zA5bC3dE9fG-hI2jK4lM8n";
+
+export const invitations = [
+  {
+    id: 501,
+    person: PERSON_IDS.galya,
+    person_display_name: "Галя",
+    created_at: "2026-08-18T10:00:00Z",
+    expires_at: "2026-09-01T10:00:00Z",
+    accepted_at: null,
+  },
+];
+
+export const invitationCreated = {
+  id: 502,
+  person: PERSON_IDS.tolya,
+  person_display_name: "Толя",
+  created_at: "2026-08-19T10:00:00Z",
+  expires_at: "2026-09-02T10:00:00Z",
+  accepted_at: null,
+  token: INVITE_TOKEN,
+  invite_path: `/invite/${INVITE_TOKEN}`,
+};
+
+export const invitePreview = {
+  trip_name: trip.name,
+  currency: trip.currency,
+  person_display_name: "Галя",
+  expires_at: "2026-09-01T10:00:00Z",
+};

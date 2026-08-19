@@ -37,4 +37,9 @@ export const queryKeys = {
   // seed lets the add-expense form resolve the slug→id map for a just-created trip before its first
   // categories fetch resolves, instead of guessing the seeded 1/2/3 order.
   tripCategories: (tripId: number) => ["trip-categories", tripId] as const,
+  // MEMBER-02. `invitations` is the inviter's pending-invite management list for one trip;
+  // `invitePreview` is the UNAUTHENTICATED lookup on the public /invite/:token screen, keyed by
+  // the token so two different links opened in one session cannot share a cache entry.
+  invitations: (tripId: number) => ["invitations", tripId] as const,
+  invitePreview: (token: string) => ["invite-preview", token] as const,
 } as const;

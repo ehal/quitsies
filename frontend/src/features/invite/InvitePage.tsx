@@ -1,0 +1,156 @@
+// InvitePage.tsx — the PUBLIC invite screen at /invite/:token (MEMBER-02).
+//
+// The one screen a person may reach having never used the app, while logged out, from a link in
+// a group chat. Three things follow from that:
+//
+//   1. It lives in the PUBLIC route block, NOT under ProtectedRoute. Inside the protected subtree
+//      a logged-out visitor would be bounced to /login with `replace`, which destroys the token
+//      in the history entry — the link would be unusable exactly once, silently.
+//   2. The logged-out path reuses the existing ?next= round trip (AuthPage.safeNext): we send the
+//      visitor to /register?next=/invite/<token>, and they land back here authenticated. No new
+//      routing machinery, and the open-redirect guard is already written and tested.
+//   3. Every failure of the preview is the SAME server code (INVITATION_INVALID) whether the link
+//      is unknown, revoked, expired or already used — the endpoint refuses to be an oracle. So the
+//      UI renders ONE honest "this link no longer works" state instead of pretending to know which.
+
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams } from "react-router-dom";
+
+import { acceptInvitation, previewInvitation } from "../../api/invitations";
+import { queryKeys } from "../../api/queryKeys";
+import { useSession } from "../../app/SessionProvider";
+import { toUiError } from "../../lib/errors";
+import { Banner, Button, Skeleton } from "../../components";
+import styles from "./InvitePage.module.css";
+
+const DEAD_LINK_TITLE = "Ссылка больше не действует";
+const DEAD_LINK_BODY =
+  "Приглашение могло быть отозвано, уже использовано или просрочено. Попросите новую ссылку.";
+const NETWORK_ERROR = "Не удалось связаться с сервером. Проверьте связь и попробуйте ещё раз.";
+const ALREADY_MEMBER = "Вы уже участник этой поездки.";
+
+export function InvitePage() {
+  const { token = "" } = useParams<{ token: string }>();
+  const { user, isLoading: sessionLoading } = useSession();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [failure, setFailure] = useState<"dead" | "already" | "network" | null>(null);
+
+  const preview = useQuery({
+    queryKey: queryKeys.invitePreview(token),
+    queryFn: () => previewInvitation(token),
+    enabled: Boolean(token),
+    // An invalid token is a settled fact, not a transient failure — retrying would just burn the
+    // shared `invitation` throttle scope and delay the honest answer.
+    retry: false,
+  });
+
+  const accept = useMutation({
+    mutationFn: () => acceptInvitation(token),
+    onSuccess: async (trip) => {
+      // The trip list gains a row and the roster gains a claimed person (the server links the
+      // invited Person to this account), so both caches are stale. `me` is untouched.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.trips() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.persons(trip.id) }),
+      ]);
+      navigate(`/trips/${trip.id}/balances`, { replace: true });
+    },
+    onError: (e) => {
+      const ui = toUiError(e);
+      if (ui.kind === "domain" && ui.code === "INVITATION_ALREADY_MEMBER") {
+        setFailure("already");
+        return;
+      }
+      if (ui.kind === "domain" || ui.kind === "conflict") {
+        setFailure("dead");
+        return;
+      }
+      setFailure("network");
+    },
+  });
+
+  const nextParam = encodeURIComponent(`/invite/${token}`);
+
+  return (
+    <div className={styles.wrap}>
+      <section className={`card ${styles.card}`}>
+        <div className="card-pad">
+          {preview.isLoading || sessionLoading ? (
+            <>
+              <Skeleton />
+              <Skeleton />
+            </>
+          ) : preview.isError ? (
+            <Banner kind="error" title={DEAD_LINK_TITLE}>
+              {DEAD_LINK_BODY}
+            </Banner>
+          ) : preview.data ? (
+            <>
+              <p className={styles.kicker}>Вас приглашают в поездку</p>
+              <h1 className={styles.tripName}>{preview.data.trip_name}</h1>
+              {preview.data.person_display_name ? (
+                <p className={styles.slot}>
+                  Вы будете участвовать как <b>{preview.data.person_display_name}</b>
+                </p>
+              ) : (
+                <p className={styles.slot}>
+                  Участника выберете сами после того, как присоединитесь.
+                </p>
+              )}
+
+              {failure === "already" ? (
+                <Banner
+                  kind="info"
+                  action={
+                    <Button as="a" href="/trips" variant="secondary" size="sm">
+                      К поездкам
+                    </Button>
+                  }
+                >
+                  {ALREADY_MEMBER}
+                </Banner>
+              ) : failure === "dead" ? (
+                <Banner kind="error" title={DEAD_LINK_TITLE}>
+                  {DEAD_LINK_BODY}
+                </Banner>
+              ) : failure === "network" ? (
+                <Banner kind="error">{NETWORK_ERROR}</Banner>
+              ) : null}
+
+              <div className={styles.actions}>
+                {user ? (
+                  <Button
+                    block
+                    onClick={() => {
+                      setFailure(null);
+                      accept.mutate();
+                    }}
+                    disabled={accept.isPending}
+                  >
+                    {accept.isPending ? "Присоединяюсь…" : "Присоединиться"}
+                  </Button>
+                ) : (
+                  <>
+                    {/* The token rides along in ?next= so registration returns here, still valid. */}
+                    <Button as="a" href={`/register?next=${nextParam}`} block>
+                      Зарегистрироваться и присоединиться
+                    </Button>
+                    <Link className="btn btn-secondary btn-block" to={`/login?next=${nextParam}`}>
+                      У меня уже есть аккаунт
+                    </Link>
+                  </>
+                )}
+              </div>
+
+              <p className={styles.foot}>Ссылка одноразовая и перестанет работать после входа.</p>
+            </>
+          ) : null}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export default InvitePage;

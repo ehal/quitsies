@@ -95,3 +95,19 @@ export async function getReports(tripId: number): Promise<ReportsT> {
   const res = await api.get(`/trips/${tripId}/reports/`);
   return Reports.parse(res.data);
 }
+
+/**
+ * POST /api/persons/:id/claim/ — "this participant is me" (MEMBER-02).
+ *
+ * The ONLY route that sets Person.user, and it can only ever attach the CALLING account —
+ * `user` is read-only on the Person serializer precisely so nobody can name someone else's
+ * account as a participant of their trip. Returns the updated Person.
+ *
+ * This is what makes the personal-balance hero render at all: BalancesPage resolves the viewer
+ * as `persons.find(p => p.user === userId)`, and guided setup creates every Person unlinked, so
+ * before this endpoint that lookup could never match.
+ */
+export async function claimPerson(personId: number): Promise<PersonT> {
+  const res = await api.post(`/persons/${personId}/claim/`);
+  return Person.parse(res.data);
+}

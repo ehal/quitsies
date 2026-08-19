@@ -55,6 +55,12 @@ export interface AppShellProps {
    * top-level routes (used by the rootless trips shell).
    */
   hrefFor?: (item: NavItem) => string;
+  /**
+   * Sign out (rail foot). Optional by design: AppShell must stay renderable without a
+   * QueryClientProvider (its own tests do exactly that), so the mutation lives in the screen
+   * that supplies this, not here.
+   */
+  onLogout?: () => void;
   /** form-back: the back action (mobile header chevron). */
   onBack?: () => void;
   /** form-back: the cancel action (mobile header ×). */
@@ -108,6 +114,7 @@ export function AppShell({
   onBack,
   onCancel,
   children,
+  onLogout,
 }: AppShellProps) {
   const rootless = variant === "rootless";
   const formBack = variant === "form-back";
@@ -163,9 +170,12 @@ export function AppShell({
         </nav>
 
         <div className="rail-foot">
-          {/* FE-SHELL-2: a non-interactive identity chip — there is no /account route in v1, so a
-              <Link to="/account"> only misdirected to the catch-all (/trips). Render a plain div
-              until a real account/profile (or logout) surface exists. */}
+          {/* FE-SHELL-2 (partly resolved): the identity chip stays non-interactive — there is still
+              no /account route, and a <Link to="/account"> would only misdirect to the catch-all.
+              What DID arrive with MEMBER-02 is a reason to sign out: the group workaround used to
+              be sharing one account across phones, and now people have their own. `onLogout` is
+              OPTIONAL so AppShell keeps working (and testable) without a QueryClientProvider —
+              the screens that pass it own the mutation. */}
           <div className="rail-acct">
             <span className="avatar payer sm">{(accountName ?? "·").slice(0, 1)}</span>
             <span>
@@ -175,6 +185,11 @@ export function AppShell({
               <span className="sb">{accountEmail ?? ""}</span>
             </span>
           </div>
+          {onLogout ? (
+            <button type="button" className="btn btn-ghost btn-sm btn-block" onClick={onLogout}>
+              Выйти
+            </button>
+          ) : null}
         </div>
       </aside>
 

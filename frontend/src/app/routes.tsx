@@ -60,6 +60,10 @@ const ReportsPage = lazy(() =>
   import("../features/reports/ReportsPage").then((m) => ({ default: m.ReportsPage })),
 );
 const SettlePage = lazy(() => import("../features/settle/SettlePage").then((m) => ({ default: m.SettlePage })));
+const MembersPage = lazy(() =>
+  import("../features/members/MembersPage").then((m) => ({ default: m.MembersPage })),
+);
+const InvitePage = lazy(() => import("../features/invite/InvitePage").then((m) => ({ default: m.InvitePage })));
 
 /**
  * Suspense fallback for a lazy chunk that is still loading. A minimal polite live-region (the
@@ -108,6 +112,14 @@ export const routes = [
   { path: "/login", element: withSuspense(<AuthPage />) },
   { path: "/register", element: withSuspense(<AuthPage />) },
 
+  // MEMBER-02: the shared invite link. PUBLIC on purpose — a group-chat link is opened by people
+  // who have never used the app and are not logged in. Under ProtectedRoute they would be
+  // redirected to /login with `replace`, which discards the token from the history entry and
+  // silently makes the link a one-shot failure. Here the page itself decides: it previews the
+  // invite for anyone, and sends a logged-out visitor through /register?next=/invite/<token>
+  // (AuthPage already validates and honours ?next=), so they land back and accept.
+  { path: "/invite/:token", element: withSuspense(<InvitePage />) },
+
   // ── PROTECTED ────────────────────────────────────────────────────────────────
   {
     element: <ProtectedRoute />,
@@ -133,6 +145,8 @@ export const routes = [
           { path: "history", element: <HistoryPage /> },
           { path: "reports", element: <ReportsPage /> },
           { path: "settle", element: <SettlePage /> },
+          // MEMBER-02: roster + "this participant is me" + invite management.
+          { path: "members", element: <MembersPage /> },
         ],
       },
 

@@ -1,0 +1,145 @@
+// MembersPage.test.tsx — «Участники и приглашения» (MEMBER-02).
+//
+// Three flows that between them turn a single-operator ledger into a group one, plus the one
+// detail that is easy to get wrong and impossible to recover from: the minted token is shown
+// EXACTLY once, so the share link must actually reach the screen, in full, on the first render
+// after creating it.
+
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+
+import { server } from "../../test/handlers";
+import * as greek from "../../test/fixtures/greek-trip";
+import { SessionProvider } from "../../app/SessionProvider";
+import { ActiveTripProvider } from "../../app/ActiveTripProvider";
+import { MembersPage } from "./MembersPage";
+
+function renderMembers() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <SessionProvider>
+        <MemoryRouter initialEntries={[`/trips/${greek.TRIP_ID}/members`]}>
+          <Routes>
+            <Route
+              path="/trips/:tripId/*"
+              element={
+                <ActiveTripProvider>
+                  <Routes>
+                    <Route path="members" element={<MembersPage />} />
+                  </Routes>
+                </ActiveTripProvider>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </SessionProvider>
+    </QueryClientProvider>,
+  );
+}
+
+/** Roster where NOBODY is linked to the session user — the state every app-built trip starts in. */
+function nobodyClaimed() {
+  server.use(
+    http.get("*/api/persons/", () =>
+      HttpResponse.json({
+        next: null,
+        previous: null,
+        results: greek.persons.map((p) => ({ ...p, user: null })),
+      }),
+    ),
+  );
+}
+
+describe("MembersPage", () => {
+  it("names the participant the viewer is already linked to", async () => {
+    renderMembers();
+    // The fixture links Женя to the session user (id 42). The name also appears in the roster
+    // below, so assert on the "Кто вы" line itself rather than on the bare name.
+    const whoAmI = await screen.findByText(/Вы —/);
+    expect(whoAmI).toHaveTextContent("Женя");
+  });
+
+  it("offers «Это я» for every unclaimed participant when the viewer is not linked", async () => {
+    nobodyClaimed();
+    renderMembers();
+
+    const claimButtons = await screen.findAllByRole("button", { name: "Это я" });
+    expect(claimButtons.length).toBe(greek.persons.length);
+    // And it explains WHY it is asking — the personal balance is the payoff.
+    expect(screen.getByText(/личный итог/)).toBeInTheDocument();
+  });
+
+  it("claims a participant and reports it", async () => {
+    nobodyClaimed();
+    const user = userEvent.setup();
+    renderMembers();
+
+    const [firstClaim] = await screen.findAllByRole("button", { name: "Это я" });
+    await user.click(firstClaim);
+
+    expect(await screen.findByText(/теперь виден ваш личный баланс/)).toBeInTheDocument();
+  });
+
+  it("surfaces a taken participant as a plain explanation, not a raw error", async () => {
+    nobodyClaimed();
+    server.use(
+      http.post("*/api/persons/:id/claim/", () =>
+        HttpResponse.json(
+          { code: "PERSON_ALREADY_CLAIMED", detail: "already linked" },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderMembers();
+
+    const [firstClaim] = await screen.findAllByRole("button", { name: "Это я" });
+    await user.click(firstClaim);
+
+    expect(await screen.findByText(/уже занял другой аккаунт/)).toBeInTheDocument();
+  });
+
+  it("mints an invite and shows the FULL share link, once", async () => {
+    const user = userEvent.setup();
+    renderMembers();
+
+    const [invite] = await screen.findAllByRole("button", { name: "Пригласить" });
+    await user.click(invite);
+
+    // The whole link, including the token — this is the only render in which it exists.
+    const expected = `${window.location.origin}/invite/${greek.INVITE_TOKEN}`;
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect(screen.getByText(/показывается только один раз/)).toBeInTheDocument();
+  });
+
+  it("lists pending invitations and revokes one", async () => {
+    const user = userEvent.setup();
+    renderMembers();
+
+    const revoke = await screen.findByRole("button", { name: "Отозвать" });
+    await user.click(revoke);
+
+    await waitFor(() =>
+      expect(screen.getByText("Приглашение отозвано")).toBeInTheDocument(),
+    );
+  });
+
+  it("marks who has an account and who does not", async () => {
+    renderMembers();
+
+    // "Женя" renders twice (the «Кто вы» line and the roster row) — wait on the tag instead.
+    expect(await screen.findByText("это вы")).toBeInTheDocument();
+    // Five of the six fixture participants are managed, login-less people.
+    expect(screen.getAllByText("без аккаунта").length).toBe(greek.persons.length - 1);
+  });
+
+  it("offers sign-out in the shell", async () => {
+    renderMembers();
+    expect(await screen.findByRole("button", { name: "Выйти" })).toBeInTheDocument();
+  });
+});

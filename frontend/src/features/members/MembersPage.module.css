@@ -1,0 +1,21 @@
+/* MembersPage.module.css — layout only; every colour/size comes from the design tokens. */
+
+.block {
+  margin-bottom: var(--space-6, 24px);
+}
+
+/* The freshly minted invite link. It is the one string on screen a user must be able to select
+ * by hand when the clipboard API is unavailable (plain http, some in-app browsers), so it wraps
+ * on any character rather than overflowing its card on a phone. */
+.link {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  font-size: 0.8125rem;
+  user-select: all;
+}
+
+.pending {
+  margin-top: var(--space-3, 12px);
+}

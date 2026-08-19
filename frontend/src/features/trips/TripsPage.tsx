@@ -24,6 +24,7 @@ import { listTrips } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
 import { useSession } from "../../app/SessionProvider";
+import { useLogout } from "../../lib/useLogout";
 import {
   AppShell,
   Banner,
@@ -58,6 +59,7 @@ function TripCardSkeleton() {
 export function TripsPage() {
   const navigate = useNavigate();
   const { user } = useSession();
+  const signOut = useLogout();
 
   const query = useQuery({
     queryKey: queryKeys.trips(),
@@ -74,6 +76,7 @@ export function TripsPage() {
       subtitle="Все ваши поездки"
       accountName="Аккаунт"
       accountEmail={user?.email}
+      onLogout={signOut.run}
     >
       {/* mobile head (kicker + display title); desktop uses the AppShell page-head above */}
       <div className={styles.tripsHead}>

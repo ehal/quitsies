@@ -272,6 +272,37 @@ export const Paginated = <T extends z.ZodTypeAny>(row: T) =>
     results: z.array(row),
   });
 
+// GET /api/trips/:id/invitations/ — InvitationSerializer fields
+// = [id, person, person_display_name, created_at, expires_at, accepted_at] (MEMBER-02).
+// Deliberately NO token field: the raw token exists only in the create response below, and only
+// its SHA-256 is stored server-side — a list row could not carry it even if we wanted one.
+export const Invitation = z.object({
+  id: z.number(),
+  person: z.number().nullable(),
+  person_display_name: z.string().nullable(),
+  created_at: z.string(),
+  expires_at: z.string(),
+  accepted_at: z.string().nullable(),
+});
+
+// POST /api/trips/:id/invitations/ — the 201 is the list row PLUS the one and only sighting of
+// the raw token. `invite_path` is the SPA route to share ("/invite/<token>"); it is a FRONTEND
+// path, which is why the token never appears in an API url (and so never in an access log).
+export const InvitationCreated = Invitation.extend({
+  token: z.string(),
+  invite_path: z.string(),
+});
+
+// POST /api/invitations/preview/ — what an UNAUTHENTICATED link-holder is shown. Minimal on
+// purpose: no ids, no inviter e-mail. A leaked link must not hand personal data to whoever
+// found it, so there is nothing here to leak.
+export const InvitationPreview = z.object({
+  trip_name: z.string(),
+  currency: z.string(),
+  person_display_name: z.string().nullable(),
+  expires_at: z.string(),
+});
+
 // --------------------------------------------------------------------------- //
 // Inferred TS types — the single source of DTO types for the whole SPA.
 // --------------------------------------------------------------------------- //
@@ -291,4 +322,7 @@ export type TripSetupResultT = z.infer<typeof TripSetupResult>;
 export type ReceiptReadT = z.infer<typeof ReceiptRead>;
 export type UserT = z.infer<typeof User>;
 export type JwtT = z.infer<typeof Jwt>;
+export type InvitationT = z.infer<typeof Invitation>;
+export type InvitationCreatedT = z.infer<typeof InvitationCreated>;
+export type InvitationPreviewT = z.infer<typeof InvitationPreview>;
 export type PaginatedT<T> = { next: string | null; previous: string | null; results: T[] };

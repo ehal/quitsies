@@ -26,7 +26,7 @@ import { toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
-import { AppShell, Banner, DebtEdge, ErrorState, Skeleton } from "../../components";
+import { AppShell, Banner, Button, DebtEdge, ErrorState, Skeleton } from "../../components";
 import type { PersonT } from "../../api/dto";
 import { AllSettled } from "./AllSettled";
 import { BalanceAnswerCard } from "./BalanceAnswerCard";
@@ -99,6 +99,24 @@ export function BalancesPage() {
       accountEmail={user?.email}
       hrefFor={hrefFor}
     >
+      {/* MEMBER-02: the personal «Ваш баланс» hero is resolved as persons.find(p => p.user ===
+          userId), and guided setup creates every participant unlinked — so for a trip built in
+          the app the hero silently never renders and nobody can tell why. Say why, once, with the
+          fix one tap away. Suppressed while loading/erroring so it never competes with those. */}
+      {!showLoading && !query.isError && viewerPayerId(persons, user?.id) === null ? (
+        <Banner
+          kind="info"
+          title="Отметьте, кто вы"
+          action={
+            <Button as="a" href={`/trips/${tripId}/members`} variant="secondary" size="sm">
+              Участники
+            </Button>
+          }
+        >
+          Приложение пока не знает, кто из участников — вы, поэтому личный итог не показан.
+        </Banner>
+      ) : null}
+
       {showLoading ? (
         <BalancesSkeleton />
       ) : query.isError ? (

@@ -45,6 +45,25 @@ export const handlers = [
       { status: 201 },
     ),
   ),
+  // --- Invitations (MEMBER-02) --------------------------------------------- //
+  // Registered BEFORE the generic `*/api/trips/:id/` route below, like balances/reports: MSW
+  // resolves in registration order, and `/trips/1/invitations/` would otherwise be swallowed.
+  http.get("*/api/trips/:id/invitations/", () => HttpResponse.json(greek.invitations)),
+  http.post("*/api/trips/:id/invitations/", () =>
+    HttpResponse.json(greek.invitationCreated, { status: 201 }),
+  ),
+  http.delete("*/api/trips/:id/invitations/:pk/", () => new HttpResponse(null, { status: 204 })),
+  // The token travels in the BODY, so these are POSTs with no path parameter (see api/invitations.ts).
+  http.post("*/api/invitations/preview/", () => HttpResponse.json(greek.invitePreview)),
+  http.post("*/api/invitations/accept/", () => HttpResponse.json(greek.trip)),
+  // Claim returns the updated Person, now carrying the caller's user id.
+  http.post("*/api/persons/:id/claim/", ({ params }) =>
+    HttpResponse.json({
+      ...greek.persons.find((p) => p.id === Number(params.id))!,
+      user: greek.user.id,
+    }),
+  ),
+
   http.get("*/api/trips/:id/balances/", () => HttpResponse.json(greek.balances)),
   http.get("*/api/trips/:id/reports/", () => HttpResponse.json(greek.reports)),
   http.get("*/api/trips/:id/", () => HttpResponse.json(greek.trip)),

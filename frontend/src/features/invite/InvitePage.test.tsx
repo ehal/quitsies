@@ -1,0 +1,132 @@
+// InvitePage.test.tsx — the PUBLIC invite screen (MEMBER-02). Its contracts are unusual because
+// it is the only screen a logged-OUT stranger can reach, so the tests are written around the two
+// ways it could quietly fail in a group chat:
+//
+//   1. A logged-out visitor must be offered a way IN that preserves the token. If the register
+//      link drops `?next=/invite/<token>`, the visitor registers and lands on /trips with no idea
+//      what happened — the invite is silently lost and the link is already spent from their POV.
+//   2. An unusable link must say so plainly. The server refuses to distinguish unknown / revoked /
+//      expired / already-used (one INVITATION_INVALID code, deliberately, so the public endpoint
+//      is not an oracle), so the UI must render ONE honest dead-link state rather than guessing.
+
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+
+import { server } from "../../test/handlers";
+import * as greek from "../../test/fixtures/greek-trip";
+import { SessionProvider } from "../../app/SessionProvider";
+import { InvitePage } from "./InvitePage";
+
+/** Echoes where an accept navigated to, so the hand-off is observable without a real navigation. */
+function BalancesSentinel() {
+  const { pathname } = useLocation();
+  return <div data-testid="landed">{pathname}</div>;
+}
+
+function renderInvite(token = greek.INVITE_TOKEN) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <SessionProvider>
+        <MemoryRouter initialEntries={[`/invite/${token}`]}>
+          <Routes>
+            <Route path="/invite/:token" element={<InvitePage />} />
+            <Route path="/trips/:tripId/balances" element={<BalancesSentinel />} />
+          </Routes>
+        </MemoryRouter>
+      </SessionProvider>
+    </QueryClientProvider>,
+  );
+}
+
+/** Force the session probe to 401 — i.e. render the page as a logged-out visitor. */
+function signedOut() {
+  server.use(http.get("*/api/auth/user/", () => new HttpResponse(null, { status: 401 })));
+  server.use(http.post("*/api/auth/token/refresh/", () => new HttpResponse(null, { status: 401 })));
+}
+
+describe("InvitePage", () => {
+  it("shows the trip and the participant slot from the public preview", async () => {
+    renderInvite();
+
+    expect(await screen.findByText(greek.trip.name)).toBeInTheDocument();
+    expect(screen.getByText(/Вас приглашают в поездку/)).toBeInTheDocument();
+    expect(screen.getByText("Галя")).toBeInTheDocument();
+  });
+
+  it("offers a register link that CARRIES the token in ?next=", async () => {
+    signedOut();
+    renderInvite();
+
+    const register = await screen.findByRole("link", { name: /Зарегистрироваться/ });
+    // The token must survive the round trip, or the visitor lands on /trips with the invite lost.
+    expect(register).toHaveAttribute(
+      "href",
+      `/register?next=${encodeURIComponent(`/invite/${greek.INVITE_TOKEN}`)}`,
+    );
+
+    const login = screen.getByRole("link", { name: /уже есть аккаунт/ });
+    expect(login).toHaveAttribute(
+      "href",
+      `/login?next=${encodeURIComponent(`/invite/${greek.INVITE_TOKEN}`)}`,
+    );
+  });
+
+  it("does not offer the join button to a logged-out visitor", async () => {
+    signedOut();
+    renderInvite();
+
+    await screen.findByRole("link", { name: /Зарегистрироваться/ });
+    expect(screen.queryByRole("button", { name: "Присоединиться" })).not.toBeInTheDocument();
+  });
+
+  it("joins and lands on the trip's balances", async () => {
+    const user = userEvent.setup();
+    renderInvite();
+
+    await user.click(await screen.findByRole("button", { name: "Присоединиться" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("landed")).toHaveTextContent(
+        `/trips/${greek.TRIP_ID}/balances`,
+      ),
+    );
+  });
+
+  it("renders ONE honest dead-link state when the preview rejects the token", async () => {
+    server.use(
+      http.post("*/api/invitations/preview/", () =>
+        HttpResponse.json(
+          { code: "INVITATION_INVALID", detail: "This invitation link is no longer valid." },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderInvite("expired-or-revoked-or-never-existed");
+
+    expect(await screen.findByText(/Ссылка больше не действует/)).toBeInTheDocument();
+    // No join affordance is offered for a link that cannot work.
+    expect(screen.queryByRole("button", { name: "Присоединиться" })).not.toBeInTheDocument();
+  });
+
+  it("explains an already-member accept instead of failing silently", async () => {
+    server.use(
+      http.post("*/api/invitations/accept/", () =>
+        HttpResponse.json(
+          { code: "INVITATION_ALREADY_MEMBER", detail: "You are already a member of this trip." },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderInvite();
+
+    await user.click(await screen.findByRole("button", { name: "Присоединиться" }));
+
+    expect(await screen.findByText(/уже участник/)).toBeInTheDocument();
+  });
+});

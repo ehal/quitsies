@@ -1,0 +1,50 @@
+/* InvitePage.module.css — the shell-free public invite screen (MEMBER-02).
+ *
+ * Deliberately plain: this is the first thing a person sees who has never used the app, often on
+ * a phone, often on bad data. One centred card, no chrome, no nav — the only decision on screen
+ * is "join or not". Sizing/colour come from the design tokens, so it inherits the same look as
+ * the auth screen without importing another feature's module.
+ */
+
+.wrap {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4, 16px);
+  background: var(--color-bg, #fff);
+}
+
+.card {
+  width: 100%;
+  max-width: 26rem;
+}
+
+.kicker {
+  color: var(--color-text-muted, #667);
+  font-size: 0.875rem;
+  margin: 0 0 var(--space-2, 8px);
+}
+
+.tripName {
+  margin: 0 0 var(--space-2, 8px);
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.slot {
+  margin: 0 0 var(--space-4, 16px);
+  color: var(--color-text-muted, #667);
+}
+
+.actions {
+  display: grid;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-4, 16px);
+}
+
+.foot {
+  margin-top: var(--space-4, 16px);
+  font-size: 0.8125rem;
+  color: var(--color-text-muted, #667);
+}
