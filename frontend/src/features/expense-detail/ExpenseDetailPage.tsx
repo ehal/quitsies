@@ -303,9 +303,22 @@ function DetailBody({
               {restoring ? "Восстанавливаем…" : "Восстановить расход"}
             </Button>
           ) : (
-            <Button as="button" variant="danger" block onClick={onOpenDelete}>
-              Удалить расход
-            </Button>
+            <>
+              {/* UX-04 — the cheap fix, offered BEFORE the destructive one. Without it a typo in
+                  the total cost a delete plus the whole seven-step survey again, which is why
+                  people stopped correcting small mistakes at all. */}
+              <Button
+                as="a"
+                href={`/trips/${tripId}/expenses/${expenseId}/edit`}
+                variant="secondary"
+                block
+              >
+                Изменить расход
+              </Button>
+              <Button as="button" variant="danger" block onClick={onOpenDelete}>
+                Удалить расход
+              </Button>
+            </>
           )}
         </section>
 

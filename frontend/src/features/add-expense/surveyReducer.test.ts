@@ -104,6 +104,99 @@ describe("surveyReducer — INITIAL state (EXP-02 pre-selection)", () => {
   });
 });
 
+describe("surveyReducer — hydrate from a recorded expense (UX-04)", () => {
+  /** The Taverna-shaped edit payload: 3 of the 4 roster members took part, 1 of them drank. */
+  function hydrated(): SurveyState {
+    return surveyReducer(rawInit(), {
+      type: "hydrate",
+      members: ROSTER,
+      categoryId: ALCOHOL_CATEGORY.id,
+      categorySupportsAlcohol: true,
+      title: "Ужин в таверне",
+      date: "2026-05-02",
+      total: "186.40",
+      participations: [
+        { person: 11, ate: true, drank: true },
+        { person: 12, ate: true, drank: false },
+        { person: 13, ate: false, drank: true },
+      ],
+      alcoholLines: [{ mode: "by-volume", unitPrice: "18.00", qty: "3.0000" }],
+      payers: [{ memberId: 11, amount: "186.40" }],
+    });
+  }
+
+  it("restores the scalars and the category branch", () => {
+    const s = hydrated();
+    expect(s.categoryId).toBe(ALCOHOL_CATEGORY.id);
+    expect(s.categorySupportsAlcohol).toBe(true);
+    expect(s.title).toBe("Ужин в таверне");
+    expect(s.date).toBe("2026-05-02");
+    expect(s.total).toBe("186.40");
+  });
+
+  it("treats ABSENCE of a participation row as excluded", () => {
+    // This is the whole hazard of hydration: initialSurveyState pre-selects EVERYONE, so seeding
+    // carelessly would quietly add a person who was never on this bill (e.g. someone added to the
+    // trip after it was recorded) and change who owes what on save.
+    const s = hydrated();
+    expect(s.included[11]).toBe(true);
+    expect(s.included[12]).toBe(true);
+    expect(s.included[13]).toBe(true);
+    expect(s.included[14]).toBe(false);
+    expect(s.included[15]).toBe(false);
+    expect(s.included[16]).toBe(false);
+    // ate/drank follow the rows, and an absent person is false on both — never the all-true default.
+    expect(s.ate[13]).toBe(false);
+    expect(s.drank[13]).toBe(true);
+    expect(s.ate[14]).toBe(false);
+    expect(s.drank[14]).toBe(false);
+  });
+
+  it("re-opens the alcohol branch from the stored lines and keeps their numbers verbatim", () => {
+    const s = hydrated();
+    // Stored lines ARE the answer to «есть алкоголь?» — the server only accepts them when the
+    // category supports alcohol.
+    expect(s.alcohol).toBe(true);
+    expect(visibleSteps(s)).toEqual<SurveyStep[]>(["A", "B", "C", "D", "E", "F", "G"]);
+    expect(s.alcoholLines).toHaveLength(1);
+    expect(s.alcoholLines[0].mode).toBe("by-volume");
+    expect(s.alcoholLines[0].unitPrice).toBe("18.00");
+    expect(s.alcoholLines[0].qty).toBe("3.0000");
+    // Line NAMES have no column server-side, so a hydrated line is unnamed. Nothing is lost on
+    // re-save; the price and quantity — the parts that touch the money — round-trip exactly.
+    expect(s.alcoholLines[0].name).toBe("");
+  });
+
+  it("keeps the RECORDED payer amounts safe from the total-mirror", () => {
+    let s = hydrated();
+    expect(s.payers).toEqual([{ memberId: 11, amount: "186.40" }]);
+    // Without payerAmountTouched the first keystroke in the total field would silently overwrite
+    // what was actually paid — the mirror exists for a FRESH form with a seeded "0.00" row.
+    expect(s.payerAmountTouched).toBe(true);
+    s = surveyReducer(s, { type: "setTotal", total: "180.40" });
+    expect(s.payers[0].amount).toBe("186.40");
+  });
+
+  it("falls back to a blank alcohol-line scaffold when the expense had none", () => {
+    const s = surveyReducer(rawInit(), {
+      type: "hydrate",
+      members: ROSTER,
+      categoryId: PLAIN_CATEGORY.id,
+      categorySupportsAlcohol: false,
+      title: "",
+      date: "2026-05-01",
+      total: "23.80",
+      participations: [{ person: 11, ate: true, drank: false }],
+      alcoholLines: [],
+      payers: [{ memberId: 11, amount: "23.80" }],
+    });
+    expect(s.alcohol).toBe(false);
+    // Step F is hidden, but the >=1-line invariant still holds so revealing it is never empty.
+    expect(s.alcoholLines).toHaveLength(1);
+    expect(visibleSteps(s)).toEqual<SurveyStep[]>(["A", "B", "G"]);
+  });
+});
+
 describe("surveyReducer — branch reveal + renumber (NEVER hardcode step 7 = payer)", () => {
   it("an alcohol-capable category + the gate on reveals all 7 steps A..G; payer (G) is step 7", () => {
     let s = init();

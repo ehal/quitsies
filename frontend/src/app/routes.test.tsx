@@ -74,6 +74,27 @@ describe("routes.tsx — 05-12 wiring smoke", () => {
     expect(await screen.findByRole("heading", { name: "Балансы" })).toBeInTheDocument();
   });
 
+  it("mounts the settings screen at /trips/:tripId/settings (UX-05)", async () => {
+    renderAt(`/trips/${greek.TRIP_ID}/settings`);
+
+    expect(
+      await screen.findByRole("heading", { name: "Настройки поездки" }),
+    ).toBeInTheDocument();
+  });
+
+  it("mounts the edit survey at /trips/:tripId/expenses/:expenseId/edit (UX-04)", async () => {
+    renderAt(`/trips/${greek.TRIP_ID}/expenses/${greek.EXPENSE_IDS.taverna}/edit`);
+
+    // The SAME survey component as /expenses/new, in edit mode — the page-head names the mode, and
+    // the recorded bill's title proves it hydrated rather than rendering a blank survey.
+    expect(await screen.findByRole("heading", { name: "Изменить расход" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Название (необязательно)") as HTMLInputElement).value,
+      ).toBe("Ужин в таверне"),
+    );
+  });
+
   it("redirects a non-numeric :tripId to the trip list, not a stuck skeleton (FRESH-FRONTEND-1)", async () => {
     renderAt("/trips/abc/balances");
 

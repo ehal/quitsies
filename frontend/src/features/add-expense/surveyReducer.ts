@@ -127,6 +127,26 @@ export type SurveyAction =
     }
   /** Pick a category: its id and its alcohol flag move together, so they cannot drift. */
   | { type: "setCategory"; categoryId: number; supportsAlcohol: boolean }
+  /**
+   * Seed the WHOLE draft from an expense that already exists (UX-04 — the edit screen).
+   *
+   * Kept inside the reducer rather than built by the caller so the private line-id minter and every
+   * invariant this module owns (>=1 payer row, >=1 alcohol line, the ate/drank cascade) apply to a
+   * hydrated draft exactly as they do to a fresh one.
+   */
+  | {
+      type: "hydrate";
+      members: SurveyMember[];
+      categoryId: number;
+      categorySupportsAlcohol: boolean;
+      title: string;
+      date: string;
+      total: string;
+      /** One row per person who took part; anyone absent is `included: false`. */
+      participations: { person: number; ate: boolean; drank: boolean }[];
+      alcoholLines: { mode: AlcoholMode; unitPrice: string; qty: string }[];
+      payers: PayerRow[];
+    }
   | { type: "setTitle"; title: string }
   | { type: "setDate"; date: string }
   | { type: "setTotal"; total: string }
@@ -228,6 +248,54 @@ export function surveyReducer(state: SurveyState, action: SurveyAction): SurveyS
         categoryId: action.categoryId ?? state.categoryId,
         categorySupportsAlcohol:
           action.categorySupportsAlcohol ?? state.categorySupportsAlcohol,
+      };
+    }
+
+    case "hydrate": {
+      const base = initialSurveyState(action.members);
+
+      // Participation is stored as ONE ROW PER PARTICIPANT, so absence is the signal: a person with
+      // no row did not take part. Rebuilding the three parallel maps from the rows (rather than
+      // starting from initialSurveyState's all-included default and subtracting) means a roster
+      // member added to the trip AFTER this expense was recorded correctly starts excluded.
+      const included: Record<number, boolean> = {};
+      const ate: Record<number, boolean> = {};
+      const drank: Record<number, boolean> = {};
+      for (const m of action.members) {
+        const row = action.participations.find((p) => p.person === m.id);
+        included[m.id] = row !== undefined;
+        ate[m.id] = row?.ate ?? false;
+        drank[m.id] = row?.drank ?? false;
+      }
+
+      // Line NAMES are not persisted server-side (there is no column), so a hydrated line comes back
+      // unnamed. The price and quantity — the only parts that touch the money — round-trip exactly.
+      const lines: AlcoholLine[] = action.alcoholLines.map((l) => ({
+        id: nextLineId(),
+        name: "",
+        mode: l.mode,
+        unitPrice: l.unitPrice,
+        qty: l.qty,
+      }));
+
+      return {
+        ...base,
+        categoryId: action.categoryId,
+        categorySupportsAlcohol: action.categorySupportsAlcohol,
+        title: action.title,
+        date: action.date,
+        total: action.total,
+        included,
+        ate,
+        drank,
+        // Stored alcohol lines ARE the gate: the server only accepts them for a category that
+        // supports alcohol, so their presence is the answer to «есть алкоголь?».
+        alcohol: lines.length > 0,
+        alcoholLines: lines.length > 0 ? lines : base.alcoholLines,
+        payers: action.payers.length > 0 ? action.payers : base.payers,
+        // The amounts are the RECORDED ones, so the total-mirror must never touch them: without
+        // this the first keystroke in the total field silently overwrites what was actually paid.
+        payerAmountTouched: true,
       };
     }
 

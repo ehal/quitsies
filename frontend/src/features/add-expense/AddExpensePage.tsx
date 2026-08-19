@@ -1,9 +1,20 @@
-// AddExpensePage.tsx — the HERO screen: the guided A→H expense-entry survey (route
-// /trips/:tripId/expenses/new, EXP-02). One job: capture ONE shared expense as a branching survey
-// and submit it in a SINGLE POST /api/expenses/. The server computes the split (food/alcohol
-// components, per-person shares, per-payer roll-up, reconciliation) and returns it — the client
-// NEVER derives money. The one exception is the LiveTally echo (the user's own typed payer amounts
-// vs the typed total), the single permitted client arithmetic (CLAUDE.md §5).
+// AddExpensePage.tsx — the HERO screen: the guided A→H expense survey, in BOTH of its modes.
+//
+//   /trips/:tripId/expenses/new        → AddExpensePage   (EXP-02, a single POST /api/expenses/)
+//   /trips/:tripId/expenses/:id/edit   → EditExpensePage  (UX-04, a single PUT  /api/expenses/:id/)
+//
+// ONE component, two modes, deliberately. Until UX-04 there was no edit screen at all: a typo in
+// the total meant deleting the expense and walking the whole seven-step survey again. The obvious
+// shortcut — copying this file — would have forked five hard-won fixes that live in it (the payer
+// mirror, comma decimals, the authoritative category ids, the over-precision guard, the RHF-owned
+// total) and they would have drifted within a week. `expenseId` is the only difference: when it is
+// present the screen hydrates from that expense and PUTs; otherwise it starts blank and POSTs.
+//
+// One job either way: capture ONE shared expense as a branching survey and send it in a SINGLE
+// request. The server computes the split (food/alcohol components, per-person shares, per-payer
+// roll-up, reconciliation) and returns it — the client NEVER derives money. The one exception is
+// the LiveTally echo (the user's own typed payer amounts vs the typed total), the single permitted
+// client arithmetic (CLAUDE.md §5).
 //
 // Architecture (two cooperating state owners, mirroring CreateTripPage):
 //   - useReducer(surveyReducer): the survey draft — branch reveal, visible-step renumber,
@@ -21,14 +32,19 @@
 //      navigate. On error (toUiError): a domain 400 routes to its survey step via domainCodeToStep
 //      (AMBIGUOUS_MULTI_PAYER_NETTING → step G, recoverable, NEVER auto-decompose); a 409 → conflict
 //      banner; 5xx/network → retryable banner (input preserved, key reused on retry); 401/403 handled.
+//
+// Submit (EDIT): no idempotency key — a PUT is a full replace, so a replay converges rather than
+// duplicating; the button stays disabled while pending and nothing auto-retries. The reason is
+// mandatory (the server writes an `action="edit"` audit row and refuses a blank one), so it is
+// captured as the confirm step in EditReasonSheet rather than bolted onto the button.
 
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 
-import { createExpense } from "../../api/expenses";
+import { createExpense, editExpense, getExpense } from "../../api/expenses";
 import { listCategories, selectableCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import type { CategoryT } from "../../api/dto";
@@ -39,6 +55,7 @@ import { formatParts } from "../../lib/money";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import { AppShell, Banner, Button, Field, Input } from "../../components";
+import { EditReasonSheet } from "./EditReasonSheet";
 import type { NavItem } from "../../components";
 import {
   AlcoholLineList,
@@ -63,6 +80,7 @@ import type { AddExpenseFormValues } from "./addExpenseSchema";
 import styles from "./AddExpensePage.module.css";
 
 const SUCCESS_TOAST = "Расход добавлен";
+const EDIT_SUCCESS_TOAST = "Расход изменён";
 /** Brief delay so the «Расход добавлен» toast is visible before the route changes. */
 const TOAST_BEFORE_NAV_MS = 700;
 const TRIPS_ROUTE = "/trips";
@@ -107,11 +125,20 @@ function tripHrefFor(tripId: number) {
   };
 }
 
-export function AddExpensePage() {
+export interface ExpenseSurveyPageProps {
+  /**
+   * When present the screen EDITS that expense (UX-04) instead of creating a new one: it hydrates
+   * the draft from GET /api/expenses/:id/ and submits a full-replace PUT with a required reason.
+   */
+  expenseId?: number;
+}
+
+export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { tripId, trip, persons, currency, minorUnits } = useActiveTrip();
   const { user } = useSession();
+  const isEdit = expenseId !== undefined;
 
   // The participant the signed-in user claimed (MEMBER-02), if any — the default payer. Guided
   // setup creates every Person unlinked, so this is undefined until someone uses «Это я»; the
@@ -151,6 +178,15 @@ export function AddExpensePage() {
     () => selectableCategories(categoriesQuery.data ?? cachedCategories),
     [categoriesQuery.data, cachedCategories],
   );
+  // EDIT: the expense being changed. `enabled` keeps this a no-op in create mode, and the form is
+  // gated on it below — hydrating late would mean showing (and letting the user submit) the
+  // all-included default participant set for a bill that actually excluded someone.
+  const detailQuery = useQuery({
+    queryKey: queryKeys.expense(tripId, expenseId ?? 0),
+    queryFn: () => getExpense(expenseId as number),
+    enabled: isEdit && Number.isFinite(tripId) && Number.isFinite(expenseId),
+  });
+
   const [state, dispatch] = useReducer(surveyReducer, members, (m) => ({
     ...initialSurveyState(m),
     date: today(),
@@ -162,9 +198,10 @@ export function AddExpensePage() {
   const seededRef = useRef(false);
   useEffect(() => {
     if (seededRef.current || members.length === 0) return;
+    if (isEdit) return; // edit seeds from the expense instead — see the hydrate effect below
     seededRef.current = true;
     dispatch({ type: "reseed", members, date: today(), viewerMemberId });
-  }, [members, viewerMemberId]);
+  }, [members, viewerMemberId, isEdit]);
 
   // Select the first category as soon as the list arrives, so the common case stays one tap
   // shorter. Runs once (a ref, not a `categoryId === 0` test) so a refetch mid-entry can never
@@ -172,6 +209,9 @@ export function AddExpensePage() {
   const categorySeededRef = useRef(false);
   useEffect(() => {
     if (categorySeededRef.current || categories.length === 0) return;
+    // EDIT: the expense already HAS a category; picking the first one for the user would silently
+    // re-file the bill under «Еда» the moment the list resolved.
+    if (isEdit) return;
     categorySeededRef.current = true;
     const first = categories[0];
     dispatch({
@@ -179,7 +219,7 @@ export function AddExpensePage() {
       categoryId: first.id,
       supportsAlcohol: first.supports_alcohol,
     });
-  }, [categories]);
+  }, [categories, isEdit]);
 
   // The chosen row — the summary rail renders the trip's OWN name for it, not a translated label.
   const selectedCategory = categories.find((c) => c.id === state.categoryId);
@@ -194,11 +234,51 @@ export function AddExpensePage() {
     register,
     handleSubmit,
     watch,
+    reset,
     formState: { errors },
   } = useForm<AddExpenseFormValues>({
     resolver: zodResolver(addExpenseSchema),
     defaultValues: { date: state.date, total: "" },
   });
+
+  // EDIT: hydrate the whole draft from the recorded expense, ONCE, after BOTH the roster and the
+  // detail have arrived. Both are needed — the participation map is keyed by roster member, so
+  // hydrating against an empty roster would mark everyone excluded.
+  const hydratedRef = useRef(false);
+  const detail = detailQuery.data;
+  useEffect(() => {
+    if (!isEdit || hydratedRef.current || members.length === 0 || !detail) return;
+    hydratedRef.current = true;
+    // The category may since have been REMOVED, so look it up in the FULL list (tombstones
+    // included): the branch must still render the way the bill was actually entered. Whether it is
+    // still a legal choice is a separate question, answered by `categoryChosen`.
+    const recorded = (categoriesQuery.data ?? cachedCategories ?? []).find(
+      (c) => c.id === detail.expense.category,
+    );
+    dispatch({
+      type: "hydrate",
+      members,
+      categoryId: detail.expense.category,
+      categorySupportsAlcohol: recorded?.supports_alcohol ?? detail.alcohol_lines.length > 0,
+      title: detail.expense.title,
+      date: detail.expense.date,
+      total: detail.expense.total,
+      participations: detail.participations.map((p) => ({
+        person: p.person,
+        ate: p.ate,
+        drank: p.drank,
+      })),
+      alcoholLines: detail.alcohol_lines.map((l) => ({
+        mode: l.kind === "volume" ? ("by-volume" as const) : ("by-item" as const),
+        unitPrice: l.unit_price,
+        qty: l.qty,
+      })),
+      payers: detail.payments.map((pay) => ({ memberId: pay.payer, amount: pay.amount })),
+    });
+    // RHF owns date + total (the live tally reads `watch("total")` and submit uses `values.total`),
+    // so they must be seeded there too, not only in the reducer.
+    reset({ date: detail.expense.date, total: detail.expense.total });
+  }, [isEdit, members, detail, categoriesQuery.data, cachedCategories, reset]);
 
   // A STABLE Idempotency-Key per submit ATTEMPT. Minted once on first submit, reused across retries
   // (network blip / 5xx) so the server replays (200) instead of duplicating; reset after success.
@@ -209,6 +289,10 @@ export function AddExpensePage() {
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [showToast, setShowToast] = useState(false);
+  // EDIT: the validated body waiting for its audit reason. Holding it here (rather than
+  // re-deriving on confirm) means the sheet confirms exactly what was validated — the survey
+  // cannot be edited behind the open sheet and change what gets sent.
+  const [pendingEdit, setPendingEdit] = useState<ReturnType<typeof toPayload> | null>(null);
 
   const included = includedMembers(state);
   // FEAT-1: the bill total is owned by RHF (register("total")), NOT the survey reducer, so the live
@@ -234,6 +318,60 @@ export function AddExpensePage() {
     return `${parts.cur}${parts.integer}${parts.fraction}`;
   };
 
+  /**
+   * The failure vocabulary shared by both modes: a domain 400 routes focus back to the survey step
+   * that caused it, a DRF field 400 does the same best-effort, and everything else becomes a
+   * banner. The typed input is never discarded.
+   */
+  function onSurveyError(e: unknown) {
+    const ui = toUiError(e);
+    if (ui.kind === "domain") {
+      // A blank audit reason is refused by the server on an edit. It cannot route to a survey step
+      // (it belongs to the confirm sheet, not the form), so it gets its own banner.
+      if (ui.code === "AUDIT_ACTOR_REASON_REQUIRED") {
+        setBannerError("Нужна причина правки — откройте «Сохранить изменения» и укажите её.");
+        return;
+      }
+      // Otherwise route focus back to its survey step. AMBIGUOUS_MULTI_PAYER_NETTING maps to step G
+      // (payer) — RECOVERABLE, we NEVER auto-decompose the split (rejected v2 anti-feature; the
+      // server is the arbiter).
+      const step = domainCodeToStep(ui.code);
+      if (step) {
+        setStepError({ step, message: ui.detail || stepMessageFor(ui.code) });
+        safeScrollToStep(step);
+      } else {
+        setBannerError(ui.detail || "Не удалось сохранить расход");
+      }
+      return;
+    }
+    if (ui.kind === "fields") {
+      // A DRF field 400 → map each field to its step (best-effort), else a generic banner.
+      for (const [key, msgs] of Object.entries(ui.fields)) {
+        const msg = Array.isArray(msgs) ? msgs.join(" ") : String(msgs);
+        const step = fieldToStep(key);
+        if (step) {
+          setStepError({ step, message: msg });
+          safeScrollToStep(step);
+          return;
+        }
+      }
+      setBannerError("Проверьте введённые данные");
+      return;
+    }
+    if (ui.kind === "conflict") {
+      // Same-key / different-payload (or already-disabled) → a conflict banner, NOT a field error.
+      setConflict(true);
+      return;
+    }
+    if (ui.kind === "forbidden") {
+      setBannerError("У вас нет доступа к этой поездке");
+      return;
+    }
+    // 5xx / network (and the 401 fallback — the axios interceptor handles the real refresh/redirect)
+    // → retryable banner; the typed input is preserved and, on create, the SAME key is reused.
+    setBannerError("Сервер не ответил. Введённое сохранено — попробуйте ещё раз.");
+  }
+
   const mutation = useMutation({
     mutationFn: (body: ReturnType<typeof toPayload>) =>
       createExpense(body, idempotencyKeyRef.current ?? newIdempotencyKey()),
@@ -250,47 +388,35 @@ export function AddExpensePage() {
       setShowToast(true);
       window.setTimeout(() => navigate(`/trips/${tripId}/balances`), TOAST_BEFORE_NAV_MS);
     },
+    onError: onSurveyError,
+  });
+
+  // EDIT: a full-replace PUT. No Idempotency-Key — the request is idempotent by construction
+  // (a replay writes the same end state), so the only guard needed is "do not fire twice at once",
+  // which the disabled button provides. Failure handling is shared with create via `onSurveyError`.
+  const editMutation = useMutation({
+    mutationFn: (args: { body: ReturnType<typeof toPayload>; reason: string }) =>
+      editExpense(expenseId as number, args.body, args.reason),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trip(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId as number) }),
+      ]);
+      setPendingEdit(null);
+      setShowToast(true);
+      window.setTimeout(
+        () => navigate(`/trips/${tripId}/expenses/${expenseId}`),
+        TOAST_BEFORE_NAV_MS,
+      );
+    },
     onError: (e) => {
-      const ui = toUiError(e);
-      if (ui.kind === "domain") {
-        // A domain rejection → route focus back to its survey step. AMBIGUOUS_MULTI_PAYER_NETTING
-        // maps to step G (payer) — RECOVERABLE, we NEVER auto-decompose the split (rejected v2
-        // anti-feature; the server is the arbiter).
-        const step = domainCodeToStep(ui.code);
-        if (step) {
-          setStepError({ step, message: ui.detail || stepMessageFor(ui.code) });
-          safeScrollToStep(step);
-        } else {
-          setBannerError(ui.detail || "Не удалось сохранить расход");
-        }
-        return;
-      }
-      if (ui.kind === "fields") {
-        // A DRF field 400 → map each field to its step (best-effort), else a generic banner.
-        for (const [key, msgs] of Object.entries(ui.fields)) {
-          const msg = Array.isArray(msgs) ? msgs.join(" ") : String(msgs);
-          const step = fieldToStep(key);
-          if (step) {
-            setStepError({ step, message: msg });
-            safeScrollToStep(step);
-            return;
-          }
-        }
-        setBannerError("Проверьте введённые данные");
-        return;
-      }
-      if (ui.kind === "conflict") {
-        // Same-key / different-payload (or already-disabled) → a conflict banner, NOT a field error.
-        setConflict(true);
-        return;
-      }
-      if (ui.kind === "forbidden") {
-        setBannerError("У вас нет доступа к этой поездке");
-        return;
-      }
-      // 5xx / network (and the 401 fallback — the axios interceptor handles the real refresh/redirect)
-      // → retryable banner; the typed input is preserved and the SAME key is reused on retry.
-      setBannerError("Сервер не ответил. Введённое сохранено — попробуйте ещё раз.");
+      // Close the sheet so the offending step is visible: a domain rejection routes focus back to
+      // the step that caused it, and that step is behind the sheet.
+      setPendingEdit(null);
+      onSurveyError(e);
     },
   });
 
@@ -352,15 +478,22 @@ export function AddExpensePage() {
       }
     }
 
-    // Mint the stable per-attempt idempotency key ONCE (reused across retries of this attempt).
-    if (idempotencyKeyRef.current === null) {
-      idempotencyKeyRef.current = newIdempotencyKey();
-    }
-
     // Build the real composite body. The RHF values (date/total) are authoritative for those fields;
     // the reducer owns the category, participations, alcohol and payments. `state.categoryId` is a
     // real fetched id by construction (see `categoryChosen`), so there is nothing to re-resolve.
     const body = toPayload({ ...state, date: values.date, total: values.total }, tripId);
+
+    if (isEdit) {
+      // An edit is accountable: hold the validated body and ask for the reason. Nothing is sent
+      // until the sheet is confirmed, so «Сохранить» here is genuinely reversible.
+      setPendingEdit(body);
+      return;
+    }
+
+    // Mint the stable per-attempt idempotency key ONCE (reused across retries of this attempt).
+    if (idempotencyKeyRef.current === null) {
+      idempotencyKeyRef.current = newIdempotencyKey();
+    }
     mutation.mutate(body);
   }
 
@@ -376,19 +509,67 @@ export function AddExpensePage() {
 
   const sNum = (step: string) => stepNumber(state, step as never);
   const payerErr = stepError?.step === "G" ? stepError.message : null;
+  const saving = mutation.isPending || editMutation.isPending;
+
+  // EDIT: the recorded category may since have been REMOVED. It stays visible in the summary and
+  // the branch still renders as entered, but it is no longer a legal target, so say so plainly
+  // instead of letting the user hit a 400 on submit.
+  const recordedCategoryGone =
+    isEdit && state.categoryId > 0 && !categoryChosen && categoriesQuery.isSuccess;
+
+  // EDIT: hold the form until BOTH the expense and the roster are in. Rendering the survey early
+  // would show `initialSurveyState`'s all-included default — a participant set the user did not
+  // enter, on a screen whose whole job is to preserve what they did.
+  if (isEdit && !hydratedRef.current) {
+    return (
+      <AppShell
+        variant="form-back"
+        active="add"
+        title="Изменить расход"
+        subtitle="Загружаем расход…"
+        tripName={trip?.name}
+        currency={currency || "EUR"}
+        hrefFor={tripHrefFor(tripId)}
+        onBack={() => navigate(-1)}
+        onCancel={() => navigate(`/trips/${tripId}/expenses/${expenseId}`)}
+      >
+        {detailQuery.isError ? (
+          <Banner kind="error" title="Не удалось открыть расход">
+            Возможно, он был удалён. Вернитесь к истории и откройте его заново.
+          </Banner>
+        ) : (
+          <div role="status" aria-live="polite" className="t-caption">
+            Загружаем расход…
+          </div>
+        )}
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell
       variant="form-back"
       active="add"
-      title="Новый расход"
-      subtitle="Запишите расход — доли и кто-кому-должен посчитает сервер"
+      title={isEdit ? "Изменить расход" : "Новый расход"}
+      subtitle={
+        isEdit
+          ? "Поправьте что нужно — доли и кто-кому-должен сервер пересчитает заново"
+          : "Запишите расход — доли и кто-кому-должен посчитает сервер"
+      }
       tripName={trip?.name}
       currency={currency || "EUR"}
       hrefFor={tripHrefFor(tripId)}
       onBack={() => navigate(-1)}
-      onCancel={() => navigate(`/trips/${tripId}/balances`)}
+      onCancel={() =>
+        navigate(isEdit ? `/trips/${tripId}/expenses/${expenseId}` : `/trips/${tripId}/balances`)
+      }
     >
+      {recordedCategoryGone ? (
+        <Banner kind="info" title="Категория этого расхода убрана">
+          Записать расход в неё больше нельзя — выберите другую, прежде чем сохранять.
+        </Banner>
+      ) : null}
+
       <form onSubmit={handleSubmit(submit)} noValidate>
         <div className={`ae-layout ${styles.aeLayout}`}>
           {/* LEFT — the survey column */}
@@ -669,9 +850,9 @@ export function AddExpensePage() {
               variant="primary"
               block
               size="lg"
-              disabled={mutation.isPending || !categoryChosen}
+              disabled={saving || !categoryChosen}
             >
-              {mutation.isPending ? "Сохраняю…" : "Добавить расход"}
+              {submitLabel(isEdit, saving)}
             </Button>
             <p className="hint" style={{ textAlign: "center", marginTop: "var(--sp-1)" }}>
               Клиент не считает деньги — суммы подтверждает сервер
@@ -685,9 +866,9 @@ export function AddExpensePage() {
             type="submit"
             variant="primary"
             block
-            disabled={mutation.isPending || !categoryChosen}
+            disabled={saving || !categoryChosen}
           >
-            {mutation.isPending ? "Сохраняю…" : "Добавить расход"}
+            {submitLabel(isEdit, saving)}
           </Button>
         </div>
       </form>
@@ -695,12 +876,53 @@ export function AddExpensePage() {
       {showToast ? (
         <div className={styles.toastHost}>
           <div className="toast" role="status">
-            {SUCCESS_TOAST}
+            {isEdit ? EDIT_SUCCESS_TOAST : SUCCESS_TOAST}
           </div>
         </div>
       ) : null}
+
+      {/* EDIT: the reason is the confirm step, not a field bolted onto the button — the server
+          writes an audited `edit` row and refuses a blank one. */}
+      <EditReasonSheet
+        open={pendingEdit !== null}
+        saving={editMutation.isPending}
+        error={editMutation.isError ? "Проверьте соединение и попробуйте ещё раз." : null}
+        onClose={() => setPendingEdit(null)}
+        onConfirm={(reason) => {
+          if (pendingEdit) editMutation.mutate({ body: pendingEdit, reason });
+        }}
+      />
     </AppShell>
   );
+}
+
+/** The submit button's label — the same control, named for what it will actually do. */
+function submitLabel(isEdit: boolean, saving: boolean): string {
+  if (saving) return "Сохраняю…";
+  return isEdit ? "Сохранить изменения" : "Добавить расход";
+}
+
+/** `/trips/:tripId/expenses/new` — the create mode (EXP-02). */
+export function AddExpensePage() {
+  return <ExpenseSurveyPage />;
+}
+
+/**
+ * `/trips/:tripId/expenses/:expenseId/edit` — the edit mode (UX-04).
+ *
+ * A non-numeric `:expenseId` yields NaN, which would disable the detail query and leave the screen
+ * on its loading state forever; bounce it to the trip list instead, matching the sibling guards on
+ * ExpenseDetailPage and the trip layout.
+ */
+export function EditExpensePage() {
+  const { tripId, expenseId } = useParams<{ tripId: string; expenseId: string }>();
+  const navigate = useNavigate();
+  const id = Number(expenseId);
+  useEffect(() => {
+    if (!Number.isFinite(id)) navigate(`/trips/${tripId}/history`, { replace: true });
+  }, [id, tripId, navigate]);
+  if (!Number.isFinite(id)) return null;
+  return <ExpenseSurveyPage expenseId={id} />;
 }
 
 /** A human message for a domain code with no server `detail`. */

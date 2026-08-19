@@ -13,6 +13,7 @@
 //        balances                  → BalancesPage         (the trip home)
 //        expenses/new              → AddExpensePage
 //        expenses/:expenseId       → ExpenseDetailPage
+//        expenses/:expenseId/edit  → EditExpensePage      (the same survey, hydrated)
 //        history                   → HistoryPage
 //        reports                   → ReportsPage
 //        settle                    → SettlePage           (Sheet overlaid on balances)
@@ -51,6 +52,10 @@ const BalancesPage = lazy(() =>
 );
 const AddExpensePage = lazy(() =>
   import("../features/add-expense/AddExpensePage").then((m) => ({ default: m.AddExpensePage })),
+);
+// UX-04 — the SAME survey screen in edit mode (one component, two modes; see its header).
+const EditExpensePage = lazy(() =>
+  import("../features/add-expense/AddExpensePage").then((m) => ({ default: m.EditExpensePage })),
 );
 const ExpenseDetailPage = lazy(() =>
   import("../features/expense-detail/ExpenseDetailPage").then((m) => ({ default: m.ExpenseDetailPage })),
@@ -147,6 +152,8 @@ export const routes = [
           { path: "balances", element: <BalancesPage /> },
           { path: "expenses/new", element: <AddExpensePage /> },
           { path: "expenses/:expenseId", element: <ExpenseDetailPage /> },
+          // UX-04: fix a wrong expense in place instead of deleting it and re-entering seven steps.
+          { path: "expenses/:expenseId/edit", element: <EditExpensePage /> },
           { path: "history", element: <HistoryPage /> },
           { path: "reports", element: <ReportsPage /> },
           { path: "settle", element: <SettlePage /> },
