@@ -131,8 +131,15 @@ swap or the build gets OOM-killed.
 model matters far less than the 4 GB. If the plan you wanted is sold out, try another datacenter
 before trying another plan — availability is per-location.
 
-**Arm (Hetzner CAX) is fine, and usually cheaper and more available than the Intel line.**
-Verified 2026-08-20, so this is not an assumption:
+**Arm (Hetzner CAX) is fine when you can get one** — but do not count on that. Observed
+2026-08-20: Hetzner's whole *cost-optimized* line (CX23/33/43/53 **and** CAX11/21/31/41) was sold
+out simultaneously, which is structural rather than bad luck — that line runs on older hardware
+generations, and Hetzner says so on the page: "the number of available servers is limited". The
+*regular-performance* CPX line was fully available at the same moment, at roughly 3x the price.
+Plan for the CPX price and treat a cost-optimized box as a lucky find.
+
+The Arm compatibility itself was verified 2026-08-20, so if you do get a CAX, this is not an
+assumption:
 
 * all seven images the stack pulls publish `linux/arm64` — `python:3.13-slim`, `node:22-slim`,
   `nginx:1.27-alpine`, `postgres:16.15`, `caddy:2-alpine`,
