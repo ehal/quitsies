@@ -9,11 +9,7 @@
   --surface-raised: oklch(100% 0 0); /** ADDED — raised surface (white); used by design-system.css --surface-raised */
   --fg: oklch(23% 0.012 50); /** Primary ink — aligned to CSS (23%, was warmgray.900 22%) */
   --fg-muted: oklch(48% 0.012 56); /** Secondary text — aligned to CSS (48% 0.012 56, was warmgray.600 49% 0.011 56) */
-  /* Captions, metadata, ::placeholder. Measured against both surfaces: 60% gave 3.79 on the app
-     background and 3.95 on a card -- BOTH below the 4.5 WCAG AA floor for text this size, which
-     is felt outdoors on a phone, not just on an audit. 54% gives 4.89 / 5.10 and stays clearly
-     lighter than --fg-muted (48%, 6.30), so the type hierarchy is unchanged. */
-  --fg-subtle: oklch(54% 0.010 60);
+  --fg-subtle: oklch(54% 0.010 60); /** Captions, metadata, ::placeholder. 60% measured 3.79 on the app background and 3.95 on a card — both under the 4.5 WCAG AA floor; 54% gives 4.89/5.10 and stays lighter than fg-muted (48%). */
   --border: oklch(91% 0.006 70); /** Hairline dividers — aligned to CSS (91%, was warmgray.200 90%) */
   --border-strong: oklch(84% 0.008 68); /** Aligned to CSS (84% 0.008 68, was warmgray.300 83%) */
   --accent: oklch(64% 0.170 34); /** Primary actions, active states, brand */
