@@ -119,12 +119,38 @@ the repo, and the `X-Forwarded-Proto` fix that used to break this topology is ap
 
 | Component | Pick | Cost |
 |---|---|---|
-| VPS | Hetzner **CX23** (2 vCPU / 4 GB, Ubuntu 24.04), Falkenstein or Helsinki. Alternatives: netcup VPS 500 G12, Timeweb Cloud Amsterdam (Russian cards), Vultr Warsaw (crypto top-up) | ~€6/mo |
+| VPS | **any 2 vCPU / 4 GB box, Ubuntu 24.04.** Hetzner CAX (Arm) or CX/CPX (x86), Falkenstein or Helsinki. Alternatives: netcup VPS 500 G12, Timeweb Cloud Amsterdam (Russian cards), Vultr Warsaw (crypto top-up) | ~€4–8/mo |
 | Domain | required for HTTPS. Cloudflare Registrar (`.com` ~$10/yr) | ~$10/yr |
+| Object storage | Cloudflare R2 bucket + an API token scoped to it (Object Read & Write) — required by §9 | free tier |
 
-4 GB is the floor, not a luxury: steady state is ~1.0–1.2 GB, but the frontend image builds
+**4 GB is the floor, not a luxury.** Steady state is ~1.0–1.2 GB, but the frontend image builds
 **in the container** (`npm ci` + `vite build`), which peaks at ~0.8–1.5 GB. On a 2 GB box, add
 swap or the build gets OOM-killed.
+
+**Do not pin a SKU.** Hetzner's plan names and per-location availability both change; the exact
+model matters far less than the 4 GB. If the plan you wanted is sold out, try another datacenter
+before trying another plan — availability is per-location.
+
+**Arm (Hetzner CAX) is fine, and usually cheaper and more available than the Intel line.**
+Verified 2026-08-20, so this is not an assumption:
+
+* all seven images the stack pulls publish `linux/arm64` — `python:3.13-slim`, `node:22-slim`,
+  `nginx:1.27-alpine`, `postgres:16.15`, `caddy:2-alpine`,
+  `prodrigestivill/postgres-backup-local:16-alpine`, `offen/docker-volume-backup:v2`;
+* the frontend's native build binaries are in `package-lock.json` for the right libc —
+  `@rolldown/binding-linux-arm64-gnu` and `lightningcss-linux-arm64-gnu` (`node:22-slim` is
+  Debian/glibc, so the `-gnu` variant is the one that matters, not `-musl`);
+* both compiled Python dependencies ship `cp313` `manylinux_2_28_aarch64` wheels
+  (`psycopg-binary`, `Pillow`), so `pip install` does not need a compiler — which is just as well,
+  since the image installs `libpq5` but no build toolchain.
+
+Two consequences if you go Arm:
+
+* **the image must be built ON the server** (which is what §5 does anyway). An image built on an
+  x86 laptop will not run on an Arm box; if you ever need to build elsewhere, it is
+  `docker buildx build --platform linux/arm64`.
+* a missing wheel would fail the build **loudly, in about three minutes**, not silently at
+  runtime — so if something has regressed since the check above, you find out immediately.
 
 > ✅ **Verified locally on 2026-08-19** (Docker Desktop, prod overlay against `localhost`, where
 > Caddy issues an internal-CA certificate instead of going to Let's Encrypt). Both images build;
