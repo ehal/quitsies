@@ -20,7 +20,7 @@ Invariant -> Validation map (RESEARCH "Invariant → Validation Map"):
 * INV-5 pairwise antisymmetry          -> one signed edge per unordered pair; amounts > 0
 * INV-6 determinism                    -> shuffle participants/payments/expenses -> identical output
 * INV-7 recompute == incremental       -> fresh recompute == running incremental fold
-* INV-8 soft-delete neutrality         -> an excluded (omitted) expense contributes exactly 0
+* INV-8 soft-delete neutrality         -> record-then-exclude round-trips to the original ledger
 """
 
 from __future__ import annotations
@@ -407,19 +407,54 @@ def test_inv8_excluded_expense_contributes_zero(
 ) -> None:
     """INV-8: a soft-deleted (omitted-from-the-active-set) expense contributes exactly 0.
 
-    Soft-delete is set-membership: balances over the active set must equal balances over the
-    active set "plus" an entry that the caller excludes (membership change is neutral when the
-    entry is not in the active subset). The engine reads no status flag, so omission IS deletion.
+    Soft-delete is set-membership: the engine reads no status flag, so omission IS deletion, and
+    disabling an expense must return the ledger to EXACTLY the state it had before that expense
+    was recorded.
+
+    The property is stated as a ROUND TRIP — build the ledger with the extra entry, then take it
+    away, and require the result to equal the ledger that never had it. Stating it that way
+    matters: the obvious formulation ("balances over the active set equal balances over the active
+    set with the excluded entry absent") is literally f(x) == f(x), which cannot fail. This test
+    used to be written that way, and a 2026-08-20 review demonstrated the consequence — with the
+    engine deliberately mutated to drop the last ledger entry from every computation, it still
+    passed, while INV-6, INV-7 and the four hand-written CC-25/67/69/71 examples all failed.
     """
     expenses, overlay = ledger
     active = [(e, overlay) for e in expenses]
-    # The "extra" expense is soft-deleted -> the caller does NOT include it in the active set.
-    active_with_excluded = active  # excluded entry simply absent (membership = the active subset)
+    with_extra = [*active, (extra, overlay)]
 
     balances_active, edges_active = compute_balances(active)
-    balances_excluded, edges_excluded = compute_balances(active_with_excluded)
-    assert balances_active == balances_excluded  # the excluded entry changed nothing
-    assert edges_active == edges_excluded
-    # And it really would have changed something had it been active (sanity: it is a real expense).
-    balances_if_active, _ = compute_balances([*active, (extra, overlay)])
-    assert sum(balances_if_active.values()) == 0  # INV-4 still holds in the activated state
+    balances_with, _ = compute_balances(with_extra)
+
+    # THE ROUND TRIP: recording the extra expense and then soft-deleting it (removing it from the
+    # active set) lands exactly where we started — same balances, same edges, to the minor unit.
+    balances_after_delete, edges_after_delete = compute_balances(
+        [entry for entry in with_extra if entry is not with_extra[-1]]
+    )
+    assert balances_after_delete == balances_active
+    assert edges_after_delete == edges_active
+
+    # Conservation holds in the activated state too (INV-4), so the neutrality above is not an
+    # artefact of a ledger that never balanced.
+    assert sum(balances_with.values()) == 0
+
+    # THE ROUND TRIP ALONE IS NOT ENOUGH, and finding that out is the point of mutation-checking a
+    # test rather than trusting it. An engine that silently drops the last ledger entry satisfies
+    # it perfectly — both sides drop their own last element and still agree. So pin the other half
+    # of INV-8: the extra entry contributes EXACTLY its own standalone per-payer balance, computed
+    # by a different function (compute_expense_breakdown), and nothing else. That is what makes a
+    # dropped entry visible, because the expected total then no longer matches.
+    contribution = compute_expense_breakdown(extra, overlay).per_payer_balance
+    expected = dict(balances_active)
+    for payer, amount in contribution:
+        expected[payer] = expected.get(payer, 0) + amount
+    assert {k: v for k, v in balances_with.items() if v != 0} == {
+        k: v for k, v in expected.items() if v != 0
+    }
+
+    # Deliberately NOT asserted: "the activated ledger must DIFFER from the one without it".
+    # Hypothesis refutes it immediately — an expense whose payers are exactly the people it
+    # charges (one person paying for themselves) nets to zero for every payer, so adding it
+    # legitimately changes nothing. Deciding when an entry *should* move a balance means
+    # re-deriving the engine inside its own test, which is how a property becomes circular. The
+    # round trip above is the content; it is what caught the mutation.
