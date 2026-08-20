@@ -233,6 +233,15 @@ the throttle cache is per-process).
 
 ```bash
 cd /opt/tbp
+
+# Preflight. The compose file guards every required variable with `${VAR:?...}`, but that fires
+# only on an EMPTY value -- a template placeholder is not empty. `TBP_DOMAIN=trips.example.com`
+# therefore sails straight through, and Caddy asks Let's Encrypt for a certificate on
+# example.com: 5 failed validations per hostname per hour, and you cannot take them back.
+# No output = nothing left to fill in.
+grep -nE 'example\.com|<accountid>|CHANGE-ME' .env \
+  && echo '^^^ FILL THESE IN FIRST - do not start Caddy on a placeholder domain'
+
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
