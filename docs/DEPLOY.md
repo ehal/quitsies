@@ -195,10 +195,17 @@ systemctl restart ssh
 
 ### 2. DNS
 
-`A` record `trips.yourdomain.com → <IP>`. On Cloudflare keep the record **DNS-only (grey
-cloud)** so Caddy's Let's Encrypt HTTP-01 challenge is not intercepted by the proxy. Let it
-propagate *before* starting Caddy — Let's Encrypt rate-limits 5 failed validations per hostname
-per hour, so a premature first attempt can lock you out for an hour.
+One `A` record per name in the Caddyfile, all pointing at `<IP>`: `app.yourdomain.com`
+(`TBP_DOMAIN`, the only origin the app is ever served from) plus every name in
+`TBP_REDIRECT_FROM` — normally the apex and `www`. Caddy answers the redirects itself, so the
+redirect names never reach Django and must NOT be added to `ALLOWED_HOSTS`.
+
+On Cloudflare keep **every** one of those records **DNS-only (grey cloud)**: an orange-clouded
+record is proxied, and the proxy intercepts Caddy's Let's Encrypt HTTP-01 challenge. Miss one and
+that hostname is the one that fails.
+
+Let them propagate *before* starting Caddy — Let's Encrypt rate-limits 5 failed validations per
+hostname per hour, so a premature first attempt can lock you out for an hour.
 
 ### 3. Ship the code
 
@@ -235,7 +242,7 @@ the throttle cache is per-process).
 cd /opt/tbp
 
 # Preflight. The compose file guards every required variable with `${VAR:?...}`, but that fires
-# only on an EMPTY value -- a template placeholder is not empty. `TBP_DOMAIN=trips.example.com`
+# only on an EMPTY value -- a template placeholder is not empty. `TBP_DOMAIN=app.example.com`
 # therefore sails straight through, and Caddy asks Let's Encrypt for a certificate on
 # example.com: 5 failed validations per hostname per hour, and you cannot take them back.
 # No output = nothing left to fill in.
@@ -255,16 +262,22 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 
 # 2. The probe answers through the whole chain.
-curl -fsS https://trips.yourdomain.com/api/healthz/        # -> {"status":"ok","database":"ok"}
+curl -fsS https://app.yourdomain.com/api/healthz/        # -> {"status":"ok","database":"ok"}
 
 # 3. HTTPS redirect works and does NOT loop (this is the fix that used to be missing).
-curl -sSI http://trips.yourdomain.com/api/healthz/ | head -1     # -> 308 from Caddy
+curl -sSI http://app.yourdomain.com/api/healthz/ | head -1     # -> 308 from Caddy
 curl -sS -o /dev/null -w '%{num_redirects} %{http_code}\n' -L \
-     https://trips.yourdomain.com/api/schema/                    # -> "0 200", never a redirect chain
+     https://app.yourdomain.com/api/schema/                    # -> "0 200", never a redirect chain
 
 # 4. HSTS is actually emitted (it is gated on request.is_secure(), so this proves the
 #    X-Forwarded-Proto chain end to end).
-curl -sSI https://trips.yourdomain.com/api/healthz/ | grep -i strict-transport
+curl -sSI https://app.yourdomain.com/api/healthz/ | grep -i strict-transport
+
+# 5. The front door actually opens: every name in TBP_REDIRECT_FROM must 301 to the app host,
+#    over HTTPS (so each of them got its own certificate) and preserving the path.
+for host in yourdomain.com www.yourdomain.com; do
+  curl -sSI "https://$host/trips" | grep -iE '^(HTTP|location)'   # -> 301 + app.yourdomain.com/trips
+done
 ```
 
 Then register an account in a browser, create a trip, add an expense, and check balances.

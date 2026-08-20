@@ -133,6 +133,10 @@ services:
       # validation attempts (5 failures per hostname per hour).
       TBP_DOMAIN: ${TBP_DOMAIN:?set TBP_DOMAIN in .env (see .env.prod.example)}
       TBP_ACME_EMAIL: ${TBP_ACME_EMAIL:?set TBP_ACME_EMAIL in .env (see .env.prod.example)}
+      # Required, not optional: an EMPTY value expands to an empty site address, which is a
+      # Caddyfile parse error and a crash-loop. If you want no redirect, point it at a name you
+      # own anyway (e.g. www.<domain>).
+      TBP_REDIRECT_FROM: ${TBP_REDIRECT_FROM:?set TBP_REDIRECT_FROM in .env (see .env.prod.example)}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # Certificates + the ACME account key. Persisting these is what stops Caddy re-issuing on
