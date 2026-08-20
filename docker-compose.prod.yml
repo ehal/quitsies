@@ -260,6 +260,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # ALSO wait for `web`, not just the database: `web`'s entrypoint is what runs `migrate`, and
+      # its healthcheck only passes once gunicorn answers -- i.e. after the schema exists. Waiting
+      # on `db` alone raced the first sweep ahead of the migration and produced a
+      # ProgrammingError traceback ("relation expenses_idempotencykey does not exist") on every
+      # single `up`. The `|| true` in the loop below meant it self-healed on the next cycle, so
+      # this cost nothing but a stack trace -- which is the problem: a log that cries wolf at
+      # every boot is a log nobody reads when something real breaks.
+      web:
+        condition: service_healthy
     # Same least-privilege reasoning as `web` above: this container runs one management command
     # on a loop and has no business holding the backup passphrase.
     env_file: !reset []
