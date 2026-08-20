@@ -124,6 +124,11 @@ ALLOWED_RECEIPT_FORMATS = {"JPEG", "PNG", "WEBP"}
 #: not an opaque RequestDataTooBig — T-04-06).
 MAX_RECEIPT_BYTES = 10 * 1024 * 1024
 
+#: Pixel cap for an uploaded receipt — the bound the 10 MB byte cap cannot provide, since image
+#: compression ratios are unbounded. 40 megapixels is ~8000x5000: far beyond any phone photo of a
+#: taverna bill, and ~2 GB short of what Pillow would otherwise happily decode into RAM.
+MAX_RECEIPT_PIXELS = 40_000_000
+
 
 # --------------------------------------------------------------------------- #
 # Scale + ORM->DTO mapping (the SOLE place to_minor / the engine DTOs are used).
@@ -515,6 +520,7 @@ def create_expense(
         participations=participations,
         alcohol=alcohol,
         payments=payments,
+        title=title,
     )
 
     # Fast-path replay: a prior submit with this key (scoped to THIS trip — T-03-08) returns the
@@ -980,7 +986,22 @@ def sanitize_image(uploaded_file):
             RECEIPT_UNSUPPORTED_FORMAT, f"format {im.format} not allowed"
         )
 
-    # 4. Force a full decode (bomb guard) — DecompressionBombError fires here on a huge-pixel image.
+    # 3b. PIXEL cap, from the header, BEFORE any decode. The byte cap in step 1 does not bound
+    #     this at all: a flat-colour PNG compresses by three orders of magnitude, so a 518 KB
+    #     upload can carry ~500 MB of pixels. Relying on Pillow's own bomb guard is not enough
+    #     either — it only RAISES above 2x MAX_IMAGE_PIXELS and merely WARNS between 1x and 2x,
+    #     decoding the whole thing on the way. On the installed Pillow that leaves a ~179
+    #     megapixel window wide open, which is a memory-exhaustion DoS on a €6/mo VPS shared with
+    #     Postgres. Reading ``im.size`` costs nothing: the header is already parsed.
+    width, height = im.size
+    if width * height > MAX_RECEIPT_PIXELS:
+        raise DomainValidationError(
+            RECEIPT_INVALID_IMAGE,
+            f"image is {width}x{height}; receipts are capped at {MAX_RECEIPT_PIXELS} pixels",
+        )
+
+    # 4. Force a full decode — now bounded by the check above; Pillow's own bomb error is kept as
+    #    a backstop for anything that lies about its dimensions in the header.
     try:
         im.load()
     except (OSError, Image.DecompressionBombError) as exc:
@@ -1223,7 +1244,9 @@ def setup_trip(*, actor, name, currency, participants):
 # --------------------------------------------------------------------------- #
 # Idempotency (A4 / Pitfall 7) — replay a duplicate composite POST to the SAME expense.
 # --------------------------------------------------------------------------- #
-def _idempotency_payload_hash(*, category, date, total, participations, alcohol, payments) -> str:
+def _idempotency_payload_hash(
+    *, category, date, total, participations, alcohol, payments, title=""
+) -> str:
     """Stable sha256-hex of the LOGICAL composite payload (G1) — deterministic ordering.
 
     Two requests with the SAME logical content hash IDENTICALLY regardless of dict/list ordering
@@ -1241,6 +1264,12 @@ def _idempotency_payload_hash(*, category, date, total, participations, alcohol,
         "category": category_id,
         "date": str(date),
         "total": str(total),
+        # UX-08's title is persisted, so it is part of the logical request and belongs in the
+        # hash. Left out, a same-key resubmit that corrects only the name matched the stored hash,
+        # replayed the ORIGINAL expense and reported success — and the screen keeps the key alive
+        # across a failed attempt, so that is the normal retry path, not a contrived one. The user
+        # fixes the name, the app says «Расход добавлен», and the name is unchanged.
+        "title": (title or "").strip(),
         "participations": sorted(
             (
                 {
