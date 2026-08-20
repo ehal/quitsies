@@ -446,19 +446,45 @@ $COMPOSE run --rm --entrypoint sh gc -c \
 
 ### Still missing (do these before a trip you actually depend on)
 
-- **Nothing blocking is left in this repo.** What remains cannot be done from a laptop: buy the
-  server and the domain, and run §§1–6. Then §10 once, for real, before you leave.
-- **Untestable here, verify on the box:** ACME issuance against the real domain, the
-  `.webmanifest` MIME type under nginx, PWA install on a phone, and true off-box durability (the
-  R2 upload is proven against a local MinIO, not against Cloudflare).
-- **Raise `SECURE_HSTS_SECONDS`** from 300 to a year *after* §6 passes — not before.
+- **Monitoring is not wired.** `BACKUP_HEARTBEAT_URL`, `BACKUP_ERROR_URL`, `GC_HEARTBEAT_URL` and
+  `SENTRY_DSN` are all empty, so a backup job that quietly stops running is currently
+  undetectable -- which is its normal failure mode, because a job that does not run produces no
+  logs to look wrong. Needs a healthchecks.io account (free, no card).
+- **The R2 token has no client-IP filter.** Adding one (to the server's address) would make a
+  leaked token useless elsewhere. Do it only *after* a heartbeat exists: without one, a filter
+  that breaks takes the backups down silently, which is a worse failure than the one it prevents.
+- **Re-run §10 once there is real data.** It passes today, but against an empty ledger, which
+  exercises the mechanism and not the content. Create a trip, add a few expenses, then run it
+  again -- that is the run that means something.
+- **Raise `SECURE_HSTS_SECONDS`** from 300 to `31536000` after real browser use, then
+  `docker compose ... up -d web`. Not before: a year of `includeSubDomains` on an unverified host
+  cannot be undone from a phone.
 
 ---
 
 ## Status
 
-- **Now:** Option A (ngrok), reserved domain `REDACTED-NGROK-DOMAIN`.
-- **Ready to run:** Option B. Prod overlay, Caddy TLS, `X-Forwarded-Proto` fix, `/api/healthz/`,
-  log capping, healthchecks, **backups + a rehearsed restore, optional Sentry, and the
-  idempotency GC** are all in the repo and exercised locally. What is left is buying the server
-  and the domain.
+**LIVE.** https://REDACTED-PROD-DOMAIN, on a Hetzner CX33 in Helsinki, since 2026-08-20.
+
+All of §6 passes from outside the box: `{"status":"ok","database":"ok"}` through
+Caddy -> nginx -> gunicorn, http -> https as a 308 with no loop, zero redirects on a normal API
+call, HSTS emitted on Django-served paths, and the apex and `www` each 301 into the app host with
+the path preserved. Three Let's Encrypt certificates live in the `caddy_data` volume -- never
+`down -v`, that volume is what stops a re-issue burning the rate limit.
+
+The backup chain is proven end to end against Cloudflare R2, not a stand-in: dump -> tar -> GPG ->
+upload, then pulled back down, refused a wrong passphrase, decrypted with the right one, and the
+dump inside counted 33 tables against 33 in the live database. §10 restores it into a scratch
+database and passes.
+
+Two ordering bugs were found by doing that rather than trusting the logs, both fixed
+(`0861eda`, `0d1015c`): `gc` and `db-backup` each waited only on Postgres being healthy, which
+happens well before `web` has migrated. `gc` merely printed a traceback at every boot;
+`db-backup` silently archived an **empty** database into the daily, weekly and monthly slots at
+once, and said "SQL backup created successfully" while doing it. Both now wait on
+`web: service_healthy`, which answers through gunicorn and therefore means "there is a schema".
+
+**Option A (ngrok)** remains documented above as the laptop-tethered fallback; the reserved
+domain `REDACTED-NGROK-DOMAIN` still works if the VPS ever goes away
+mid-trip. An installed PWA is bound to its install origin, so installing from the tunnel and
+installing from `REDACTED-PROD-DOMAIN` are two different apps -- use the real domain.
