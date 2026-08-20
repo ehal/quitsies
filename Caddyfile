@@ -32,6 +32,8 @@
 #
 # This block is also where a real landing page goes later: replace `redir` with a file_server and
 # the app's address never changes, so nobody has to reinstall anything.
+# TBP_REDIRECT_FROM is a comma-separated list, and the SPACE after each comma is
+# load-bearing: Caddy refuses any site address that contains a comma.
 {$TBP_REDIRECT_FROM} {
 	redir https://{$TBP_DOMAIN}{uri} permanent
 }
