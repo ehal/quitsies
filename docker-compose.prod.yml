@@ -163,6 +163,16 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # ALSO wait for `web`, for the same reason `gc` does -- but the consequence here is much
+      # worse than a stack trace. BACKUP_ON_START below dumps the moment this container starts,
+      # and Postgres reports healthy long before `web`'s entrypoint has run `migrate`. On the
+      # first production boot that produced a 395-byte dump of an EMPTY schema (0 tables against
+      # 33 in the live database) and filed it into the daily, weekly AND monthly retention slots
+      # at once -- so the monthly copy would have held nothing until September, and nobody would
+      # have found out until a restore. `web`'s healthcheck only passes once gunicorn answers,
+      # which is after the migration, so it is an accurate "there is a schema to dump" signal.
+      web:
+        condition: service_healthy
     environment:
       POSTGRES_HOST: db
       POSTGRES_DB: ${POSTGRES_DB:-tbp}
