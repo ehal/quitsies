@@ -81,8 +81,10 @@ describe("TripSettingsPage — participants (UX-05)", () => {
     // «Галя» settles via «Женя» in the Greek fixture — the overlay is the single most confusing
     // part of the model, so the roster spells it out rather than showing a raw field.
     const roster = section("Участники");
-    expect(within(roster).getAllByText("за него платит Женя").length).toBeGreaterThan(0);
-    expect(within(roster).getAllByText("платит сам за себя").length).toBeGreaterThan(0);
+    // Phrased without a gendered pronoun: «за него платит» / «платит сам за себя» were rendered
+    // under women's names too, and the app has no way to know a participant's gender.
+    expect(within(roster).getAllByText("оплата через: Женя").length).toBeGreaterThan(0);
+    expect(within(roster).getAllByText("платит за себя").length).toBeGreaterThan(0);
   });
 
   it("adds a participant mid-trip", async () => {

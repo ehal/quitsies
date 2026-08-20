@@ -296,10 +296,11 @@ function balanceKind(amount: string): "credit" | "debit" | "settled" {
 /** The Russian micro-label paired with the balance kind (text carries direction, never color alone). */
 function balanceLabel(kind: "credit" | "debit" | "settled"): string {
   switch (kind) {
+    // Direction as a VERB, not a gendered pronoun: "ему должны" was rendered under Аня.
     case "credit":
-      return "ему должны";
+      return "получает";
     case "debit":
-      return "он должен";
+      return "отдаёт";
     default:
       return "в нуле";
   }

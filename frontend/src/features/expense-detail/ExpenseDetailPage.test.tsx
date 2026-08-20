@@ -100,8 +100,10 @@ describe("ExpenseDetailPage — full-shape breakdown (HIST-02)", () => {
     expect(rollupText).toMatch(/62/);
     expect(rollupText).toMatch(/124/); // Женя's signed +124.26 balance
 
-    // The reconcile trust line is a STATIC server signal (not a client sum).
-    expect(screen.getByText("Доли и сальдо подтверждены сервером")).toBeInTheDocument();
+    // The reconcile trust line is STATIC (not a client sum). It no longer says "подтверждены
+    // сервером": which process did the arithmetic is an implementation detail the reader of a
+    // dinner bill has no use for.
+    expect(screen.getByText("Доли сходятся с суммой счёта")).toBeInTheDocument();
   });
 
   it("renders who-ate/drank/paid + food/alcohol components when the full-shape breakdown carries them", () => {

@@ -92,17 +92,23 @@ describe("BalancesPage — normal", () => {
     const { container } = renderBalances();
     await screen.findByLabelText(/вам должны 142/);
 
-    // Three directed edges, each with an explicit claim (debtor → creditor) — colorblind-safe text.
-    // Scope to `.edge-card` (the brand subtitle «кто кому должен» also contains the word "должен").
+    // Three directed edges, each stating the direction — colorblind-safe, and readable without
+    // relying on position alone. The claim keeps both names in the NOMINATIVE and puts an arrow
+    // between them, because Russian dative cannot be derived from an arbitrary display name; the
+    // direction is spelled out for assistive tech in the aria-label.
     const edgeCard = container.querySelector(".edge-card") as HTMLElement;
     expect(edgeCard).toBeTruthy();
-    const claims = within(edgeCard).getAllByText(/должен/);
+    const claims = within(edgeCard).getAllByLabelText(/^Должник .+, получатель .+$/);
     expect(claims.length).toBe(3);
 
-    // The first edge (Толя → Женя, €100.00) carries Толя as debtor and Женя as creditor in its claim.
+    // The first edge (Толя → Женя, €100.00) names Толя as debtor and Женя as creditor.
+    // NOTE: this used to assert the substring "Жен" with a comment claiming it matched the dative
+    // «Жене». It never did — the app rendered «должен Женя», and "Жен" matched the nominative just
+    // as happily, so the grammatical bug sat behind a green test.
     const firstClaim = claims[0];
+    expect(firstClaim).toHaveAttribute("aria-label", "Должник Толя, получатель Женя");
     expect(firstClaim).toHaveTextContent("Толя");
-    expect(firstClaim).toHaveTextContent("Жен"); // «Жене» (dative) — substring match
+    expect(firstClaim).toHaveTextContent("Женя");
 
     // Each edge offers «Записать оплату».
     const settleButtons = within(edgeCard).getAllByRole("button", { name: "Записать оплату" });

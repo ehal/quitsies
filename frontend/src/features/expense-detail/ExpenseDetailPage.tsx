@@ -288,7 +288,7 @@ function DetailBody({
         />
 
         {/* the reconcile trust line — a STATIC server-confirmed signal, NOT a client computation */}
-        <Reconcile>Доли и сальдо подтверждены сервером</Reconcile>
+        <Reconcile>Доли сходятся с суммой счёта</Reconcile>
       </div>
 
       {/* ── SIDE COLUMN: actions + receipt ────────────────────────────────── */}

@@ -23,13 +23,20 @@ import type {
 } from "./surveyReducer";
 
 // --------------------------------------------------------------------------- //
-// StepCard — `.step` wrapper + circular `.step-num` badge + `.step-head`.       //
-// `done` paints the badge coral; `hidden` removes the branch; `stepNumber` is   //
-// the RENUMBERED 1-based index (derived by stepNumber(), never hardcoded).       //
+// StepCard — `.step` wrapper + `.step-head`. `done` marks the section complete; //
+// `hidden` removes the branch.                                                  //
+//                                                                               //
+// The step ORDINAL is deliberately not rendered. It used to sit in an absolutely //
+// positioned badge that forced `padding-left: 40px` on the section, which        //
+// indented every CONTROL, not just the heading -- 40px of a 390px phone, enough  //
+// that only two of four person chips fitted per row. And the ordinal was a lie:  //
+// the sections are all on one scrolling page and renumber as you go (picking a   //
+// category without alcohol, or toggling alcohol off, turned "step 7" into        //
+// "step 5"), so it promised a sequence that does not exist. surveyReducer's      //
+// stepNumber()/visibleSteps() remain -- they drive real logic and are tested.    //
 // --------------------------------------------------------------------------- //
 export interface StepCardProps {
   step: string;
-  stepNumber: number;
   question: string;
   hint?: ReactNode;
   done?: boolean;
@@ -37,10 +44,9 @@ export interface StepCardProps {
   children: ReactNode;
 }
 
-export function StepCard({ step, stepNumber, question, hint, done, hidden, children }: StepCardProps) {
+export function StepCard({ step, question, hint, done, hidden, children }: StepCardProps) {
   return (
     <section className={`step${done ? " done" : ""}`} data-step={step} hidden={hidden}>
-      <span className="step-num">{stepNumber}</span>
       <div className="step-head">
         <div className="step-q">{question}</div>
         {hint != null ? <div className="step-hint">{hint}</div> : null}
@@ -115,7 +121,12 @@ export function CategoryGrid({ categories, value, onChange, manageHref }: Catego
         // Was a disabled «Скоро» stub. It is now the real door to the trip's category list, which
         // is the whole point of UX-10 — you notice you need «Паром» while entering the ferry
         // ticket, not later on a settings screen you had no reason to open.
-        <Link className="cat cat-add" to={manageHref}>
+        // Opens in a NEW TAB on purpose. This used to be an in-app navigation, and tapping it
+        // mid-entry threw away the whole half-filled expense -- title, total, participants -- with
+        // no prompt. The survey lives in component state, so leaving the route IS the data loss.
+        // A separate tab keeps the form exactly as it was; the categories query refetches on focus
+        // (see AddExpensePage) so the category you just created is there when you come back.
+        <Link className="cat cat-add" to={manageHref} target="_blank" rel="noopener noreferrer">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true">
             <path d="M12 5v14M5 12h14" />
           </svg>
@@ -178,7 +189,6 @@ const MODE_OPTIONS: { value: AlcoholMode; label: string }[] = [
 export interface AlcoholLineProps {
   line: AlcoholLineModel;
   canRemove: boolean;
-  onName: (value: string) => void;
   onMode: (mode: AlcoholMode) => void;
   onUnitPrice: (value: string) => void;
   onQty: (value: string) => void;
@@ -188,12 +198,15 @@ export interface AlcoholLineProps {
 export function AlcoholLine({
   line,
   canRemove,
-  onName,
   onMode,
   onUnitPrice,
   onQty,
   onRemove,
 }: AlcoholLineProps) {
+  // NOTE: there is no per-line name field on this row. The model has no column for it
+  // (AlcoholLine is kind/unit_price/qty) and the serializer does not accept one, so the input
+  // that used to sit here silently discarded whatever was typed -- worse than not offering it.
+  // `line.name` stays in the reducer, ready for the day the column exists.
   const byVolume = line.mode === "by-volume";
   // Clamp the integer stepper at ≥0; qty is stored as a string (by-item ⇒ integer per CLAUDE.md §8).
   const count = Number.parseInt(line.qty, 10);
@@ -202,14 +215,6 @@ export function AlcoholLine({
   return (
     <div className="liq-line">
       <div className="liq-top">
-        <input
-          className="input sm liq-name"
-          type="text"
-          value={line.name}
-          placeholder="Напр. Ouzo, графин"
-          aria-label="Название позиции"
-          onChange={(e) => onName(e.target.value)}
-        />
         <Segmented options={MODE_OPTIONS} value={line.mode} onChange={onMode} aria-label="Способ" />
         {canRemove ? (
           <button type="button" className="x-btn" aria-label="Удалить позицию" onClick={onRemove}>
@@ -279,7 +284,6 @@ export function AlcoholLine({
 
 export interface AlcoholLineListProps {
   lines: AlcoholLineModel[];
-  onName: (id: string, value: string) => void;
   onMode: (id: string, mode: AlcoholMode) => void;
   onUnitPrice: (id: string, value: string) => void;
   onQty: (id: string, value: string) => void;
@@ -289,7 +293,6 @@ export interface AlcoholLineListProps {
 
 export function AlcoholLineList({
   lines,
-  onName,
   onMode,
   onUnitPrice,
   onQty,
@@ -304,7 +307,6 @@ export function AlcoholLineList({
             key={line.id}
             line={line}
             canRemove={lines.length > 1}
-            onName={(v) => onName(line.id, v)}
             onMode={(m) => onMode(line.id, m)}
             onUnitPrice={(v) => onUnitPrice(line.id, v)}
             onQty={(v) => onQty(line.id, v)}
@@ -344,7 +346,7 @@ export function TrustAnchor({ equation }: TrustAnchorProps) {
       ) : (
         <div className="seal">
           <Icon name="check-circle" size={14} />
-          Еду и алкоголь разложит сервер — клиент суммы не считает
+          Итог по каждому посчитается после сохранения
         </div>
       )}
     </div>

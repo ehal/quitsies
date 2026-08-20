@@ -165,9 +165,15 @@ describe("AddExpensePage — branch reveal + renumber", () => {
     expect(screen.queryByText("Кто пил?")).not.toBeInTheDocument();
     expect(screen.queryByText("Алкогольные позиции")).not.toBeInTheDocument();
 
-    // The payer step «Кто платил?» renumbers to 3 (A=1, B=2, G=3 — never a hardcoded 7).
+    // The payer step survives the branch collapse and is still reachable.
     const payerStep = document.querySelector('[data-step="G"]') as HTMLElement;
-    expect(within(payerStep).getByText("3")).toBeInTheDocument();
+    expect(payerStep).toBeTruthy();
+    expect(within(payerStep).getByText("Кто платил?")).toBeInTheDocument();
+    // The ORDINAL is no longer painted: the badge that carried it forced a 40px left gutter on
+    // every section (indenting the CONTROLS, not just the heading) on a 390px phone, and it
+    // renumbered as branches opened and closed, promising a sequence that does not exist.
+    // stepNumber() itself is untouched and still covered directly in surveyReducer.test.ts.
+    expect(payerStep.querySelector(".step-num")).toBeNull();
   });
 });
 

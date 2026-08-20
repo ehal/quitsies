@@ -164,8 +164,10 @@
   justify-content: center;
   margin-top: var(--sp-6);
 }
+/* -6px, not -10px: the avatars are 38px with a 3px ring, and at -10px that ring landed on the
+   tail of the previous avatar's SECOND initial -- «Бо» rendered as «Бс». Measured, not guessed. */
 :global(.settled-chips) :global(.avatar) {
-  margin-left: -10px;
+  margin-left: -6px;
   box-shadow: 0 0 0 3px var(--surface);
 }
 :global(.settled-chips) :global(.avatar):first-child {

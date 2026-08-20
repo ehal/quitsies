@@ -3,7 +3,8 @@
 //
 //   1. ?tab=cat (RPT-01): the by_category rows render with their SERVER totals; a €0.00 (comped)
 //      category is a calm `.zero` row (settled-grey money), NOT an error / NOT hidden.
-//   2. ?tab=ppl (RPT-02): the 3 PAYER NODES (settled_by===null) list with «Оплатил» from by_payer[].total
+//   2. ?tab=ppl (RPT-02): the 3 PAYER NODES (settled_by===null) list with «Пришлось на него»
+//      (the rolled-up CHARGE) from by_payer[].total
 //      and «Чистый баланс» from the SEPARATE balances query's per_payer[].balance — both server strings,
 //      NEITHER recomputed; non-payer persons fold under their payer via the `.wc-sub` hint.
 //   3. NO client-summed grand total is rendered anywhere (the spec's grand total has no server field;
@@ -151,7 +152,7 @@ describe("ReportsPage — by category (RPT-01)", () => {
 // RPT-02 — by person                                                           //
 // --------------------------------------------------------------------------- //
 describe("ReportsPage — by person (RPT-02)", () => {
-  it("lists the 3 payer nodes with «Оплатил» (by_payer) + «Чистый баланс» (balances.per_payer), non-payers folded", async () => {
+  it("lists the 3 payer nodes with «Пришлось на него» (by_payer) + «Чистый баланс» (balances.per_payer), non-payers folded", async () => {
     const { container } = renderReports("ppl");
 
     // The person panel renders (not the category panel).
@@ -176,9 +177,16 @@ describe("ReportsPage — by person (RPT-02)", () => {
     ) as HTMLElement;
     expect((zhenyaRow.querySelector(".wc-sub") as HTMLElement).textContent).toContain("Галя → Женя");
 
-    // «Оплатил» = the SERVER by_payer total (Женя 210.20 from the fixture), rendered verbatim.
+    // The column header must NOT claim this is out-of-pocket spend. by_payer is the rolled-up
+    // CHARGE — what this payer's group CONSUMED (see expenses/services.py::build_reports). The old
+    // «Оплатил» heading, with the note «сколько плательщик внёс из своего кармана», asserted the
+    // opposite: a payer who fronted €100 for a €38 share was reported as having paid €38.
+    expect(screen.getByRole("columnheader", { name: "Пришлось на него" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Оплатил" })).not.toBeInTheDocument();
+
+    // The value itself is the SERVER by_payer total (Женя 210.20 from the fixture), verbatim.
     const cells = zhenyaRow.querySelectorAll("td.num");
-    expect((cells[0] as HTMLElement).textContent).toContain("210"); // 210.20 paid
+    expect((cells[0] as HTMLElement).textContent).toContain("210");
     expect((cells[0] as HTMLElement).textContent).toContain(".20");
 
     // «Чистый баланс» = the SERVER balances.per_payer balance (Женя +142.50) — NOT the paid amount,
@@ -191,7 +199,7 @@ describe("ReportsPage — by person (RPT-02)", () => {
     expect(netCell.querySelector(".money")?.textContent).toContain("+"); // signed
   });
 
-  it("renders a negative net as a debit (Тимофей −24.50) — the server balance, distinct from «Оплатил»", async () => {
+  it("renders a negative net as a debit (Тимофей −24.50) — the server balance, distinct from the charge", async () => {
     const { container } = renderReports("ppl");
     await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
 
@@ -202,7 +210,7 @@ describe("ReportsPage — by person (RPT-02)", () => {
     ) as HTMLElement;
 
     const cells = timofeyRow.querySelectorAll("td.num");
-    // Оплатил = by_payer 216.20; Чистый баланс = balances −24.50 — two UNRELATED server numbers.
+    // charge = by_payer 216.20; Чистый баланс = balances −24.50 — two UNRELATED server numbers.
     expect((cells[0] as HTMLElement).textContent).toContain("216");
     const netCell = cells[1] as HTMLElement;
     expect(netCell.textContent).toContain("24");

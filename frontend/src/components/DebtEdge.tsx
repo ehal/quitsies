@@ -1,7 +1,7 @@
 // DebtEdge.tsx — the gold-standard directed-debt row. Reproduces the design/balances.html
 // `.edge-row` DOM verbatim (L213-226): `.edge-top` (`.pair`: debtor Avatar → arrow Icon →
 // creditor Avatar.payer) + `.edge-amt` (Money); `.edge-bottom` (`.edge-claim`
-// "<b>{debtor}</b> должен <b>{creditor}</b>" + a secondary "Записать оплату" Button).
+// "<b>{debtor}</b> -> <b>{creditor}</b>" + a secondary "Записать оплату" Button).
 //
 // NOTE on classes: `.edge-row`/`.edge-top`/`.pair`/`.edge-bottom`/`.edge-claim` are the
 // gold-standard edge layout classes from balances.html (the screen-local block that styles
@@ -12,7 +12,11 @@
 // design-system `.edge` family.
 //
 // Direction is colorblind-safe (UI-SPEC §Hard Interaction Contracts): the arrow glyph + the
-// claim text ("должен") + the leading position together encode who-owes-whom — never color.
+// the arrow + the leading position encode who-owes-whom — never color. The visible text keeps
+// both names in the NOMINATIVE because Russian dative cannot be derived from an arbitrary
+// name ("должен Аня" was wrong, and no rule fixes a transliterated one); the direction is
+// spelled out for screen readers in the aria-label instead, where an appositive works:
+// "Должник X, получатель Y".
 // The amount is a server STRING rendered through Money (zero client arithmetic).
 
 import { Avatar } from "./Avatar";
@@ -62,7 +66,7 @@ export function DebtEdge({
           <Avatar name={debtorName} aria-label={debtorName}>
             {debtorInitials}
           </Avatar>
-          <Icon name="arrow" size={18} aria-label={`${debtorName} должен ${creditorName}`} />
+          <Icon name="arrow" size={18} aria-hidden />
           <Avatar payer name={creditorName} aria-label={creditorName}>
             {creditorInitials}
           </Avatar>
@@ -72,8 +76,11 @@ export function DebtEdge({
         </div>
       </div>
       <div className="edge-bottom">
-        <span className="edge-claim">
-          <b>{debtorName}</b> должен <b>{creditorName}</b>
+        <span
+          className="edge-claim"
+          aria-label={`Должник ${debtorName}, получатель ${creditorName}`}
+        >
+          <b>{debtorName}</b> <span aria-hidden="true">&rarr;</span> <b>{creditorName}</b>
         </span>
         {onSettle ? (
           <Button as="button" variant="secondary" size="sm" onClick={onSettle}>

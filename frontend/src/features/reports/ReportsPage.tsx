@@ -2,7 +2,9 @@
 // read-only roll-up of where the trip money went, grouped two ways via a URL-driven tab:
 //   • BY CATEGORY (RPT-01): the server's by_category:[{category,name,total}] as a presentation bar
 //     chart + an amounts table; a €0.00 (comped) category renders as a calm `.zero` row, not an error.
-//   • BY PERSON  (RPT-02): the PAYER NODES (settled_by === null) — «Оплатил» from by_payer[].total and
+//   • BY PERSON  (RPT-02): the PAYER NODES (settled_by === null) — «Пришлось на него» from
+//     by_payer[].total, which is the rolled-up CHARGE (what this payer's group consumed), NOT
+//     out-of-pocket spend -- the old «Оплатил» label asserted the opposite and was wrong; and
 //     «Чистый баланс» joined from the balances query's per_payer[].balance (signed, colorblind-safe).
 //     Non-payer persons fold under their payer via the `.wc-sub` hint; a settled (zero) net = grey.
 //
@@ -342,8 +344,8 @@ function CategoryPanel({
 }
 
 // --------------------------------------------------------------------------- //
-// BY PERSON (RPT-02) — the PAYER NODES (settled_by === null) only. «Оплатил»    //
-// from by_payer[].total; «Чистый баланс» joined from balances.per_payer[].      //
+// BY PERSON (RPT-02) — the PAYER NODES (settled_by === null) only. The charge  //
+// from by_payer[].total; «Чистый баланс» joined from balances.per_payer[].     //
 // balance (server string, signed, colorblind-safe). Non-payers fold under their //
 // payer via the `.wc-sub` hint. A settled (zero) net is grey, not an error.     //
 // --------------------------------------------------------------------------- //
@@ -362,7 +364,7 @@ function PersonPanel({
   currency: string;
   minorUnits: number;
 }) {
-  // Lookup maps: «Оплатил» per payer (by_payer) + «Чистый баланс» per payer (balances.per_payer).
+  // Lookup maps: rolled-up CHARGE per payer (by_payer) + «Чистый баланс» (balances.per_payer).
   const paidByPayer = useMemo(
     () => new Map(reports.by_payer.map((p) => [p.payer, p.total])),
     [reports.by_payer],
@@ -390,14 +392,14 @@ function PersonPanel({
       <section data-panel="ppl" className={styles.panel}>
         <Card flat className={styles.emptyCard}>
           <EmptyState title="Никто пока не платил">
-            Как только появятся траты, увидите, кто сколько внёс и чей баланс в плюсе.
+            Как только появятся траты, увидите, на кого сколько пришлось и чей баланс в плюсе.
           </EmptyState>
         </Card>
       </section>
     );
   }
 
-  // The "Оплатил" bars over the payer nodes (presentation widths from reportScale).
+  // The charge bars over the payer nodes (presentation widths from reportScale).
   // `leadPayerId` is a presentation flag (the top payer's accent) — a size compare, never a sum.
   const leadPayerId = leadKeyByMax(
     payerNodes.map((p) => ({ key: p.id, total: paidByPayer.get(p.id) ?? "0" })),
@@ -418,7 +420,7 @@ function PersonPanel({
     <section data-panel="ppl" className={styles.panel}>
       <Card className={styles.pplCard}>
         <div className="card-head">
-          <h2>Кто сколько внёс</h2>
+          <h2>Кто сколько потратил</h2>
           <span className="ch-meta">
             {payerNodes.length} {pluralPayer(payerNodes.length)}
           </span>
@@ -432,7 +434,7 @@ function PersonPanel({
             <tr>
               <th scope="col">Плательщик</th>
               <th scope="col" className="num">
-                Оплатил
+                Пришлось на него
               </th>
               <th scope="col" className="num">
                 Чистый баланс
@@ -475,8 +477,9 @@ function PersonPanel({
           </tbody>
         </table>
         <p className={styles.pplNote}>
-          «Оплатил» — сколько плательщик внёс из своего кармана. «Чистый баланс» — итог по балансам:
-          плюс — ему должны, минус — должен он.
+          «Пришлось на него» — доля этого плательщика в тратах поездки: его собственная плюс доли
+          тех, за кого он платит. Это НЕ сумма, которую он выложил по счетам. «Чистый баланс» —
+          итог по балансам: плюс — этому участнику должны, минус — должен он.
         </p>
       </Card>
     </section>

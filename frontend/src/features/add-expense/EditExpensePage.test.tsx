@@ -115,7 +115,11 @@ describe("EditExpensePage — hydration (UX-04)", () => {
       .getAllByRole("textbox")
       .map((el) => (el as HTMLInputElement).value);
     expect(values).toContain(line.unit_price);
-    expect(values).toContain(line.qty);
+    // The server sends litres at decimal_places=4 ("2.0000"); the input shows the same NUMBER
+    // without the trailing-zero tail, so the field reads "2" rather than "2.0000".
+    const shownQty = values.find((v) => Number(v) === Number(line.qty));
+    expect(shownQty).toBe("2");
+    expect(values).not.toContain("2.0000");
   });
 
   it("excludes a participant who has no row on the recorded expense", async () => {

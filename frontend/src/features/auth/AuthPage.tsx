@@ -15,7 +15,7 @@
 
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { useLocation, useNavigate, useSearchParams, Link } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
@@ -137,12 +137,6 @@ export function AuthPage() {
               <LoginForm onSuccess={onAuthSuccess} setServerError={setServerError} />
             )}
 
-            {mode === "register" ? (
-              <p className={styles.foot}>
-                Регистрируясь, вы соглашаетесь с <Link to="#">условиями</Link> и{" "}
-                <Link to="#">политикой данных</Link>.
-              </p>
-            ) : null}
           </div>
         </div>
       </section>

@@ -76,7 +76,7 @@ const NETWORK_ERROR = "Сервер не ответил. Попробуйте е
 const DOMAIN_MESSAGES: Record<string, string> = {
   OVERLAY_INVALID:
     "Так платить друг за друга нельзя: цепочки не поддерживаются — тот, кто платит за другого, " +
-    "должен платить сам за себя.",
+    "должен платить за себя.",
   PAYER_HAS_DEPENDENTS:
     "За этим участником закреплены другие — сначала переведите их на себя или на другого " +
     "плательщика.",
@@ -107,9 +107,9 @@ function tripHrefFor(tripId: number) {
 
 /** «Сам за себя» or the payer's name — the overlay as a person reads it. */
 function settlesLabel(person: PersonT, persons: PersonT[]): string {
-  if (person.settled_by === null) return "платит сам за себя";
+  if (person.settled_by === null) return "платит за себя";
   const payer = persons.find((p) => p.id === person.settled_by);
-  return payer ? `за него платит ${payer.display_name}` : "за него платит другой участник";
+  return payer ? `оплата через: ${payer.display_name}` : "оплата через: другой участник";
 }
 
 export function TripSettingsPage() {
@@ -406,7 +406,7 @@ export function TripSettingsPage() {
                       onChange={(e) => setEditingPersonName(e.target.value)}
                     />
                   </Field>
-                  <Field htmlFor={`s-person-payer-${p.id}`} label="Кто за него платит">
+                  <Field htmlFor={`s-person-payer-${p.id}`} label="Оплата через">
                     <Select
                       id={`s-person-payer-${p.id}`}
                       value={p.settled_by === null ? SELF_SETTLED : String(p.settled_by)}
@@ -418,7 +418,7 @@ export function TripSettingsPage() {
                         })
                       }
                     >
-                      <option value={SELF_SETTLED}>сам за себя</option>
+                      <option value={SELF_SETTLED}>платит за себя</option>
                       {payerOptions
                         .filter((o) => o.id !== p.id)
                         .map((o) => (
@@ -494,15 +494,15 @@ export function TripSettingsPage() {
             </Field>
             <Field
               htmlFor="s-new-person-payer"
-              label="Кто за него платит"
-              hint="Если он платит сам — оставьте «сам за себя»."
+              label="Оплата через"
+              hint="Если платит за себя — оставьте «платит за себя»."
             >
               <Select
                 id="s-new-person-payer"
                 value={newPersonPayer}
                 onChange={(e) => setNewPersonPayer(e.target.value)}
               >
-                <option value={SELF_SETTLED}>сам за себя</option>
+                <option value={SELF_SETTLED}>платит за себя</option>
                 {payerOptions.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.display_name}

@@ -23,31 +23,16 @@
 /* numbered survey steps */
 :global(.step) {
   position: relative;
-  padding-left: 40px;
 }
 :global(.step) + :global(.step) {
   margin-top: var(--sp-8);
 }
-:global(.step) > :global(.step-num) {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--fg-muted);
-  background: var(--surface-sunken);
-  border: 1px solid var(--border);
-}
-:global(.step.done) > :global(.step-num) {
+/* The completed-step signal, moved off the horizontal axis: the badge it replaces reserved a
+   40px gutter on every section (see steps.tsx). A trailing check costs no width at all. */
+:global(.step.done) > :global(.step-head) > :global(.step-q)::after {
+  content: " \2713";
   color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-weak);
+  font-weight: 700;
 }
 :global(.step-head) {
   margin-bottom: var(--sp-3);

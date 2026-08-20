@@ -69,7 +69,6 @@ import {
 import {
   includedMembers,
   initialSurveyState,
-  stepNumber,
   surveyReducer,
 } from "./surveyReducer";
 import type { SurveyMember } from "./surveyReducer";
@@ -168,6 +167,10 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
     queryKey: queryKeys.categories(tripId),
     queryFn: () => listCategories(tripId),
     enabled: Number.isFinite(tripId),
+    // The app-wide default is false (main.tsx), deliberately. This ONE query opts back in because
+    // «Своя» opens trip-settings in another tab: coming back to this one is exactly the moment a
+    // newly created category must appear, and it is the only way this list changes under us.
+    refetchOnWindowFocus: true,
   });
   // The setup-seed cache (written by CreateTripPage from the POST /trips/setup/ body) is a warm
   // start for the very first expense of a brand-new trip, before the live query resolves.
@@ -286,7 +289,12 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
         // an untouched edit of any «Поштучно» line could not be saved at all. Trimming an all-zero
         // fraction is a FORMAT fix at the boundary, not money math: the value is unchanged, and
         // the stepper renders a count rather than "3.0000".
-        qty: l.kind === "item" ? l.qty.replace(/\.0+$/, "") : l.qty,
+        // by-item: "3.0000" -> "3" (the stepper renders a count). by-volume: "2.0000" -> "2",
+        // "1.5000" -> "1.5" -- trailing zeros only, so the value is untouched and 1.05 survives.
+        qty:
+          l.kind === "item"
+            ? l.qty.replace(/\.0+$/, "")
+            : l.qty.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, ""),
       })),
       payers: detail.payments.map((pay) => ({ memberId: pay.payer, amount: pay.amount })),
     });
@@ -529,7 +537,6 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
     });
   }
 
-  const sNum = (step: string) => stepNumber(state, step as never);
   const payerErr = stepError?.step === "G" ? stepError.message : null;
   const saving = mutation.isPending || editMutation.isPending;
 
@@ -636,7 +643,6 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
             {/* A — category + date + total */}
             <StepCard
               step="A"
-              stepNumber={sNum("A")}
               question="Что за расход?"
               hint={
                 // The tiles ARE the trip's fetched categories now, so there is a real (brief) window
@@ -701,7 +707,6 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
             {/* B — participants (all pre-selected; toggle off to exclude) */}
             <StepCard
               step="B"
-              stepNumber={sNum("B")}
               question="Кто участвует?"
               hint="Все включены. Снимите того, кого расход не касается — он платит €0."
               done={included.length > 0}
@@ -746,7 +751,6 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
             {state.categorySupportsAlcohol ? (
               <StepCard
                 step="C"
-                stepNumber={sNum("C")}
                 question="Кто ел?"
                 hint="По умолчанию ели все участники."
                 done
@@ -764,7 +768,6 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
             {state.categorySupportsAlcohol ? (
               <StepCard
                 step="D"
-                stepNumber={sNum("D")}
                 question="Алкоголь в счёте?"
                 hint="Делится отдельно — только между пившими."
               >
@@ -799,7 +802,6 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
             {state.categorySupportsAlcohol && state.alcohol ? (
               <StepCard
                 step="E"
-                stepNumber={sNum("E")}
                 question="Кто пил?"
                 hint="Независимо от того, кто ел — отдельный слой."
                 done
@@ -817,14 +819,12 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
             {state.categorySupportsAlcohol && state.alcohol ? (
               <StepCard
                 step="F"
-                stepNumber={sNum("F")}
                 question="Алкогольные позиции"
                 hint="По объёму (цена × литры) или поштучно (цена × количество)."
                 done
               >
                 <AlcoholLineList
                   lines={state.alcoholLines}
-                  onName={(id, value) => dispatch({ type: "setAlcoholLineField", id, field: "name", value })}
                   onMode={(id, mode) => dispatch({ type: "setAlcoholLineMode", id, mode })}
                   onUnitPrice={(id, value) =>
                     dispatch({ type: "setAlcoholLineField", id, field: "unitPrice", value })
@@ -842,7 +842,6 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
             {/* G — кто платил + live tally + payer field-error */}
             <StepCard
               step="G"
-              stepNumber={sNum("G")}
               question="Кто платил?"
               hint="По умолчанию — один плательщик на весь счёт. Можно разбить."
               done={tally.status === "exact"}

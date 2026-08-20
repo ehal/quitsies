@@ -276,7 +276,7 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .btn-danger { background: var(--danger-weak); color: var(--danger); }
 .btn-danger:hover { background: color-mix(in oklab, var(--danger-weak) 84%, var(--danger)); }
 .btn-block { width: 100%; }
-.btn-sm { min-height: 38px; font-size: 14px; padding: 0 var(--sp-3); border-radius: var(--r-sm); }
+.btn-sm { min-height: 44px; font-size: 14px; padding: 0 var(--sp-3); border-radius: var(--r-sm); }
 .btn-lg { min-height: 54px; font-size: 17px; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
 
@@ -359,7 +359,7 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .segmented button {
   appearance: none; border: 0; background: transparent;
   font-family: var(--font-body); font-size: 14px; font-weight: 700; color: var(--fg-muted);
-  padding: 8px 16px; border-radius: 7px; cursor: pointer; min-height: 40px;
+  padding: 8px 16px; border-radius: 7px; cursor: pointer; min-height: 44px;
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 .segmented button.active { background: var(--surface); color: var(--fg); box-shadow: var(--e1); }
