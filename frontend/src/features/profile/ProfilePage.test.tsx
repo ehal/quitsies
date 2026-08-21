@@ -79,7 +79,7 @@ describe("ProfilePage", () => {
     await screen.findAllByText("REDACTED-EMAIL");
     expect(container.querySelector(".avatar.xl img.avatar-photo")).toBeNull();
     // With no name, the account is identified by its e-mail — so that is what the initial is.
-    expect(container.querySelector(".avatar.xl")).toHaveTextContent("zh");
+    expect(container.querySelector(".avatar.xl")).toHaveTextContent("ZH");
   });
 
   // ── the name ────────────────────────────────────────────────────────────── //

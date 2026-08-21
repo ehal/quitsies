@@ -547,7 +547,7 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 /* Ф4 — the account button at the right of the trips-list header. The TARGET is 44px like every
    other control in the bar (the hit-area rule does not bend for a decorative disc); the AVATAR
    inside it is the design's 32px. */
-.acct-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: transparent; border: 0; cursor: pointer; }
+.acct-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: transparent; border: 0; cursor: pointer; text-decoration: none; color: inherit; }
 .acct-btn .avatar { --avatar-size: 32px; --avatar-font: 13px; }
 .acct-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
 svg { stroke-width: 1.75; }

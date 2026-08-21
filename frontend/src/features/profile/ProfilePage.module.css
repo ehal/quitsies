@@ -3,22 +3,19 @@
    control and the avatar itself all come from design-system.css. What is here is the identity
    block (which exists nowhere else) and the upload progress ring. */
 
-/* mobile head; the desktop page-head carries the title at >=1024 */
-.head {
-  margin-bottom: var(--sp-5);
-}
-@media (min-width: 1024px) {
-  .head {
-    display: none;
-  }
-}
-
-/* the whole screen is a narrow column even on desktop — it is a settings list, not a ledger */
-.head,
+/* The whole screen is a narrow column even on desktop — it is a settings list, not a ledger.
+   There is no mobile heading block: the app header already says «Профиль» at <1024, and the
+   AppShell page-head says it at >=1024, so the content column starts at the avatar. */
 .identity,
 .block {
   max-width: 560px;
   margin-inline: auto;
+}
+
+/* The identity block sits directly under the header, so it owns the top gap the dropped heading
+   used to provide. */
+.identity {
+  padding-top: var(--sp-2);
 }
 
 /* ---- identity: 96px avatar + camera badge + name + email ------------------ */

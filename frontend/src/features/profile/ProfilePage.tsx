@@ -174,6 +174,12 @@ export function ProfilePage() {
   const shownPhoto = previewUrl ?? user?.photo_url ?? null;
   const progress = photo.kind === "uploading" ? photo.progress : null;
 
+  // Who this avatar stands for, and what to write in it when there is no photo. A NAME keeps its
+  // own casing («Женя» → «Же»); an E-MAIL is upper-cased, because «de» for demo@… reads as a typo
+  // rather than as initials, and nobody chose that string as their name.
+  const identity = serverName || user?.email || "";
+  const identityInitials = serverName ? undefined : identity.slice(0, 2).toUpperCase();
+
   return (
     <AppShell
       // `rootless`, not `form-back`: the profile sits ABOVE trips, so there is no trip card for
@@ -188,11 +194,15 @@ export function ProfilePage() {
       accountName={serverName || undefined}
       accountEmail={user?.email}
       accountPhotoUrl={user?.photo_url ?? null}
-      accountHref="/profile"
+      // No `accountHref`: the header avatar button is the way IN to this screen, and on the screen
+      // itself it is a button that goes where you already are. The rail chip below it is the same
+      // identity and stays non-interactive here for the same reason.
     >
-      <div className={styles.head}>
-        <h1 className="t-title">Профиль</h1>
-      </div>
+
+      {/* No mobile <h1> here: the header two lines up already says «Профиль», and the same word
+          twice in 40 vertical pixels is a stutter, not a heading. The DESKTOP heading is the
+          AppShell page-head (`title`), which appears only at >=1024 where the header is hidden —
+          so exactly one «Профиль» is on screen at every width. */}
 
       {/* ── identity: the 96px avatar + the camera badge ─────────────────── */}
       <section className={styles.identity}>
@@ -213,10 +223,12 @@ export function ProfilePage() {
           ) : null}
           <Avatar
             size="xl"
-            name={serverName || user?.email || ""}
+            name={identity}
             photoUrl={shownPhoto}
-            aria-label={serverName || user?.email || "Профиль"}
-          />
+            aria-label={identity || "Профиль"}
+          >
+            {identityInitials}
+          </Avatar>
           <button
             type="button"
             className={styles.cameraBadge}

@@ -190,7 +190,7 @@ export function AppShell({
   const accountIdentity = (
     <>
       <Avatar size="sm" payer photoUrl={accountPhotoUrl ?? null} aria-hidden="true">
-        {(accountName ?? "·").slice(0, 1)}
+        {(accountName ?? accountEmail ?? "·").slice(0, 1).toUpperCase()}
       </Avatar>
       <span>
         <span className="nm" style={{ display: "block" }}>

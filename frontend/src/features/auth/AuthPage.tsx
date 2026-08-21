@@ -20,6 +20,8 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { queryKeys } from "../../api/queryKeys";
+
 import { login, register as registerAccount } from "../../api/auth";
 import { isLoginCredentialsError, toUiError } from "../../lib/errors";
 import { Banner, BrandLockup, Button, Field, Input, Segmented } from "../../components";
@@ -87,9 +89,29 @@ export function AuthPage() {
     });
   }
 
-  /** Establish the session: drop stale anonymous cache, then redirect (validated ?next= or /trips). */
+  /**
+   * Establish the session: drop the stale anonymous cache, then redirect (validated ?next= or
+   * /trips).
+   *
+   * NOT `clear()`. It wipes the same data, but it REMOVES every Query object — including the one
+   * `SessionProvider`'s observer is attached to. That provider sits ABOVE the router, so the
+   * navigation on the next line does not re-render it, and its observer stays bound to a Query
+   * that no longer exists while a fresh `['me']` entry is created behind it. From then on the
+   * provider is deaf: `setQueryData(['me'], …)` updates the cache and reaches nobody, so the whole
+   * app keeps showing the identity it had at sign-in.
+   *
+   * Nothing noticed until Ф4, because nothing ever CHANGED the current user mid-session — the
+   * profile screen is the first feature that does, and it spent a while looking like a caching bug
+   * of its own (uploading a photo updated the server and the cache, and the avatar did not move
+   * until a reload).
+   *
+   * So: REMOVE the previous session's data, and RESET `['me']` in place — same wipe, live observer
+   * kept, and the reset refetches the probe so the new identity is loaded before the redirect
+   * rather than after ProtectedRoute mounts and asks again.
+   */
   function onAuthSuccess() {
-    queryClient.clear();
+    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+    void queryClient.resetQueries({ queryKey: queryKeys.me() });
     const next = safeNext(searchParams.get("next"));
     navigate(next ?? "/trips", { replace: true });
   }
