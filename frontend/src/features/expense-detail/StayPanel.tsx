@@ -14,7 +14,7 @@
 
 import type { BookingT, PersonT } from "../../api/dto";
 import { Button, Icon, Money } from "../../components";
-import { formatDayCompact } from "../../lib/dates";
+import { formatDayCompact, localDayOf } from "../../lib/dates";
 import { listingHref, listingLabel, mapsHref } from "../../lib/places";
 
 export interface StayPanelProps {
@@ -87,7 +87,10 @@ export function StayPanel({
             {holder ? <span className="stay-holder"> · у {holder.display_name}</span> : null}
           </span>
           {deposit.returned_at ? (
-            <span className="stay-note">вернули {formatDayCompact(deposit.returned_at)}</span>
+            <span className="stay-note">
+              {/* An INSTANT, not a calendar day — see localDayOf. */}
+              вернули {formatDayCompact(localDayOf(deposit.returned_at))}
+            </span>
           ) : (
             <>
               <span className="stay-note">не делится · вернут при выезде</span>

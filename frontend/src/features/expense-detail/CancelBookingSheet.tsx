@@ -20,7 +20,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { cancelBooking } from "../../api/expenses";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
-import { Banner, Button, Field, Input, Segmented, Sheet } from "../../components";
+import { Banner, Button, Field, Input, Money, Segmented, Sheet } from "../../components";
 import type { BookingOutcomeT } from "../../api/dto";
 
 export interface CancelBookingSheetProps {
@@ -29,8 +29,15 @@ export interface CancelBookingSheetProps {
   tripId: number;
   /** The bill's name, for the sheet's subtitle. */
   title: string;
-  /** What has been paid so far, as a preformatted display string (money never re-derived here). */
-  paidLabel: string;
+  /**
+   * What has been paid so far — the SERVER string, rendered through <Money> like every other
+   * amount in the app. It used to be a "preformatted label" and the caller handed it the raw
+   * value, so the one sentence that tells you how much money this decision is about read «внесено
+   * 50.00» — no symbol, no grouping, the wire format leaking onto the screen.
+   */
+  paid: string;
+  currency: string;
+  minorUnits: number;
   onClose: () => void;
   onCancelled?: (outcome: BookingOutcomeT) => void;
 }
@@ -45,7 +52,9 @@ export function CancelBookingSheet({
   expenseId,
   tripId,
   title,
-  paidLabel,
+  paid,
+  currency,
+  minorUnits,
   onClose,
   onCancelled,
 }: CancelBookingSheetProps) {
@@ -114,7 +123,9 @@ export function CancelBookingSheet({
             Отменить бронь?
           </h2>
           <p className="t-caption" style={{ marginTop: "var(--sp-2)" }}>
-            «{title}» · внесено {paidLabel}. Что стало с предоплатой?
+            «{title}» · внесено{" "}
+            <Money value={paid} currency={currency} minorUnits={minorUnits} />. Что стало с
+            предоплатой?
           </p>
         </div>
 

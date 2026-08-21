@@ -23,9 +23,9 @@ import { useNavigate, useParams } from "react-router-dom";
 import { getExpense, restoreExpense, returnDeposit } from "../../api/expenses";
 import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
-import { formatDayCompact } from "../../lib/dates";
+import { formatDayCompact, formatDayNumeric } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
-import { participantsWord, peopleWord } from "../../lib/plural";
+import { participantsWord, peopleWord, pluralRu } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
@@ -405,7 +405,10 @@ function DetailBody({
               <span className="head-meta">
                 {[
                   expense.title.trim() ? categoryName : null,
-                  formatDayCompact(expense.date),
+                  // Ф6 — a STAY is located by its dates, not by the day it was booked: «20.08 →
+                  // 26.08 · 6 ночей» is what tells you which nights this is. Every other expense
+                  // keeps saying when it happened.
+                  stayMeta(booking) ?? formatDayCompact(expense.date),
                   paidBy,
                 ]
                   .filter(Boolean)
@@ -537,7 +540,9 @@ function DetailBody({
             expenseId={expenseId}
             tripId={tripId}
             title={expense.title.trim() || categoryName}
-            paidLabel={booking.paid}
+            paid={booking.paid}
+            currency={currency}
+            minorUnits={minorUnits}
             onClose={onCloseCancel}
             onCancelled={onCancelled}
           />
@@ -545,6 +550,25 @@ function DetailBody({
       ) : null}
     </div>
   );
+}
+
+/**
+ * «20.08 → 26.08 · 6 ночей» — the stay's own dates, or null for anything that is not one.
+ *
+ * The nights count is the SERVER's (`booking.nights`); this only formats. Both dates are plain
+ * calendar days, and a range wants the bare numeric form — see `formatDayNumeric`.
+ */
+function stayMeta(booking: ExpenseDetailT["booking"]): string | null {
+  if (!booking?.check_in || !booking.check_out) return null;
+  const span = `${formatDayNumeric(booking.check_in)} → ${formatDayNumeric(booking.check_out)}`;
+  return booking.nights === null
+    ? span
+    : `${span} · ${booking.nights} ${nightsWord(booking.nights)}`;
+}
+
+/** «6 ночей» / «1 ночь» / «2 ночи». */
+function nightsWord(n: number): string {
+  return pluralRu(n, "ночь", "ночи", "ночей");
 }
 
 /**

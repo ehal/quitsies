@@ -343,3 +343,20 @@
   flex: 1;
   min-width: 120px;
 }
+
+/* ── money inside a filled button ──────────────────────────────────────────
+   `.money .cur` and `.money .minor` are deliberately --fg-subtle: on a page background the
+   currency symbol and the cents should sit behind the digits. Inside a FILLED button that same
+   grey lands on coral (or on danger red) at a contrast the two glyphs naming the currency cannot
+   afford, so within a button every part of the amount takes the button's own text colour.
+
+   Scoped to `.btn-primary`/`.btn-danger` — the amounts on secondary and ghost buttons sit on the
+   normal surface and keep the intended subordination. */
+.btn-primary .money,
+.btn-primary .money .cur,
+.btn-primary .money .minor,
+.btn-danger .money,
+.btn-danger .money .cur,
+.btn-danger .money .minor {
+  color: inherit;
+}

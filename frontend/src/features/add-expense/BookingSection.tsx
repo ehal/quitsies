@@ -21,6 +21,7 @@
 // submit and re-read from it afterwards.
 
 import { Button, Field, Input, Select } from "../../components";
+import { formatDayCompact } from "../../lib/dates";
 import { formatParts } from "../../lib/money";
 import { naCollective } from "../../lib/plural";
 import { mapsHref } from "../../lib/places";
@@ -363,7 +364,9 @@ export function BookingSection({
             ) : hints.fullMinor > 0 && hints.paidMinor > 0 ? (
               <p className="booking-hint">
                 остаток {fmtMinor(hints.remainingMinor, currency, minorUnits)}
-                {draft.dueDate ? ` — до ${draft.dueDate}` : ""} · внести сможет любой участник
+                {/* Spoken, not the wire format: «до 20 августа, чт», never «до 2026-08-20». */}
+                {draft.dueDate ? ` — до ${formatDayCompact(draft.dueDate)}` : ""} · внести сможет
+                любой участник
               </p>
             ) : null}
           </>
