@@ -111,8 +111,13 @@ class PersonSerializer(serializers.ModelSerializer):
         # (you consent by accepting) — both of which attach the REQUESTING user and nobody else.
         read_only_fields = ["id", "trip", "user", "status", "photo_url"]
 
-    def get_photo_url(self, obj):
-        """The linked account's auth-gated photo URL, or ``None`` (no account / no photo)."""
+    def get_photo_url(self, obj) -> str | None:
+        """The linked account's auth-gated photo URL, or ``None`` (no account / no photo).
+
+        Annotated for the same reason as its twin on ``UserDetailsSerializer``: the schema is the
+        contract three surfaces read, and an unhinted method field is documented as a plain
+        non-nullable string.
+        """
         return photo_url_for(obj.user) if obj.user_id else None
 
     def validate_display_name(self, value):

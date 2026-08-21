@@ -25,6 +25,7 @@ from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -141,6 +142,10 @@ class UserPhotoView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    # An APIView streaming bytes has no serializer to guess, so drf-spectacular would drop the
+    # route from the schema entirely (as it still does for ReceiptDetailView). Declaring the
+    # response keeps it in the contract the bot and the mobile app read.
+    @extend_schema(responses={(200, "image/jpeg"): OpenApiTypes.BINARY})
     def get(self, request, pk):
         """Stream the stored JPEG. Not-yours-and-not-a-trip-mate, or no photo -> 404."""
         owner = get_object_or_404(

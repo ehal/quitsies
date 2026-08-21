@@ -107,8 +107,13 @@ class UserDetailsSerializer(serializers.ModelSerializer):
         fields = ["id", "email", "display_name", "photo_url"]
         read_only_fields = ["id", "email", "photo_url"]
 
-    def get_photo_url(self, obj):
-        """The auth-gated ``/api/users/<id>/photo/?v=…`` URL, or ``None``."""
+    def get_photo_url(self, obj) -> str | None:
+        """The auth-gated ``/api/users/<id>/photo/?v=…`` URL, or ``None``.
+
+        The return annotation is load-bearing for the SCHEMA, not for Python: drf-spectacular
+        reads it to type the field, and without one it silently defaults to a non-nullable
+        ``string`` — which would tell the bot and the mobile app that every account has a photo.
+        """
         return photo_url_for(obj)
 
     def validate_display_name(self, value):
