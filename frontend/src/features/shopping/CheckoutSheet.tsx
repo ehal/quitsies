@@ -60,6 +60,10 @@ export function CheckoutSheet({
   const [drinkers, setDrinkers] = useState<number[]>([]);
   const [dropped, setDropped] = useState<number[]>([]);
   const [itemsOpen, setItemsOpen] = useState(false);
+  // Whether the alcohol block is showing when the basket flagged nothing. Without this the block
+  // was gated on `alcoholTotal` being non-empty AND was the only place to type it — a receipt with
+  // wine that nobody flagged on the list could not record its alcohol at all.
+  const [alcoholOpen, setAlcoholOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A 409 means someone at the same till pressed the button first. The expense id is NOT read off
   // our stale copy of the list (it is still null there) — the list query is re-read instead, and
@@ -76,6 +80,7 @@ export function CheckoutSheet({
     setDrinkers([]);
     setDropped([]);
     setItemsOpen(false);
+    setAlcoholOpen(false);
     setError(null);
     setConflict(false);
     // «сумма чека (decimal, в фокусе)». NOT the `autoFocus` attribute: Sheet moves focus to the
@@ -112,6 +117,7 @@ export function CheckoutSheet({
         item_ids: bought.map((item) => item.id),
         alcohol_total: (alcoholMinor ?? 0) > 0 ? dot(alcoholTotal) : null,
         alcohol_persons: (alcoholMinor ?? 0) > 0 ? drinkers : [],
+        date: localDay(),
       }),
     onSuccess: async (result) => {
       await Promise.all([
@@ -152,6 +158,7 @@ export function CheckoutSheet({
   // other amount in the app rather than being pasted into a template with a hand-typed € — the
   // currency symbol is the trip's, and Intl is what knows how to spell it.
   const showAlcoholInSub = (alcoholMinor ?? 0) > 0 && drinkers.length > 0;
+  const showAlcohol = alcoholRows.length > 0 || alcoholOpen || alcoholTotal.trim() !== "";
 
   return (
     <Sheet open={open} onClose={onClose} aria-label="Мы на кассе">
@@ -255,7 +262,10 @@ export function CheckoutSheet({
         </div>
 
         {/* ── 3. the alcohol slice ─────────────────────────────────────────── */}
-        {alcoholRows.length > 0 || alcoholTotal.trim() !== "" ? (
+        {/* Shown when the basket flagged something, when a sum has been typed (so dropping the last
+            flagged row at the till cannot HIDE a value that would still be sent), or when the
+            person asked for it with the control below. */}
+        {showAlcohol ? (
           <div className="card card-pad checkout-alcohol">
             <div className="section-label">
               <h3 className="t-heading">Алкоголь из чека</h3>
@@ -329,7 +339,13 @@ export function CheckoutSheet({
               </span>
             ) : null}
           </div>
-        ) : null}
+        ) : (
+          // Nothing in the basket is flagged — the usual grocery run. One quiet way in for the
+          // receipt that had wine on it anyway, rather than a block on every checkout.
+          <Button variant="ghost" onClick={() => setAlcoholOpen(true)}>
+            В чеке был алкоголь
+          </Button>
+        )}
 
         {/* ── 4. who paid ─────────────────────────────────────────────────── */}
         <div className="card card-pad checkout-payer">
@@ -416,7 +432,23 @@ function walletOf(personId: number, persons: PersonT[]): string {
   return wallet?.display_name ?? person?.display_name ?? "";
 }
 
-/** «22.08» — the date the carry-over list will be named after (the server uses its own today). */
+/**
+ * The shopper's own calendar day, as YYYY-MM-DD.
+ *
+ * NOT the server's. `timezone.localdate()` on a UTC server files a receipt bought at 01:50 in
+ * Athens under YESTERDAY — the card then reads «Вчера» next to a bill somebody is still
+ * holding. The add-expense form has always sent the client's date for exactly this reason; the
+ * checkout now matches it. Built from the LOCAL parts rather than `toISOString()`, which converts
+ * to UTC and reintroduces the bug it is here to avoid.
+ */
+export function localDay(now: Date = new Date()): string {
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const dd = String(now.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/** «22.08» — the date the carry-over list will be named after, in the shopper's day. */
 function todayShort(now: Date = new Date()): string {
   const dd = String(now.getDate()).padStart(2, "0");
   const mm = String(now.getMonth() + 1).padStart(2, "0");

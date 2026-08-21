@@ -21,6 +21,7 @@ import { SessionProvider } from "../../app/SessionProvider";
 import { ActiveTripProvider } from "../../app/ActiveTripProvider";
 import { forgetListCache } from "../../api/shopping";
 import { ShoppingListPage, MOVE_DELAY_MS } from "./ShoppingListPage";
+import { localDay } from "./CheckoutSheet";
 
 const LIST_ID = greek.SHOPPING_LIST_IDS.supermarket;
 
@@ -433,6 +434,38 @@ describe("ShoppingListPage — checkout", () => {
     expect(screen.queryByText(/Вино розовое — помечен/)).toBeNull();
   });
 
+  it("lets a receipt record alcohol even when nothing on the list was flagged", async () => {
+    // This basket has no flagged row, so the block is not shown by default — and it used to be the
+    // ONLY place to type the sum, which made a bottle nobody flagged unrecordable.
+    server.use(
+      http.get("*/api/shopping/lists/:id/", () =>
+        HttpResponse.json({
+          ...greek.supermarketDetail,
+          items: greek.supermarketItems.map((row) => ({ ...row, is_alcohol: false })),
+        }),
+      ),
+    );
+    const user = await openCheckout();
+    expect(screen.queryByLabelText("Сумма алкоголя")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "В чеке был алкоголь" }));
+    await user.type(screen.getByLabelText("Сумма алкоголя"), "9.60");
+    expect(await screen.findByText("Укажите, на кого покупался алкоголь")).toBeInTheDocument();
+  });
+
+  it("keeps a typed alcohol sum visible after its last flagged row is dropped at the till", async () => {
+    const user = await openCheckout();
+    await user.type(screen.getByLabelText("Сумма алкоголя"), "9.60");
+
+    // Drop «Пиво» — the only flagged row in the basket.
+    await user.click(screen.getByRole("button", { name: /Купленное/ }));
+    const sheet = screen.getByRole("dialog", { name: "Мы на кассе" });
+    await user.click(within(sheet).getByRole("checkbox", { name: /Пиво/ }));
+
+    // The block must not vanish with a value in it that would still be sent.
+    expect(screen.getByLabelText("Сумма алкоголя")).toHaveValue("9.60");
+  });
+
   it("refuses an alcohol sum bigger than the receipt", async () => {
     const user = await openCheckout();
     await user.type(screen.getByLabelText("Сумма по чеку"), "10.00");
@@ -507,12 +540,32 @@ describe("ShoppingListPage — checkout", () => {
   });
 
   it("creates the expense and opens its card", async () => {
+    let sent: Record<string, unknown> | null = null;
+    server.use(
+      http.post("*/api/shopping/lists/:id/checkout/", async ({ request }) => {
+        sent = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          {
+            expense: greek.tavernaDetail,
+            list: { ...greek.supermarketDetail, state: "archived", expense: greek.EXPENSE_IDS.taverna },
+            new_list: null,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
     const user = await openCheckout();
     await user.type(screen.getByLabelText("Сумма по чеку"), "64.30");
     await user.click(payers().getByRole("switch", { name: "Вика" }));
     await user.click(screen.getByRole("button", { name: /Создать расход/ }));
 
     expect(await screen.findByText("карточка расхода")).toBeInTheDocument();
+    // The SHOPPER's calendar day. A server in UTC would file a receipt bought late in the evening
+    // in Athens under yesterday, and the card would say «Вчера» next to a bill still in your hand.
+    expect(sent!.date).toBe(localDay());
+    expect(sent!.total).toBe("64.30");
+    expect(sent!.alcohol_total).toBeNull();
   });
 
   it("a list someone else already checked out is a conflict, not a second expense", async () => {
