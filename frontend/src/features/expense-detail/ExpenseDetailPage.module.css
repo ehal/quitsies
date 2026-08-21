@@ -81,12 +81,14 @@
   font-size: 40px;
 }
 
-/* SharesTable's root. It carries no spacing of its own — the two sections inside space
-   themselves via .sec-head's margins — but it is a real element in the column flow, so it is
-   declared rather than left as a class name with no rule behind it. */
+/* SharesTable's root. It owns the space between its two sections, and that space is NOT free:
+   `.sec-head:first-child` cancels the heading's own top margin (it is always the first child of
+   its section), so without a gap here «Между плательщиками» sits flush against the equation pill
+   that closes the section above it. */
 :global(.shares-math) {
   display: flex;
   flex-direction: column;
+  gap: var(--sp-6);
 }
 
 /* ── «Как разделили»: the story, then the per-person list, in one card ───── */

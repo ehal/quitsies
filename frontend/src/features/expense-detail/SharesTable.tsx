@@ -20,6 +20,8 @@
 // Graceful degradation: a MONEY section whose rows are absent renders a skeleton placeholder for
 // that section — never a fabricated value.
 
+import type { ReactNode } from "react";
+
 import { Avatar, AvatarPair, Money, Skeleton } from "../../components";
 import { peopleWord } from "../../lib/plural";
 import type { BreakdownT, PersonT } from "../../api/dto";
@@ -265,30 +267,30 @@ export function SharesTable({ breakdown, total, persons, currency, minorUnits }:
                   <AvatarPair payerName={name} dependentNames={deps} size="sm" />
                   <span className="ru-main">
                     <span className="ru-name">{pairName(name, deps)}</span>
+                    {/* ONE rule for both halves: a clause appears when the server gave us the
+                        figure behind it, and is silent otherwise. Nothing is asserted from an
+                        absence — «ничего не досталось» read as a fact about the trip when it was
+                        really a fact about the payload, and it described "consumed nothing" one
+                        way here and as «доля €0.00» on the wallet next to it. */}
                     <span className="ru-sub">
-                      {/* Each clause appears only when the server gave us the figure behind it —
-                          an absent charge is «this wallet consumed nothing on this bill», which
-                          is not the same as a €0.00 the server actually sent. */}
-                      {charge !== undefined ? (
-                        <>
-                          доля <Money value={charge} currency={currency} minorUnits={minorUnits} />
-                        </>
-                      ) : (
-                        "ничего не досталось"
-                      )}
-                      {paidKnown ? (
-                        <>
-                          {" · "}
-                          {fronted && !isZeroAmount(fronted) ? (
-                            <>
+                      {joinClauses([
+                        charge !== undefined ? (
+                          <span key="charge">
+                            доля{" "}
+                            <Money value={charge} currency={currency} minorUnits={minorUnits} />
+                          </span>
+                        ) : null,
+                        paidKnown ? (
+                          fronted && !isZeroAmount(fronted) ? (
+                            <span key="paid">
                               заплатил{" "}
                               <Money value={fronted} currency={currency} minorUnits={minorUnits} />
-                            </>
+                            </span>
                           ) : (
-                            "не платил"
-                          )}
-                        </>
-                      ) : null}
+                            <span key="paid">не платил</span>
+                          )
+                        ) : null,
+                      ])}
                     </span>
                   </span>
                   {balance ? (
@@ -314,6 +316,22 @@ export function SharesTable({ breakdown, total, persons, currency, minorUnits }:
         )}
       </section>
     </div>
+  );
+}
+
+/** Join the clauses that survived into one « · »-separated line, with no leading or trailing
+ *  separator when only one of them is there. */
+function joinClauses(clauses: (ReactNode | null)[]): ReactNode[] {
+  const present = clauses.filter((c): c is ReactNode => c !== null);
+  return present.flatMap((clause, i) =>
+    i === 0
+      ? [clause]
+      : [
+          <span key={`sep-${i}`} aria-hidden="true">
+            {" · "}
+          </span>,
+          clause,
+        ],
   );
 }
 

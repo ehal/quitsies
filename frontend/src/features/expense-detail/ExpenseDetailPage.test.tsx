@@ -585,8 +585,9 @@ describe("ExpenseDetailPage — a wallet the server said nothing about", () => {
     expect(rows).toHaveLength(2);
     const zhenya = rows.find((r) => r.textContent?.includes("Женя и Галя")) as HTMLElement;
     const text = (zhenya.textContent ?? "").replace(/\s+/g, " ");
-    // No charge to report, but the payment and the credit are both there.
-    expect(text).toContain("ничего не досталось");
+    // No charge to report, so the clause is silent rather than asserting something about the
+    // trip that is really a fact about the payload — but the payment and the credit are there.
+    expect(text).not.toContain("доля");
     expect(text).toContain("заплатил");
     expect(text).toContain("получает");
   });
