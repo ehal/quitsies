@@ -31,7 +31,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { getBalances, getReports } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
-import { billsWord, participantsWord } from "../../lib/plural";
+import { billsWord, participantsWord, peopleWord } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
@@ -195,6 +195,29 @@ export function ReportsPage() {
       hrefFor={hrefFor}
       settingsHref={`/trips/${tripId}/settings`}
     >
+      {/* The net position is a SEPARATE request. When it fails the spend figures still render, so
+          the «По людям» rows quietly showed «—» in the Итог column as if the trip were simply
+          unresolved — a missing net paired with a real spend figure reads as a fact, not a gap.
+          Say it, and offer the retry; the same rule History applies to its settlements feed. */}
+      {state !== "loading" && state !== "error" && balancesQuery.isError ? (
+        <Banner
+          kind="error"
+          title="Итог не загрузился"
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => balancesQuery.refetch()}
+              disabled={balancesQuery.isFetching}
+            >
+              {balancesQuery.isFetching ? "Обновляю…" : "Повторить"}
+            </Button>
+          }
+        >
+          Показано только то, кто сколько потратил. Кто в плюсе, а кто в минусе — пока неизвестно.
+        </Banner>
+      ) : null}
+
       {state === "loading" ? (
         showSkeleton ? (
           <ReportsSkeleton />
@@ -520,11 +543,18 @@ function PersonPanel({
   );
 }
 
-/** «Женя и Галя» — the wallet named as the pair it settles for. */
-function pairName(payer: string, dependents: string[]): string {
+/**
+ * «Женя и Галя» — the wallet named as the pair it settles for.
+ *
+ * Beyond one dependent the names would run past the row, so it counts — but a count needs its
+ * noun: «Женя и 2» reads as a truncated name, not as a number of people. Same phrasing as the
+ * card's payer sentence, and a family wallet settling for three is squarely in scope.
+ */
+export function pairName(payer: string, dependents: string[]): string {
   if (dependents.length === 0) return payer;
   if (dependents.length === 1) return `${payer} и ${dependents[0]}`;
-  return `${payer} и ${dependents.length}`;
+  const rest = dependents.length;
+  return `${payer} и ещё ${rest} ${peopleWord(rest)}`;
 }
 
 // --------------------------------------------------------------------------- //

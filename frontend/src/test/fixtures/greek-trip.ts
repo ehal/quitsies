@@ -200,6 +200,10 @@ export const tavernaDetail: ExpenseDetailT = {
     // 22.06 ×2, so the nominal is the 22.07 nobody exceeds; 54.00 over four drinkers is 13.50.
     food_per_eater: "22.07",
     alcohol_per_drinker: "13.50",
+    // What each WALLET fronted, resolved through the overlay — Женя paid the whole bill and is
+    // himself a payer node, so here it matches `payments` below. It does NOT in general: when a
+    // dependent pays, this is keyed by the payer they settle through and `payments` is not.
+    per_payer_paid: [{ payer: PERSON_IDS.zhenya, amount: "186.40" }],
   },
   // Who ate / drank — echoed from the stored Participation rows (all 6 ate; 4 drank, not Галя/Вика).
   participations: [
@@ -227,10 +231,17 @@ export const tavernaDetail: ExpenseDetailT = {
 // grand_total is the SERVER's sum (186.40 + 23.80 + 240.00 + 0.00 = 450.20) — the fixture states
 // it verbatim rather than deriving it, for the same reason the screen does not: the client never
 // adds money up.
+//
+// The payload describes its OWN five-bill ledger (Еда holds two of them), not the four active rows
+// of `expenseRows` above — the two fixtures serve different screens and have always been written
+// independently. What it may NOT do is disagree with ITSELF: `compute_trip_reports` derives
+// `expense_count` and every row's `count` from one pass over the same list, so a fixture where
+// they do not add up is a response the server cannot produce, and a test asserting against it
+// would not catch a real drift between the two counts.
 // --------------------------------------------------------------------------- //
 export const reports: ReportsT = {
   grand_total: "450.20",
-  expense_count: 4,
+  expense_count: 5, // == 2 + 1 + 1 + 1, the per-category counts below
   by_category: [
     { category: CATEGORY_IDS.food, name: "Еда", total: "186.40", count: 2, alcohol_total: "54.00" },
     { category: CATEGORY_IDS.store, name: "Магазин", total: "23.80", count: 1, alcohol_total: "0.00" },

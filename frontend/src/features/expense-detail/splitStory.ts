@@ -17,11 +17,14 @@
 // numbers this file produces are participant COUNTS, and the only string surgery is choosing a
 // Russian word form.
 //
-// The closing equation is a JOIN, not a sum: it prints the amounts already on screen, separated
-// by "+", and the total the server sent. Its truth rests on the server's own decomposition
-// invariant (food + alcohol == total, INV-2 — and once Ф2's personal line items land, food is
-// the SHARED food net of them). It is stated rather than checked because checking it would mean
-// adding money up in the client, which is the thing the invariant exists to make unnecessary.
+// The closing equation is a JOIN, not a sum: it prints amounts separated by "+" and the total the
+// server sent, and its truth rests on the server's own decomposition invariant (food + alcohol ==
+// total, INV-2). Critically it is built from the server's COMPONENTS, not from the story lines
+// that happen to be on screen — those are different things. A personal line item is a row worth
+// showing whether or not the server has told us how it decomposed the bill; adding it to the
+// equation because it was rendered would print «132.40 + 24.40 + 54.00 = 186.40» whose left side
+// is 210.80, under the words «сходится с чеком». The equation stays silent until the server
+// supplies a `personal_component`, because we cannot check the arithmetic without doing it.
 
 import { naCollective, peopleWord } from "../../lib/plural";
 
@@ -137,25 +140,50 @@ export function buildSplitStory(input: SplitStoryInput): SplitLine[] {
   return lines;
 }
 
-/** The closing equation: the amounts already on screen, and the total the server sent. */
+/** The closing equation: the server's component decomposition, and the total it adds to. */
 export interface ReconcileEquation {
-  /** The layer amounts, in the order they appear above — SERVER strings, joined by "+". */
+  /** The COMPONENT amounts, in reading order — SERVER strings, joined by "+". */
   parts: string[];
   /** The bill total — a SERVER string. */
   total: string;
 }
 
+/** The components the server decomposed the bill into (each optional / possibly zero). */
+export interface ReconcileInput {
+  /** `breakdown.food_component` — the shared side. */
+  food?: string | null;
+  /** `breakdown.personal_component` — Ф2's individually-charged side, when the server sends it. */
+  personal?: string | null;
+  /** `breakdown.alcohol_component` — the drinkers' side. */
+  alcohol?: string | null;
+  /** The bill total, for the right-hand side. */
+  total: string;
+  /**
+   * True when the card is showing personal line items. If the server has NOT also sent a
+   * `personal_component`, we do not know how it decomposed the bill and the equation is
+   * suppressed — better silent than confidently wrong under the words «сходится с чеком».
+   */
+  hasPersonalLines?: boolean;
+}
+
 /**
- * Compose the closing equation from the lines that were actually rendered.
+ * Compose the closing equation from the SERVER's components.
  *
- * Reading it back from the lines (rather than from the raw response) means the equation can only
- * ever restate what is on screen: if a layer was omitted for having nothing in it, it is not in
- * the sum either. Returns null when there is nothing to reconcile — a single-layer bill does not
- * need «186.40 = 186.40» explained to it.
+ * Not from the rendered lines: those answer "what is worth saying", and the equation answers "how
+ * did the server split this total", which is a claim only the server can back. A zero component is
+ * dropped (an alcohol-free bill has no «+ €0.00» term), and a single surviving component returns
+ * null — «186.40 = 186.40» explains nothing.
  */
-export function reconcileEquation(lines: SplitLine[], total: string): ReconcileEquation | null {
-  if (lines.length < 2) return null;
-  return { parts: lines.map((l) => l.amount), total };
+export function reconcileEquation(input: ReconcileInput): ReconcileEquation | null {
+  // Personal items on screen with no component to account for them: we cannot state an equation
+  // we cannot back. (This is the Ф2 seam — the moment `personal_component` arrives, it lights up.)
+  if (input.hasPersonalLines && !input.personal) return null;
+
+  const parts = [input.food, input.personal, input.alcohol].filter(
+    (v): v is string => typeof v === "string" && !isZeroAmount(v),
+  );
+  if (parts.length < 2) return null;
+  return { parts, total: input.total };
 }
 
 export default buildSplitStory;

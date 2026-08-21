@@ -71,8 +71,10 @@ export function AvatarPair({
       aria-label={everyone}
     >
       <Avatar payer size={size} name={payerName} aria-hidden="true" />
-      {shown.map((name) => (
-        <Avatar key={name} size={size} name={name} aria-hidden="true" />
+      {/* Keyed by position, not by name: display names are free text with no uniqueness rule, and
+          two «Аня» in one wallet would collide and drop a disc. */}
+      {shown.map((name, i) => (
+        <Avatar key={i} size={size} name={name} aria-hidden="true" />
       ))}
       {hidden > 0 ? (
         <span className="avatar avatar-more" aria-hidden="true">

@@ -92,8 +92,8 @@ describe("ReportsPage — the trip total", () => {
     const heroMoney = hero.querySelector(".money") as HTMLElement;
     expect(heroMoney.textContent).toContain("450");
     expect(heroMoney.textContent).toContain(".20");
-    // «4 счёта · 6 участников» — both counts, neither of them money.
-    expect(hero.textContent).toContain("4 счёта");
+    // «5 счетов · 6 участников» — both counts, neither of them money.
+    expect(hero.textContent).toContain("5 счетов");
     expect(hero.textContent).toContain("6 участников");
   });
 
@@ -272,6 +272,26 @@ describe("ReportsPage — by person (RPT-02)", () => {
 // --------------------------------------------------------------------------- //
 // URL-driven tabs + lifecycle                                                  //
 // --------------------------------------------------------------------------- //
+describe("ReportsPage — a partial failure", () => {
+  it("says the «Итог» column is missing instead of blanking it, and offers the retry", async () => {
+    // The net position is a separate request. When it failed, every wallet rendered «—» beside a
+    // real spend figure — which reads as a fact about the trip rather than as a gap. History got
+    // this right for its settlements feed; this screen had not.
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => new HttpResponse(null, { status: 500 })),
+    );
+
+    const { container } = renderReports("ppl");
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Итог не загрузился")).toBeInTheDocument();
+    expect(within(alert).getByRole("button", { name: "Повторить" })).toBeInTheDocument();
+    // The spend half still renders — the rows that DID load are worth seeing.
+    expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy();
+    expect((container.textContent ?? "").replace(/\s+/g, " ")).toContain("доля группы");
+  });
+});
+
 describe("ReportsPage — URL-driven tabs", () => {
   it("switching the segmented control swaps the panel (URL-driven ?tab=)", async () => {
     const { container } = renderReports("cat");

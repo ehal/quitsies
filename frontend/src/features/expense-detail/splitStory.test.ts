@@ -163,39 +163,71 @@ describe("buildSplitStory", () => {
 });
 
 describe("reconcileEquation", () => {
-  const lines = buildSplitStory({
-    foodComponent: "108.00",
-    alcoholComponent: "54.00",
-    foodPerEater: "21.60",
-    alcoholPerDrinker: "27.00",
-    eaters: SIX.slice(0, 5),
-    drinkers: ["Женя", "Толя"],
-    personal: [{ name: "Юля", amount: "24.40" }],
-  });
-
-  it("restates the amounts already on screen, and the server's own total", () => {
-    const eq = reconcileEquation(lines, "186.40")!;
-    expect(eq.parts).toEqual(["108.00", "24.40", "54.00"]);
+  it("restates the SERVER's components and the total they add to", () => {
+    const eq = reconcileEquation({ food: "132.40", alcohol: "54.00", total: "186.40" })!;
+    expect(eq.parts).toEqual(["132.40", "54.00"]);
     expect(eq.total).toBe("186.40");
   });
 
-  it("stays silent for a single-layer bill — «186.40 = 186.40» explains nothing", () => {
-    const oneLayer = buildSplitStory({
-      foodComponent: "23.80",
-      alcoholComponent: "0.00",
-      foodPerEater: "5.95",
-      eaters: SIX.slice(0, 4),
-      drinkers: [],
-    });
-    expect(reconcileEquation(oneLayer, "23.80")).toBeNull();
-    expect(reconcileEquation([], "0.00")).toBeNull();
+  it("puts the components in reading order once the personal one exists", () => {
+    const eq = reconcileEquation({
+      food: "108.00",
+      personal: "24.40",
+      alcohol: "54.00",
+      total: "186.40",
+      hasPersonalLines: true,
+    })!;
+    expect(eq.parts).toEqual(["108.00", "24.40", "54.00"]);
+  });
+
+  it("STAYS SILENT when the card shows personal items the server did not account for", () => {
+    // The Ф2 seam. `food_component` on the current backend is `total − alcohol`, personal items
+    // included — so adding a rendered «Отдельно €24.40» to it would print «132.40 + 24.40 + 54.00
+    // = 186.40» (left side 210.80) under the words «сходится с чеком». We cannot verify the
+    // arithmetic without doing it, so we do not make the claim.
+    expect(
+      reconcileEquation({
+        food: "132.40",
+        alcohol: "54.00",
+        total: "186.40",
+        hasPersonalLines: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("drops a zero component instead of printing «+ €0.00»", () => {
+    expect(reconcileEquation({ food: "23.80", alcohol: "0.00", total: "23.80" })).toBeNull();
+  });
+
+  it("stays silent for a single-component bill — «186.40 = 186.40» explains nothing", () => {
+    expect(reconcileEquation({ food: "186.40", total: "186.40" })).toBeNull();
+    expect(reconcileEquation({ total: "0.00" })).toBeNull();
   });
 
   it("only ever contains strings that were handed to it — it does not add anything up", () => {
-    const eq = reconcileEquation(lines, "186.40")!;
+    const eq = reconcileEquation({
+      food: "108.00",
+      personal: "24.40",
+      alcohol: "54.00",
+      total: "186.40",
+      hasPersonalLines: true,
+    })!;
     const given = new Set(["108.00", "24.40", "54.00", "186.40"]);
     for (const part of [...eq.parts, eq.total]) {
       expect(given.has(part)).toBe(true);
     }
+  });
+
+  it("is independent of the story lines — it answers how the SERVER split the bill", () => {
+    // Same components, wildly different story (nobody ate, so there is no shared sentence). The
+    // equation is a claim about the decomposition, not a summary of what got rendered.
+    const story = buildSplitStory({
+      foodComponent: "132.40",
+      alcoholComponent: "54.00",
+      eaters: [],
+      drinkers: [],
+    });
+    expect(story).toEqual([]);
+    expect(reconcileEquation({ food: "132.40", alcohol: "54.00", total: "186.40" })).not.toBeNull();
   });
 });

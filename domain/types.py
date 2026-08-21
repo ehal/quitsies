@@ -143,6 +143,13 @@ class ExpenseBreakdown:
     * ``per_payer_charge`` — each payer node's rolled-up charge (from ``roll_up_to_payers``).
     * ``per_payer_balance`` — each payer's signed balance ``Σ(paid) − charge`` for this
       expense; positive = is owed, negative = owes; ``Σ == 0`` (INV-4).
+    * ``per_payer_paid`` — the ``Σ(paid)`` half of that subtraction, per payer node: what each
+      wallet actually fronted, with a dependent's payment already resolved onto the payer it
+      settles through. It is surfaced because it is the ONLY honest source for "did this wallet
+      front anything?": the raw ``payments`` rows are keyed by the PERSON who paid, and a
+      dependent paying for their couple lives in a different key space from every other per-payer
+      figure. Reading the two together is how a card ends up saying «не платил» next to a large
+      credit balance.
     * ``food_component`` — the integer food side of the bill (``total − alcohol``, INV-2).
     * ``alcohol_component`` — the integer alcohol side, aggregated BEFORE the split (CC-47c);
       ``food_component + alcohol_component == total_minor`` exactly, by construction.
@@ -151,5 +158,6 @@ class ExpenseBreakdown:
     per_individual: tuple[tuple[int, int], ...]
     per_payer_charge: tuple[tuple[int, int], ...]
     per_payer_balance: tuple[tuple[int, int], ...]
+    per_payer_paid: tuple[tuple[int, int], ...] = ()  # Σ(paid) per RESOLVED payer node
     food_component: int = 0  # integer minor units; food = total − alcohol (INV-2)
     alcohol_component: int = 0  # integer minor units; aggregated BEFORE the split (CC-47c)

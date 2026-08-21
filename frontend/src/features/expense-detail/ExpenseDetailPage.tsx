@@ -90,7 +90,21 @@ function expenseHeading(title: string, categoryName: string): string {
 
 export function ExpenseDetailPage() {
   const queryClient = useQueryClient();
-  const { tripId, trip, persons, currency, minorUnits } = useActiveTrip();
+  const {
+    tripId,
+    trip,
+    persons,
+    currency,
+    minorUnits,
+    // The screen gates its success render on `currency`, which ONLY the trip query supplies — so
+    // without its error the page sat on the skeleton forever whenever GET /trips/:id/ failed while
+    // the expense itself loaded fine. The other three read screens fold this in; this one did not,
+    // which is exactly the trap ActiveTripProvider documents.
+    isError: tripFailed,
+    error: tripError,
+    retry: retryTrip,
+    isRetrying: tripRetrying,
+  } = useActiveTrip();
   const { user } = useSession();
   const { expenseId: expenseIdParam } = useParams<{ expenseId: string }>();
   const expenseId = Number(expenseIdParam);
@@ -148,7 +162,7 @@ export function ExpenseDetailPage() {
   // The success render needs the trip currency for <Money>; the expense query can resolve before
   // the trip query, leaving currency "" (Intl would throw). The shared ladder folds that in.
   const state = screenState({
-    isError: query.isError,
+    isError: query.isError || tripFailed,
     isLoading: query.isLoading,
     ready: Boolean(currency),
     // A card always has something to show once it loads — there is no empty reading here.
@@ -177,7 +191,14 @@ export function ExpenseDetailPage() {
           <DetailSkeleton />
         ) : null
       ) : state === "error" ? (
-        <DetailError error={query.error} onRetry={() => query.refetch()} retrying={query.isFetching} />
+        <DetailError
+          error={query.isError ? query.error : tripError}
+          onRetry={() => {
+            if (query.isError) void query.refetch();
+            if (tripFailed) retryTrip();
+          }}
+          retrying={query.isFetching || tripRetrying}
+        />
       ) : query.data ? (
         <DetailBody
           result={query.data}
@@ -250,9 +271,12 @@ function DetailBody({
   // keeps reading ate/drank/paid off its breakdown exactly as before.
   const breakdown: SharesBreakdown = {
     ...result.breakdown,
+    personal_component: result.breakdown.personal_component ?? null,
     ate: result.participations.filter((p) => p.ate).map((p) => p.person),
     drank: result.participations.filter((p) => p.drank).map((p) => p.person),
-    paid: result.payments.map((p) => ({ id: p.payer, amount: p.amount })),
+    // The WALLET-keyed figure (per_payer_paid), never the person-keyed `payments` rows — the
+    // roll-up rows below are payer nodes, and a dependent's payment lives under their payer.
+    paid: (result.breakdown.per_payer_paid ?? []).map((p) => ({ id: p.payer, amount: p.amount })),
     // Ф2's personal line items, normalised to the `person` key the rest of the breakdown uses.
     // The DTO accepts either spelling, because Ф2 owns which one the server sends; an item that
     // names neither is dropped rather than rendered against «#undefined».

@@ -235,6 +235,13 @@ def _serialize_breakdown(breakdown, exponent: int) -> dict:
             {"payer": pid, "amount": str(from_minor(amt, exponent))}
             for pid, amt in breakdown.per_payer_balance
         ],
+        # What each WALLET fronted (a dependent's payment already resolved onto the payer it
+        # settles through). The raw ``payments`` rows below are keyed by the PERSON who paid and
+        # are NOT interchangeable with this — see ExpenseBreakdown.per_payer_paid.
+        "per_payer_paid": [
+            {"payer": pid, "amount": str(from_minor(amt, exponent))}
+            for pid, amt in breakdown.per_payer_paid
+        ],
     }
 
 
@@ -288,8 +295,14 @@ def _serialize_expense_result(expense) -> dict:
     active_receipt = expense.receipts.order_by("-id").first()
     # The two layer memberships, counted off the STORED participation rows (never inferred from
     # the post-split shares -- a comped eater has share 0 but ate=True, Pitfall 5).
-    eater_count = sum(1 for p in e.participations if p.ate)
-    drinker_count = sum(1 for p in e.participations if p.drank)
+    #
+    # DISTINCT PEOPLE, not rows: ``split_expense`` divides over ``{p.person_id for p in ... if
+    # p.ate}``, and nothing stops a client POSTing the same person twice (Participation has no
+    # unique constraint on (expense, person)). Counting rows would make the card's «на двоих — по
+    # €50.00» contradict a share table showing that one eater owes €100.00 — the per-head nominal
+    # has to divide by exactly what the engine divided by.
+    eater_count = len({p.person_id for p in e.participations if p.ate})
+    drinker_count = len({p.person_id for p in e.participations if p.drank})
     return {
         "expense": {
             "id": expense.id,

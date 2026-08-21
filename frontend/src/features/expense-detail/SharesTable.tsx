@@ -14,12 +14,14 @@
 // EVERY amount is a server STRING rendered via <Money>. This component performs ZERO money
 // arithmetic — no reduce, no +, over any amount. The per-head figures in the sentences come from
 // the ENGINE (breakdown.food_per_eater / alcohol_per_drinker) precisely so the browser never
-// divides; the closing equation is a string join of figures already on screen.
+// divides; the closing equation restates the SERVER's component decomposition (never the rows
+// that happen to be on screen — see reconcileEquation).
 //
 // Graceful degradation: a MONEY section whose rows are absent renders a skeleton placeholder for
 // that section — never a fabricated value.
 
 import { Avatar, AvatarPair, Money, Skeleton } from "../../components";
+import { peopleWord } from "../../lib/plural";
 import type { BreakdownT, PersonT } from "../../api/dto";
 import { shouldShowSection } from "./sections";
 import { buildSplitStory, isZeroAmount, reconcileEquation } from "./splitStory";
@@ -41,12 +43,21 @@ export interface BreakdownExtras {
   ate?: number[];
   /** Who drank — person ids (the alcohol layer; independent of `ate`). */
   drank?: number[];
-  /** Who paid — payer id + the amount they fronted (server string). */
+  /**
+   * What each WALLET fronted — keyed by PAYER NODE, from `breakdown.per_payer_paid`.
+   *
+   * Deliberately NOT the top-level `payments` rows: those are keyed by the PERSON who handed over
+   * the money, and when a dependent pays for their couple the two key spaces differ. Reading the
+   * person-keyed rows against a payer-node row is how the card came to print «не платил» beside a
+   * large credit for the same wallet — the flagship «платил Галя (через Женю)» case.
+   */
   paid?: AmountRow[];
   /** The shared food component total (server string). */
   food_component?: string;
   /** The alcohol component total (server string). */
   alcohol_component?: string;
+  /** Ф2's individually-charged component (server string) — the equation's third term. */
+  personal_component?: string | null;
   /** The engine's per-eater display nominal (server string), null for an empty layer. */
   food_per_eater?: string | null;
   /** The engine's per-drinker display nominal (server string), null for an empty layer. */
@@ -110,7 +121,13 @@ export function SharesTable({ breakdown, total, persons, currency, minorUnits }:
       title: item.title,
     })),
   });
-  const equation = reconcileEquation(story, total);
+  const equation = reconcileEquation({
+    food: breakdown.food_component,
+    personal: breakdown.personal_component,
+    alcohol: breakdown.alcohol_component,
+    total,
+    hasPersonalLines: (breakdown.personal ?? []).length > 0,
+  });
 
   // What each wallet fronted, for the «заплатил €186.40» half of the roll-up row.
   const paidByPayer = new Map(paid.map((row) => [row.id, row.amount]));
@@ -272,11 +289,13 @@ export function SharesTable({ breakdown, total, persons, currency, minorUnits }:
   );
 }
 
-/** «Женя и Галя» — the wallet named as the pair it settles for, or just the payer when alone. */
+/** «Женя и Галя» — the wallet named as the pair it settles for (see ReportsPage.pairName: a
+ *  count needs its noun, «Женя и 2» reads as a truncated name rather than as two people). */
 function pairName(payer: string, dependents: string[]): string {
   if (dependents.length === 0) return payer;
   if (dependents.length === 1) return `${payer} и ${dependents[0]}`;
-  return `${payer} и ${dependents.length}`;
+  const rest = dependents.length;
+  return `${payer} и ещё ${rest} ${peopleWord(rest)}`;
 }
 
 /** A calm placeholder for a MONEY section the response has not populated. */

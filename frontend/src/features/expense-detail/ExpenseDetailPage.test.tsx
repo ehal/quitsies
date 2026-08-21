@@ -99,7 +99,7 @@ describe("ExpenseDetailPage — «Как разделили»", () => {
     expect(text).toContain("на пившего");
   });
 
-  it("closes with an equation of the amounts already on screen, not a client sum", async () => {
+  it("closes with an equation of the SERVER's components, not a client sum", async () => {
     const { container } = renderDetail();
     await screen.findByRole("heading", { name: "Как разделили" });
 
@@ -204,6 +204,7 @@ describe("ExpenseDetailPage — «Как разделили»", () => {
           breakdown: {
             ...greek.tavernaDetail.breakdown,
             food_component: "108.00",
+            personal_component: "24.40",
             food_per_eater: "21.60",
           },
           personal_line_items: [{ person: greek.PERSON_IDS.yulya, amount: "24.40" }],
@@ -218,12 +219,34 @@ describe("ExpenseDetailPage — «Как разделили»", () => {
     expect(story).toContain("Отдельно");
     expect(story).toContain("Юля");
     expect(story).toContain("24");
-    // It joins the closing equation, in reading order.
+    // With a component to account for it, the equation states the server's decomposition.
     const sum = (container.querySelector(".split-sum")?.textContent ?? "").replace(/\s+/g, " ");
     expect(sum).toContain("108");
     expect(sum).toContain("24");
     expect(sum).toContain("54");
     expect(sum).toContain("186");
+  });
+
+  it("shows the «Отдельно» line but NO equation when the server did not decompose the bill", async () => {
+    // Today's backend defines food_component as `total − alcohol`, personal items INCLUDED. If the
+    // card added a rendered «Отдельно €24.40» on top of it, «132.40 + 24.40 + 54.00 = 186.40» would
+    // print under the words «сходится с чеком» with a left side of 210.80. The row is still worth
+    // showing; the claim is not one we can back, so it is not made.
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          personal_line_items: [{ person: greek.PERSON_IDS.yulya, amount: "24.40" }],
+        }),
+      ),
+    );
+
+    const { container } = renderDetail();
+    await screen.findByRole("heading", { name: "Как разделили" });
+
+    const story = (container.querySelector(".split-story")?.textContent ?? "").replace(/\s+/g, " ");
+    expect(story).toContain("Отдельно");
+    expect(container.querySelector(".split-sum")).toBeNull();
   });
 });
 
@@ -408,6 +431,60 @@ describe("ExpenseDetailPage — empty-breakdown graceful degradation", () => {
     expect(screen.getByRole("button", { name: "Удалить расход" })).toBeInTheDocument();
     // No share rows were fabricated.
     expect(container.querySelector(".shares")).toBeNull();
+  });
+});
+
+describe("ExpenseDetailPage — the wallet that paid", () => {
+  it("credits the payment to the WALLET, not to whoever handed over the cash", async () => {
+    // Галя settles through Женя and fronts the whole bill. `payments` is keyed by Галя (the
+    // person), every roll-up row is keyed by Женя (the wallet) — read together they made the card
+    // print «не платил» on the left of a row whose right side says «получает».
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          payments: [{ payer: greek.PERSON_IDS.galya, amount: "186.40" }],
+          breakdown: {
+            ...greek.tavernaDetail.breakdown,
+            // The engine resolves the payment onto Женя's wallet before netting; so does this.
+            per_payer_paid: [{ payer: greek.PERSON_IDS.zhenya, amount: "186.40" }],
+          },
+        }),
+      ),
+    );
+
+    const { container } = renderDetail();
+    await screen.findByRole("heading", { name: "Между плательщиками" });
+
+    const rollup = container.querySelector(".rollup") as HTMLElement;
+    const zhenyaRow = Array.from(rollup.querySelectorAll(".ru-row")).find((r) =>
+      r.textContent?.includes("Женя и Галя"),
+    ) as HTMLElement;
+    const text = (zhenyaRow.textContent ?? "").replace(/\s+/g, " ");
+
+    expect(text).toContain("заплатил");
+    expect(text).not.toContain("не платил");
+    expect(text).toContain("186");
+    // …and the header still names the human who actually handed the money over.
+    expect((container.querySelector(".head-meta") as HTMLElement).textContent).toContain(
+      "платил Галя (через Женю)",
+    );
+  });
+});
+
+describe("ExpenseDetailPage — a failed trip query", () => {
+  it("does not sit on a skeleton forever when the TRIP fails but the expense loads", async () => {
+    // The card gates its success render on the trip currency, which only the trip query supplies —
+    // so without folding that query's error in, a 500 there left the page on its skeleton with no
+    // message and no way out. The other three read screens already fold it in.
+    server.use(http.get("*/api/trips/:id/", () => new HttpResponse(null, { status: 500 })));
+
+    renderDetail();
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Не получилось загрузить")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument();
+    expect(document.querySelector('[data-state="loading"]')).toBeNull();
   });
 });
 
