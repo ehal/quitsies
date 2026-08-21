@@ -208,3 +208,43 @@ def _equal_weights(component_minor: int, ids: set[int]) -> dict[int, Decimal]:
         return {}
     share = Decimal(component_minor) / len(ids)
     return {pid: share for pid in ids}
+
+
+def per_head_nominal(component_minor: int, members: int) -> int:
+    """The per-head DISPLAY nominal for one component split equally over ``members`` people.
+
+    The expense card says «Общее €108.00 · на пятерых — по €21.60»: one number standing for
+    "what one person's share of this layer costs". The ledger has no such number — a component
+    that does not divide evenly is distributed by ``apply_rounding`` into shares that differ by
+    one minor unit (132.40 over six eaters is 22.07 ×4 + 22.06 ×2, CC-43), and the client is
+    forbidden from deriving money of its own (CLAUDE.md §5). So the sentence's number is computed
+    HERE, in the engine, and travels to the screen as a server string like every other amount.
+
+    The value is the LARGEST share the equal-weight distribution produces — ``ceil(c / n)``. That
+    is the honest reading of «по €X»: nobody in the layer pays more than it, and at most one minor
+    unit less. It is a DISPLAY figure only: it is never summed, never netted, and never feeds a
+    balance. ``split_expense`` remains the sole source of what anyone actually owes.
+
+    Args:
+        component_minor: the layer's integer minor-unit total (food or alcohol); must be >= 0.
+        members: how many people share it (eaters / drinkers); must be >= 0.
+
+    Returns:
+        The per-head nominal in integer minor units, or ``0`` when nobody shares the layer —
+        an empty layer has no per-head reading, and 0 is the value the caller omits the line for
+        (never a division by zero).
+
+    Raises:
+        DomainValidationError: NEGATIVE_TOTAL for a negative component (the same rejection
+            ``split_expense`` makes — a negative layer is undefined, not "a refund").
+    """
+    if component_minor < 0:
+        raise DomainValidationError(
+            NEGATIVE_TOTAL,
+            f"a component must be >= 0 to have a per-head nominal (got {component_minor})",
+        )
+    if members <= 0:
+        return 0
+    # Ceiling division on non-negative ints — the largest share apply_rounding hands out when the
+    # ideal shares are tied (r members get q+1, the rest q; max == q + (1 if r else 0) == ceil).
+    return -(-component_minor // members)

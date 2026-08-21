@@ -11,7 +11,8 @@ Django service layer (Phase 2/3) imports a stable seam:
   ``PaymentInput``, ``ExpenseInput``, ``PayerOverlay``, ``Edge``, ``ExpenseBreakdown``.
 * Typed-error contract: ``DomainValidationError`` plus the stable guard codes.
 * Money primitives: ``apply_rounding``, ``to_minor``, ``from_minor``.
-* Engine: ``split_expense``, ``roll_up_to_payers``, ``compute_expense_breakdown``,
+* Engine: ``split_expense``, ``per_head_nominal``, ``roll_up_to_payers``,
+  ``compute_expense_breakdown``,
   ``compute_balances``, ``net_balances`` (and the v2 ``simplify_debts`` stub).
 
 This module re-exports the COMPLETE Wave-0..4 surface (see ``__all__`` below).
@@ -35,7 +36,7 @@ from domain.money import apply_rounding, from_minor, to_minor
 from domain.netting import net_balances, simplify_debts
 from domain.orchestrators import compute_balances, compute_expense_breakdown
 from domain.rollup import roll_up_to_payers
-from domain.split import split_expense
+from domain.split import per_head_nominal, split_expense
 from domain.types import (
     AlcoholLineInput,
     AlcoholMode,
@@ -76,6 +77,7 @@ __all__ = [
     "from_minor",
     # Split (Wave 2): the food / alcohol sub-split with independent component rounding
     "split_expense",
+    "per_head_nominal",
     # Roll-up (Wave 2): collapse already-rounded individual shares onto settled_by nodes
     "roll_up_to_payers",
     # Orchestrators (Wave 3): per-expense pipeline + whole-trip fold over the active ledger

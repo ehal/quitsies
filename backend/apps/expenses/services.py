@@ -46,6 +46,7 @@ from domain import (
     compute_expense_breakdown,
     from_minor,
     net_balances,
+    per_head_nominal,
     to_minor,
 )
 from domain.errors import DomainValidationError
@@ -206,6 +207,19 @@ def _overlay_from_snapshot(snapshot) -> PayerOverlay:
 # --------------------------------------------------------------------------- #
 # Result serialization (used by create, edit, AND idempotency replay — define once).
 # --------------------------------------------------------------------------- #
+def _per_head_str(component_minor: int, members: int, exponent: int) -> str | None:
+    """The layer's per-head DISPLAY nominal as a decimal string, or ``None`` for an empty layer.
+
+    A thin serializing wrapper over ``domain.per_head_nominal`` — the division itself stays in the
+    engine (CLAUDE.md: ``domain/`` is the ONLY source of calculation logic). ``None`` rather than
+    "0.00" when nobody shares the layer, so the card can omit the sentence instead of printing a
+    per-head price for a layer nobody is in.
+    """
+    if members <= 0:
+        return None
+    return str(from_minor(per_head_nominal(component_minor, members), exponent))
+
+
 def _serialize_breakdown(breakdown, exponent: int) -> dict:
     """Serialize an ``ExpenseBreakdown`` — every money value an exact decimal STRING (CC-38)."""
     return {
@@ -272,6 +286,10 @@ def _serialize_expense_result(expense) -> dict:
     # receipt, but if a future multi-receipt epoch ever leaves two active, this deterministically
     # returns the most-recently-attached one rather than an arbitrary DB-ordered row.
     active_receipt = expense.receipts.order_by("-id").first()
+    # The two layer memberships, counted off the STORED participation rows (never inferred from
+    # the post-split shares -- a comped eater has share 0 but ate=True, Pitfall 5).
+    eater_count = sum(1 for p in e.participations if p.ate)
+    drinker_count = sum(1 for p in e.participations if p.drank)
     return {
         "expense": {
             "id": expense.id,
@@ -291,6 +309,19 @@ def _serialize_expense_result(expense) -> dict:
             #     (CC-38). NO alcohol math here -- these come straight off ``breakdown`` (Pitfall 5).
             "food_component": str(from_minor(breakdown.food_component, exponent)),
             "alcohol_component": str(from_minor(breakdown.alcohol_component, exponent)),
+            # ... PLUS the per-head DISPLAY nominals the card's «Как разделили» sentences read
+            #     («Общее €108.00 · на пятерых — по €21.60»). The client is forbidden from
+            #     dividing money, and the ledger has no per-head number of its own -- an uneven
+            #     component is distributed into shares a minor unit apart -- so the engine's
+            #     ``per_head_nominal`` (the largest of those shares) computes it and it travels
+            #     as a string like every other amount. NULL when nobody shares the layer: an
+            #     alcohol-free bill has no «по €X на пившего» to say, and the card omits the line
+            #     rather than printing «€0.00» (Ф0 fix 5 -- a section with nothing to say is not
+            #     rendered). Display only: never summed, never netted, never a balance input.
+            "food_per_eater": _per_head_str(breakdown.food_component, eater_count, exponent),
+            "alcohol_per_drinker": _per_head_str(
+                breakdown.alcohol_component, drinker_count, exponent
+            ),
         },
         # Echo the STORED input rows (NEVER derived from shares -- Pitfall 5). Money/qty -> str.
         "participations": [
@@ -420,8 +451,19 @@ def compute_trip_reports(trip) -> dict:
       accumulate in integer minor units per payer, then ``from_minor -> str``. This is the "what
       each payer's group consumed" spend view (RPT-02), distinct from the net balance.
 
-    Returns ``{by_category: [{category, name, total}], by_payer: [{payer, total}]}`` — money as
-    exact decimal strings, both lists id-sorted for a deterministic response.
+    * ``grand_total`` is the trip's whole spend — the SAME per-category Decimal totals added up,
+      so the screen's «Потрачено за поездку» hero is a server number. It exists because the
+      alternative was the client summing ``by_category`` for the headline figure, which is exactly
+      the client money math the project bans (CLAUDE.md §5); a report whose own total disagreed
+      with its rows would also be the most visible way to lose trust in the ledger.
+    * ``expense_count`` counts the ACTIVE bills («4 счёта»); per category, ``count`` does the same
+      and ``alcohol_total`` is that category's alcohol side, accumulated in integer minor units
+      from the SAME per-expense breakdown the payer roll-up already computes (no second pass, no
+      second source of the food/alcohol split — the engine stays the only one).
+
+    Returns ``{grand_total, expense_count, by_category: [{category, name, total, count,
+    alcohol_total}], by_payer: [{payer, total}]}`` — money as exact decimal strings, both lists
+    id-sorted for a deterministic response.
     """
     exponent = _exponent_for(trip)
 
@@ -438,6 +480,10 @@ def compute_trip_reports(trip) -> dict:
     # --- by_category: sum stored Decimal totals per category (no minor-unit round-trip). ---
     category_totals: dict[int, Decimal] = {}
     category_names: dict[int, str] = {}
+    category_counts: dict[int, int] = {}
+    # The alcohol side per category, in integer minor units — read off the SAME breakdown the
+    # payer roll-up below already computes, so the food/alcohol split still has exactly one source.
+    category_alcohol_minor: dict[int, int] = {}
     # --- by_payer: accumulate the rolled-up per_payer_charge across the active ledger. ---
     charge_minor: dict[int, int] = {}
     for expense in all_expenses:
@@ -445,13 +491,28 @@ def compute_trip_reports(trip) -> dict:
             category_totals.get(expense.category_id, Decimal("0")) + expense.total
         )
         category_names[expense.category_id] = expense.category.name  # no extra query (select_related)
+        category_counts[expense.category_id] = category_counts.get(expense.category_id, 0) + 1
         e = _build_expense_input(expense, exponent)
         overlay = _overlay_from_snapshot(expense.overlay_snapshot)
-        for payer, amt in compute_expense_breakdown(e, overlay).per_payer_charge:
+        breakdown = compute_expense_breakdown(e, overlay)
+        category_alcohol_minor[expense.category_id] = (
+            category_alcohol_minor.get(expense.category_id, 0) + breakdown.alcohol_component
+        )
+        for payer, amt in breakdown.per_payer_charge:
             charge_minor[payer] = charge_minor.get(payer, 0) + amt
 
     by_category = [
-        {"category": cat_id, "name": category_names[cat_id], "total": str(category_totals[cat_id])}
+        {
+            "category": cat_id,
+            "name": category_names[cat_id],
+            "total": str(category_totals[cat_id]),
+            # Non-money counts — how many bills landed in this category («2 счёта»).
+            "count": category_counts[cat_id],
+            # The category's alcohol side; "0.00" for a category with no alcohol at all (the
+            # screen shows the clause only when it is non-zero, but the field is always present
+            # so the client never has to branch on a missing key).
+            "alcohol_total": str(from_minor(category_alcohol_minor[cat_id], exponent)),
+        }
         for cat_id in sorted(category_totals)
     ]
 
@@ -460,7 +521,20 @@ def compute_trip_reports(trip) -> dict:
         for pid, amt in sorted(charge_minor.items())
     ]
 
-    return {"by_category": by_category, "by_payer": by_payer}
+    # The trip-wide spend: the SAME per-category Decimal totals added up, so the hero figure and
+    # the rows under it can never disagree. Decimal addition throughout — no float, no minor-unit
+    # round-trip (these are stored major-unit totals, not split results).
+    # ``.quantize`` only pins the SCALE (an empty ledger would otherwise render "0" where every
+    # other amount renders "0.00"); the stored totals are already at the currency's scale, so it
+    # never rounds anything away.
+    grand_total = sum(category_totals.values(), Decimal("0")).quantize(Decimal(1).scaleb(-exponent))
+
+    return {
+        "grand_total": str(grand_total),
+        "expense_count": len(all_expenses),
+        "by_category": by_category,
+        "by_payer": by_payer,
+    }
 
 
 # --------------------------------------------------------------------------- #
