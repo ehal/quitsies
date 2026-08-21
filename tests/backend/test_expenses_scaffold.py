@@ -3,8 +3,11 @@
 Proves the persistence + foundation spine is sound before the service/API land:
 
 * Task 1 — ``apps.expenses`` is installed, migrations are fully generated (nothing
-  un-generated), the five ledger models exist trip-scoped + soft-deletable, and
-  ``Category.supports_alcohol`` round-trips with a ``False`` default.
+  un-generated), an Expense round-trips through the dual soft-delete managers, and
+  ``Category.supports_alcohol`` round-trips with a ``False`` default. The "EVERY ledger model
+  is soft-deletable" gate now lives with the model suite
+  (``test_expenses_models.py::test_all_six_ledger_models_are_soft_deletable``) so it grows
+  when the ledger does — Ф2's ``PersonalItem`` was the sixth.
 * Task 2 — the global ``DomainValidationError -> 400 {code, detail}`` exception handler
   maps domain errors and delegates everything else to the DRF default; the cursor
   paginator has a deterministic ordering.
@@ -26,13 +29,7 @@ from rest_framework.exceptions import NotFound
 
 from apps.audit.services import disable
 from apps.expenses.exceptions import custom_exception_handler
-from apps.expenses.models import (
-    AlcoholLine,
-    Expense,
-    Participation,
-    Payment,
-    Settlement,
-)
+from apps.expenses.models import Expense
 from apps.expenses.pagination import LedgerCursorPagination
 from apps.trips.models import Category, Trip
 from domain.errors import PAYMENTS_SUM_MISMATCH, DomainValidationError
@@ -85,15 +82,13 @@ def test_expense_create_and_get(user):
     assert Expense.objects.get(pk=expense.pk).total == Decimal("30.00")
 
 
-def test_all_five_models_are_soft_deletable(user):
-    """Every ledger model inherits the SoftDeleteModel dual-manager contract."""
-    for model in (Expense, Payment, Participation, AlcoholLine, Settlement):
-        manager_names = {m.name for m in model._meta.local_managers} | {
-            m.name for m in model._meta.managers
-        }
-        assert "objects" in manager_names
-        assert "all_objects" in manager_names
-        assert hasattr(model, "Status")  # the active/disabled enum
+# NOTE (Ф2): the "every ledger model is soft-deletable" gate USED to live here as
+# ``test_all_five_models_are_soft_deletable``. Ф2's migration 0007 added a SIXTH ledger model
+# (``PersonalItem``), and the check moved with it, to
+# ``tests/backend/test_expenses_models.py::test_all_six_ledger_models_are_soft_deletable``,
+# alongside the rest of the 0007 model gates. It is NOT duplicated here: a five-model copy would
+# keep passing while the sixth model went unchecked — a test whose name promises "every ledger
+# model" and quietly means "the ones that existed in Phase 3" is worse than no test at all.
 
 
 def test_category_supports_alcohol_roundtrip_and_default(user):

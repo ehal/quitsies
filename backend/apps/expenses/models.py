@@ -1,16 +1,17 @@
 """Ledger models — the persistence layer the Phase-3 service maps to the pure engine.
 
-Five trip-scoped, soft-deletable models (:class:`apps.common.models.SoftDeleteModel`
+Six trip-scoped, soft-deletable models (:class:`apps.common.models.SoftDeleteModel`
 supplies ``status`` + the ``objects``/``all_objects`` dual managers — disabling flips
 ``status`` to ``disabled`` via the audit service ``disable()``; nothing is hard-deleted):
 
 * :class:`Expense` — one bill: category, the user's ``date``, the ``total``, and the
   per-expense ``overlay_snapshot`` frozen at creation (CC-23 — a later live ``settled_by``
   change never rewrites historical balances).
-* :class:`Payment` / :class:`Participation` / :class:`AlcoholLine` — the child rows the
-  Wave-2 service mapper iterates as ``expense.payments.all()`` /
-  ``expense.participations.all()`` / ``expense.alcohol_lines.all()`` (the ``related_name``s
-  are load-bearing — 03-RESEARCH Pattern 1).
+* :class:`Payment` / :class:`Participation` / :class:`AlcoholLine` / :class:`PersonalItem` —
+  the child rows the Wave-2 service mapper iterates as ``expense.payments.all()`` /
+  ``expense.participations.all()`` / ``expense.alcohol_lines.all()`` /
+  ``expense.personal_items.all()`` (the ``related_name``s are load-bearing — 03-RESEARCH
+  Pattern 1).
 * :class:`Settlement` — a direct payer→payer transfer (SETTLE-01), folded into balances
   post-engine.
 
@@ -63,6 +64,17 @@ class Expense(SoftDeleteModel):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="expenses"
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    # Marks a record undone straight from the write toast («Отменить», Ф2 §9): the expense is
+    # soft-deleted with the system reason AND hidden from the history feed, because a row the
+    # user un-did one second after writing it is noise, not history. Its audit trace survives
+    # untouched — ``disable()`` still writes the append-only AuditLogEntry with actor + reason,
+    # so the undo is recoverable and accountable, just not rendered in the feed.
+    #
+    # An ORDINARY soft-delete leaves this False and keeps appearing in the feed struck-through
+    # with a restore button (``ExpenseViewSet.get_queryset`` uses ``all_objects`` for ``list``
+    # exactly so it can) — only the ``list`` action excludes ``hidden_from_feed=True``. One
+    # additive boolean, no join, no N+1 (decision D3).
+    hidden_from_feed = models.BooleanField(default=False)
 
     class Meta:
         indexes = [models.Index(fields=["trip"], name="idx_expense_trip")]
@@ -149,6 +161,55 @@ class AlcoholLine(SoftDeleteModel):
 
     def __str__(self):
         return f"AlcoholLine #{self.pk} {self.kind} {self.unit_price}x{self.qty}"
+
+
+class PersonalItem(SoftDeleteModel):
+    """One participant's own dish on a shared bill (Ф2 «Отдельные блюда»).
+
+    The 4th child relation. A personal item is part of the bill ``total`` but is NOT split:
+    ``amount`` is charged wholly to ``person`` (and thence to that person's settling payer via
+    the overlay), while the remaining ``total − alcohol − Σ personal`` is the shared food that
+    the eaters divide. The flagship case: Юля did not eat the shared meze but ordered her own
+    €24.40 dish — she pays exactly that, the other five split €108.00, and the two drinkers
+    split €54.00 of wine: 108.00 + 24.40 + 54.00 == 186.40.
+
+    ``related_name="personal_items"`` is load-bearing — the Phase-3 service mapper prefetches
+    and iterates ``expense.personal_items.all()`` exactly as it does the three sibling children
+    (03-RESEARCH Pattern 1).
+
+    ``title`` is DISPLAY-ONLY and never enters the money path (decision D1): the engine DTO
+    ``domain.PersonalItemInput`` carries ``person_id`` + ``amount_minor`` and nothing else, so
+    a label can never perturb a split. It lives here and in the serializer only.
+
+    MONEY: ``amount`` is a ``DecimalField(max_digits=12, decimal_places=2)`` like every sibling
+    money field — never float. The engine additionally rejects a non-positive amount
+    (``PERSONAL_ITEM_NOT_POSITIVE``) and an owner with no participation row
+    (``PERSONAL_ITEM_UNKNOWN_PERSON``); the DB CHECK below is the belt-and-braces tamper guard
+    (T-03-02), mirroring ``ck_expense_total_nonneg``.
+    """
+
+    expense = models.ForeignKey(
+        Expense, on_delete=models.PROTECT, related_name="personal_items"
+    )
+    person = models.ForeignKey(
+        "trips.Person", on_delete=models.PROTECT, related_name="personal_items"
+    )
+    # Display-only label — «Отдельно: Юля» (D1). Optional/blank so the row is valid without it.
+    title = models.CharField(max_length=120, blank=True, default="")
+    amount = models.DecimalField(max_digits=12, decimal_places=2)  # EUR major units (never float)
+    # Carry trip_id so the trip-scoped queryset / IsTripMember work uniformly across children.
+    trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="personal_items")
+
+    class Meta:
+        indexes = [models.Index(fields=["trip"], name="idx_personalitem_trip")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount__gte=0), name="ck_personalitem_amount_nonneg"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PersonalItem #{self.pk} {self.amount} for person={self.person_id}"
 
 
 class Settlement(SoftDeleteModel):

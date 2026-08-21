@@ -19,6 +19,7 @@ from apps.expenses.models import (
     Expense,
     Participation,
     Payment,
+    PersonalItem,
     ReceiptPhoto,
     Settlement,
 )
@@ -170,6 +171,24 @@ class AlcoholLineFactory(factory.django.DjangoModelFactory):
     kind = "volume"
     unit_price = Decimal("10.00")
     qty = Decimal("1")
+
+
+class PersonalItemFactory(factory.django.DjangoModelFactory):
+    """One participant's own dish on a shared bill (Ф2 «Отдельные блюда»).
+
+    Same shape as the three sibling child factories: ``trip`` mirrors ``expense.trip`` and the
+    owning ``person`` is built in that same trip, so a factory-built item is never cross-trip.
+    ``title`` is display-only (D1) and defaults blank — the money path never reads it.
+    """
+
+    class Meta:
+        model = PersonalItem
+
+    expense = factory.SubFactory(ExpenseFactory)
+    trip = factory.SelfAttribute("expense.trip")
+    person = factory.SubFactory(PersonFactory, trip=factory.SelfAttribute("..expense.trip"))
+    title = ""
+    amount = Decimal("10.00")
 
 
 class SettlementFactory(factory.django.DjangoModelFactory):
