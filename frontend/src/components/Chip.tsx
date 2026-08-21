@@ -44,7 +44,13 @@ export function Chip({
       aria-checked={on}
       {...restNoClass}
     >
-      {avatar && name ? <Avatar size="sm" name={name} personId={personId} /> : null}
+      {/* DECORATIVE. Avatar labels itself from `name` by default, and inside a chip that made
+          the control's accessible name «Вика Вика» — the colour disc says the same thing the
+          label beside it already says. `aria-hidden` is what AddExpensePage's hand-rolled chip
+          has always done; the primitive now matches it. */}
+      {avatar && name ? (
+        <Avatar size="sm" name={name} personId={personId} aria-hidden="true" aria-label={undefined} />
+      ) : null}
       <span>{children ?? name}</span>
       {on ? <Icon name="check" size={16} className="check" /> : null}
     </button>

@@ -42,4 +42,11 @@ export const queryKeys = {
   // the token so two different links opened in one session cannot share a cache entry.
   invitations: (tripId: number) => ["invitations", tripId] as const,
   invitePreview: (token: string) => ["invite-preview", token] as const,
+  // Ф5. `shoppingLists` is BOTH the Л1 browse screen and the source of the nav badge — one key,
+  // so a tick on the list screen and the number on the icon can never disagree. Every trip-scoped
+  // screen observes it (for the badge) and the shopping screens observe it more often; TanStack
+  // resolves competing refetchIntervals by taking the SHORTEST, which is exactly the behaviour
+  // wanted: the badge idles slowly, and goes live while someone is actually shopping.
+  shoppingLists: (tripId: number) => ["shopping-lists", tripId] as const,
+  shoppingList: (listId: number) => ["shopping-list", listId] as const,
 } as const;

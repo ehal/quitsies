@@ -42,6 +42,8 @@ import {
 import { queryKeys } from "../../api/queryKeys";
 import type { CategoryT, PersonT } from "../../api/dto";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { tripHrefFor } from "../../lib/tripNav";
+import { useShoppingBadge } from "../shopping/useShoppingBadge";
 import { useSession } from "../../app/SessionProvider";
 import { toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
@@ -60,10 +62,8 @@ import {
   ThemeChoice,
   Toast,
 } from "../../components";
-import type { NavItem } from "../../components";
 import styles from "./TripSettingsPage.module.css";
 
-const TRIPS_ROUTE = "/trips";
 
 const SELF_SETTLED = "self";
 
@@ -102,19 +102,6 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   REASON_REQUIRED: "Не удалось записать причину изменения — обновите страницу и повторите.",
 };
 
-function tripHrefFor(tripId: number) {
-  return (item: NavItem): string => {
-    switch (item) {
-      case "trips":
-        return TRIPS_ROUTE;
-      case "add":
-        return `/trips/${tripId}/expenses/new`;
-      default:
-        return `/trips/${tripId}/${item}`;
-    }
-  };
-}
-
 /** «Сам за себя» or the payer's name — the overlay as a person reads it. */
 function settlesLabel(person: PersonT, persons: PersonT[]): string {
   if (person.settled_by === null) return "платит за себя";
@@ -127,6 +114,9 @@ export function TripSettingsPage() {
   const { user } = useSession();
   const queryClient = useQueryClient();
   const signOut = useLogout();
+  // Ф5 — the «Покупки» nav cell carries the number of unbought rows, and it has to move while
+  // someone else is shopping, so it is a query rather than a prop threaded from anywhere.
+  const badges = useShoppingBadge(tripId);
 
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -376,6 +366,7 @@ export function TripSettingsPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={tripHrefFor(tripId)}
+      badges={badges}
       onLogout={signOut.run}
     >
       {error ? <Banner kind="error">{error}</Banner> : null}

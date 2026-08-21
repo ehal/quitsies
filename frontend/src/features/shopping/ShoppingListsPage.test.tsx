@@ -1,0 +1,188 @@
+// ShoppingListsPage.test.tsx — «Покупки» (Ф5 Л1).
+//
+// What the browse screen has to get right: the progress on each card, the presence line, the
+// archived list collapsing to a link at the expense it became — and the two states a screen like
+// this most often gets wrong, an empty trip and a failed load.
+
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+
+import { server } from "../../test/handlers";
+import * as greek from "../../test/fixtures/greek-trip";
+import { SessionProvider } from "../../app/SessionProvider";
+import { ActiveTripProvider } from "../../app/ActiveTripProvider";
+import { ShoppingListsPage } from "./ShoppingListsPage";
+import { freshness, presenceSentence } from "./ShoppingListsPage";
+
+function renderLists() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <SessionProvider>
+        <MemoryRouter initialEntries={[`/trips/${greek.TRIP_ID}/shopping`]}>
+          <Routes>
+            <Route
+              path="/trips/:tripId/*"
+              element={
+                <ActiveTripProvider>
+                  <Routes>
+                    <Route path="shopping" element={<ShoppingListsPage />} />
+                    <Route path="shopping/:listId" element={<div>список открыт</div>} />
+                  </Routes>
+                </ActiveTripProvider>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </SessionProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("ShoppingListsPage", () => {
+  it("shows every list with its progress", async () => {
+    renderLists();
+    expect(await screen.findByText("Супермаркет")).toBeInTheDocument();
+    // «7 из 12» — bought out of total, derived from the card counts, never from a client tally.
+    expect(screen.getByText("7 из 12")).toBeInTheDocument();
+    expect(screen.getByText("0 из 4")).toBeInTheDocument();
+  });
+
+  it("says who is in a list right now", async () => {
+    renderLists();
+    expect(await screen.findByText(/Толя и Вика сейчас в списке/)).toBeInTheDocument();
+  });
+
+  it("tags the alcohol list", async () => {
+    renderLists();
+    await screen.findByText("Винный магазин");
+    expect(screen.getByText("алкоголь")).toBeInTheDocument();
+  });
+
+  it("collapses an archived list to a line that links to the expense it became", async () => {
+    renderLists();
+    // «Рынок» is BOTH an archived list and a still-offered preset (a checked-out list should not
+    // stop you making a new one), so the query names the archived LINE specifically.
+    const row = (await screen.findByRole("link", { name: /Рынок/ })) as HTMLAnchorElement;
+    expect(row.getAttribute("href")).toBe(
+      `/trips/${greek.TRIP_ID}/expenses/${greek.EXPENSE_IDS.market}`,
+    );
+    expect(within(row).getByText(/архив/)).toBeInTheDocument();
+    expect(within(row).getByText(/расход создан/)).toBeInTheDocument();
+  });
+
+  it("puts the total unbought count in the subtitle", async () => {
+    renderLists();
+    // 5 open on «Супермаркет» + 4 on «Винный магазин»; the archived list contributes nothing.
+    expect(await screen.findByText(/9 пунктов ждут покупки/)).toBeInTheDocument();
+  });
+
+  it("opens a list when a card is tapped", async () => {
+    const user = userEvent.setup();
+    renderLists();
+    await user.click(await screen.findByText("Супермаркет"));
+    expect(await screen.findByText("список открыт")).toBeInTheDocument();
+  });
+
+  it("creates a list from a preset chip and goes straight into it", async () => {
+    const user = userEvent.setup();
+    renderLists();
+    await user.click(await screen.findByRole("button", { name: "Аптека" }));
+    expect(await screen.findByText("список открыт")).toBeInTheDocument();
+  });
+
+  it("invites you to make the first list when the trip has none", async () => {
+    server.use(http.get("*/api/shopping/lists/", () => HttpResponse.json([])));
+    renderLists();
+    expect(await screen.findByText("Списков пока нет")).toBeInTheDocument();
+    // …and the presets are still offered, so the empty state is not a dead end.
+    expect(screen.getByRole("button", { name: "Супермаркет" })).toBeInTheDocument();
+  });
+
+  it("does not offer a preset for a list that already exists", async () => {
+    renderLists();
+    await screen.findByText("Супермаркет");
+    // Tapping it would make a SECOND «Супермаркет», and from then on nobody knows which one to
+    // put the olives in. «Аптека» has no list yet, so it is still on offer.
+    expect(screen.queryByRole("button", { name: "Супермаркет" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Аптека" })).toBeInTheDocument();
+    // An ARCHIVED list does not block its preset — checking one out is exactly when you want
+    // to start the next one.
+    expect(screen.getByRole("button", { name: "Рынок" })).toBeInTheDocument();
+  });
+
+  it("a failed load says so instead of showing an empty screen", async () => {
+    server.use(
+      http.get("*/api/shopping/lists/", () => new HttpResponse(null, { status: 500 })),
+    );
+    renderLists();
+    // An empty shopping screen reads as «всё куплено» — the failure has to occupy that space.
+    expect(await screen.findByText("Не получилось загрузить")).toBeInTheDocument();
+    expect(screen.queryByText("Списков пока нет")).toBeNull();
+  });
+
+  it("«Новый список» stays disabled until a name is typed", async () => {
+    const user = userEvent.setup();
+    renderLists();
+    const cta = await screen.findByRole("button", { name: /Новый список/ });
+    expect(cta).toBeDisabled();
+    await user.type(screen.getByLabelText("Своё имя списка"), "Пляж");
+    await waitFor(() => expect(cta).toBeEnabled());
+  });
+});
+
+describe("presenceSentence", () => {
+  const persons = greek.persons;
+
+  it("names one person", () => {
+    expect(presenceSentence([greek.PERSON_IDS.tolya], persons)).toBe("Толя сейчас в списке");
+  });
+
+  it("joins two with «и»", () => {
+    expect(presenceSentence([greek.PERSON_IDS.tolya, greek.PERSON_IDS.vika], persons)).toBe(
+      "Толя и Вика сейчас в списке",
+    );
+  });
+
+  it("joins three with commas and a final «и»", () => {
+    expect(
+      presenceSentence(
+        [greek.PERSON_IDS.tolya, greek.PERSON_IDS.vika, greek.PERSON_IDS.yulya],
+        persons,
+      ),
+    ).toBe("Толя, Вика и Юля сейчас в списке");
+  });
+
+  it("says nothing when nobody is there", () => {
+    expect(presenceSentence([], persons)).toBeNull();
+  });
+
+  it("drops an id the roster cannot name rather than printing «#12»", () => {
+    expect(presenceSentence([999], persons)).toBeNull();
+  });
+});
+
+describe("freshness", () => {
+  const now = new Date("2026-08-22T12:00:00.000Z");
+
+  it("reads «только что» inside the first minute", () => {
+    expect(freshness("2026-08-22T11:59:30.000Z", now)).toBe("обновлено только что");
+  });
+
+  it("counts minutes for the first hour", () => {
+    expect(freshness("2026-08-22T11:35:00.000Z", now)).toBe("обновлено 25 мин назад");
+  });
+
+  it("falls back to the day label beyond an hour", () => {
+    expect(freshness("2026-08-20T09:00:00.000Z", now)).toMatch(/^обновлено /);
+    expect(freshness("2026-08-20T09:00:00.000Z", now)).not.toMatch(/мин назад/);
+  });
+
+  it("does not print a negative age when a clock is skewed", () => {
+    expect(freshness("2026-08-22T12:05:00.000Z", now)).toBe("обновлено только что");
+  });
+});

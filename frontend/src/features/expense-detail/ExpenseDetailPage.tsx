@@ -29,6 +29,8 @@ import { participantsWord, peopleWord } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { tripHrefFor } from "../../lib/tripNav";
+import { useShoppingBadge } from "../shopping/useShoppingBadge";
 import { useSession } from "../../app/SessionProvider";
 import {
   AppShell,
@@ -40,11 +42,11 @@ import {
   Skeleton,
   Toast,
 } from "../../components";
-import type { NavItem } from "../../components";
 import type { CategoryT, ExpenseDetailT, PersonT } from "../../api/dto";
 import { SharesTable } from "./SharesTable";
 import type { SharesBreakdown } from "./SharesTable";
 import { ReceiptPanel } from "./ReceiptPanel";
+import { ShoppingComposition } from "./ShoppingComposition";
 import { DeleteExpenseSheet } from "./DeleteExpenseSheet";
 import styles from "./ExpenseDetailPage.module.css";
 
@@ -55,19 +57,6 @@ const RESTORED_TOAST = "Расход восстановлен";
 // accountable enable that requires a non-blank reason server-side).
 const RESTORE_REASON = "Восстановлено из карточки расхода";
 
-/** Build the per-tripId nav href map for AppShell (history stays active — the detail lives under it). */
-function tripHrefFor(tripId: number) {
-  return (item: NavItem): string => {
-    switch (item) {
-      case "trips":
-        return TRIPS_ROUTE;
-      case "add":
-        return `/trips/${tripId}/expenses/new`;
-      default:
-        return `/trips/${tripId}/${item}`;
-    }
-  };
-}
 
 /** A calm Money kind for the header total — settled (grey) at €0.00, else the neutral base. */
 function headerTotalIsZero(total: string): boolean {
@@ -158,6 +147,9 @@ export function ExpenseDetailPage() {
 
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
+  // Ф5 — the «Покупки» nav cell carries the number of unbought rows, and it has to move while
+  // someone else is shopping, so it is a query rather than a prop threaded from anywhere.
+  const badges = useShoppingBadge(tripId);
 
   // The success render needs the trip currency for <Money>; the expense query can resolve before
   // the trip query, leaving currency "" (Intl would throw). The shared ladder folds that in.
@@ -181,6 +173,7 @@ export function ExpenseDetailPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
+      badges={badges}
       settingsHref={`/trips/${tripId}/settings`}
     >
       {!validExpenseId ? (
@@ -366,6 +359,15 @@ function DetailBody({
           currency={currency}
           minorUnits={minorUnits}
         />
+
+        {/* Ф5 Л5 — «Что купили»: the rows that went through the till, when this bill came from a
+            shopping-list checkout. It sits between the split and the receipt because it answers
+            the same question a receipt photo does, and a bill that HAS a composition usually has
+            no photo. Absent (null) for every hand-entered expense, and the section is simply not
+            rendered — a header with nothing under it is the Ф0 finding. */}
+        {result.shopping ? (
+          <ShoppingComposition shopping={result.shopping} tripId={tripId} />
+        ) : null}
 
         {/* The receipt sits ABOVE the actions: attaching a photo is something you do while the
             bill is fresh, and it used to live in a side column that on a phone rendered after

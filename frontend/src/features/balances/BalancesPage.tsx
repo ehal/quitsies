@@ -32,6 +32,8 @@ import { participantsWord, transfersWord } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { tripHrefFor } from "../../lib/tripNav";
+import { useShoppingBadge } from "../shopping/useShoppingBadge";
 import { useSession } from "../../app/SessionProvider";
 import {
   AppShell,
@@ -53,19 +55,6 @@ import styles from "./BalancesPage.module.css";
 
 const TRIPS_ROUTE = "/trips";
 
-/** Build the per-tripId nav href map for AppShell (balances stays active here). */
-function tripHrefFor(tripId: number) {
-  return (item: "balances" | "history" | "add" | "reports" | "trips"): string => {
-    switch (item) {
-      case "trips":
-        return TRIPS_ROUTE;
-      case "add":
-        return `/trips/${tripId}/expenses/new`;
-      default:
-        return `/trips/${tripId}/${item}`;
-    }
-  };
-}
 
 /** Resolve a person id → display name from the trip's persons (fallback to a stable «#id»). */
 function nameResolver(persons: PersonT[]): (id: number) => string {
@@ -117,6 +106,9 @@ export function BalancesPage() {
 
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
+  // Ф5 — the «Покупки» nav cell carries the number of unbought rows, and it has to move while
+  // someone else is shopping, so it is a query rather than a prop threaded from anywhere.
+  const badges = useShoppingBadge(tripId);
 
   // EITHER query failing is a failed screen: the balances numbers are useless without the trip's
   // currency, and a missing currency used to pin the page to its skeleton forever.
@@ -141,6 +133,7 @@ export function BalancesPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
+      badges={badges}
       settingsHref={`/trips/${tripId}/settings`}
     >
       {/* MEMBER-02: the personal hero is resolved as persons.find(p => p.user === userId), and

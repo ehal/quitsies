@@ -1,0 +1,393 @@
+"""Shopping-list API matrix — lists, rows, the offline merge, presence, and trip isolation (Ф5).
+
+Drives the REAL ``/api/shopping/`` surface through DRF's APIClient (thin view -> fat
+``apps.shopping.services``). The checkout transaction has its own module
+(``test_shopping_checkout.py``) because it is the one path that touches money.
+
+Everything here is UNMARKED (sqlite-fast): these are correctness + isolation assertions and must
+not be gated behind ``@pytest.mark.postgres`` (CLAUDE.md).
+"""
+
+from datetime import timedelta
+
+import pytest
+from apps.shopping.models import ListItem, ListPresence, ShoppingList
+from apps.shopping.services import PRESENCE_WINDOW, add_items, create_list, set_item_checked
+from apps.trips.models import Membership, Person
+from apps.trips.services import create_trip
+from django.utils import timezone
+
+from tests.backend.factories import UserFactory
+
+pytestmark = pytest.mark.django_db
+
+LISTS = "/api/shopping/lists/"
+
+
+# --------------------------------------------------------------------------- #
+# Builders
+# --------------------------------------------------------------------------- #
+def _trip_for(owner, name="Greek Island"):
+    """A trip whose owner is a member (create_trip writes the Membership every route gates on)."""
+    return create_trip(name=name, created_by=owner)
+
+
+def _list(trip, owner, name="Супермаркет", is_alcohol=False):
+    return create_list(trip=trip, actor=owner, name=name, is_alcohol=is_alcohol)
+
+
+def _rows(shopping_list, owner, *titles):
+    return add_items(
+        shopping_list=shopping_list,
+        actor=owner,
+        items=[{"title": t, "qty_text": "", "is_alcohol": False} for t in titles],
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Lists — create, browse, progress counts.
+# --------------------------------------------------------------------------- #
+def test_create_list_returns_the_card_shape(authenticated_client, user):
+    trip = _trip_for(user)
+    resp = authenticated_client.post(
+        LISTS, {"trip": trip.id, "name": "Супермаркет", "is_alcohol": False}, format="json"
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["name"] == "Супермаркет"
+    assert body["state"] == "active"
+    assert (body["total_count"], body["open_count"]) == (0, 0)
+    assert body["expense"] is None
+
+
+def test_list_browse_reports_progress_per_list(authenticated_client, user):
+    trip = _trip_for(user)
+    shopping_list = _list(trip, user)
+    items = _rows(shopping_list, user, "Оливки", "Хлеб", "Вода")
+    set_item_checked(item=items[0], actor=user, is_checked=True)
+
+    resp = authenticated_client.get(LISTS, {"trip": trip.id})
+    assert resp.status_code == 200
+    (card,) = resp.json()
+    assert (card["total_count"], card["open_count"]) == (3, 2)
+
+
+def test_browse_without_a_trip_is_a_404_not_an_unscoped_dump(authenticated_client, user):
+    """A missing ``?trip=`` must never fall back to "every list you can see" (CR-02)."""
+    _list(_trip_for(user), user)
+    assert authenticated_client.get(LISTS).status_code == 404
+
+
+def test_rename_and_alcohol_flag(authenticated_client, user):
+    shopping_list = _list(_trip_for(user), user)
+    resp = authenticated_client.patch(
+        f"{LISTS}{shopping_list.id}/", {"name": "Рынок", "is_alcohol": True}, format="json"
+    )
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "Рынок"
+    shopping_list.refresh_from_db()
+    assert shopping_list.is_alcohol is True
+
+
+def test_delete_is_an_audited_soft_delete_and_needs_a_reason(authenticated_client, user):
+    shopping_list = _list(_trip_for(user), user)
+
+    blank = authenticated_client.delete(f"{LISTS}{shopping_list.id}/", {}, format="json")
+    assert blank.status_code == 400
+    assert blank.json()["code"] == "REASON_REQUIRED"
+
+    ok = authenticated_client.delete(
+        f"{LISTS}{shopping_list.id}/", {"reason": "дубль"}, format="json"
+    )
+    assert ok.status_code == 204
+    # The row still EXISTS (soft delete), it is just gone from the active manager.
+    assert not ShoppingList.objects.filter(pk=shopping_list.pk).exists()
+    assert ShoppingList.all_objects.get(pk=shopping_list.pk).status == "disabled"
+
+
+# --------------------------------------------------------------------------- #
+# Items — bulk add, the alcohol default, the tick.
+# --------------------------------------------------------------------------- #
+def test_bulk_add_creates_one_row_per_line(authenticated_client, user):
+    shopping_list = _list(_trip_for(user), user)
+    resp = authenticated_client.post(
+        f"{LISTS}{shopping_list.id}/items/",
+        {
+            "items": [
+                {"title": "Молоко", "qty_text": "×2"},
+                {"title": "Помидоры", "qty_text": "1 кг"},
+                {"title": "Вино белое", "qty_text": "", "is_alcohol": True},
+            ]
+        },
+        format="json",
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert [row["title"] for row in body] == ["Молоко", "Помидоры", "Вино белое"]
+    assert [row["qty_text"] for row in body] == ["×2", "1 кг", ""]
+    assert [row["is_alcohol"] for row in body] == [False, False, True]
+
+
+def test_items_inherit_the_lists_alcohol_default_but_an_explicit_false_wins(
+    authenticated_client, user
+):
+    """«Винный магазин»: alcohol by default, and the flag is still removable per row."""
+    shopping_list = _list(_trip_for(user), user, name="Винный магазин", is_alcohol=True)
+    resp = authenticated_client.post(
+        f"{LISTS}{shopping_list.id}/items/",
+        {"items": [{"title": "Узо"}, {"title": "Вода", "is_alcohol": False}]},
+        format="json",
+    )
+    assert resp.status_code == 201
+    assert [row["is_alcohol"] for row in resp.json()] == [True, False]
+
+
+def test_bulk_add_rejects_an_empty_batch(authenticated_client, user):
+    shopping_list = _list(_trip_for(user), user)
+    resp = authenticated_client.post(
+        f"{LISTS}{shopping_list.id}/items/", {"items": []}, format="json"
+    )
+    assert resp.status_code == 400
+
+
+def test_tick_records_who_and_untick_clears_it(authenticated_client, user):
+    trip = _trip_for(user)
+    me = Person.objects.create(trip=trip, display_name="Женя", user=user)
+    (item,) = _rows(_list(trip, user), user, "Хлеб")
+
+    ticked = authenticated_client.patch(
+        f"/api/shopping/items/{item.id}/", {"is_checked": True}, format="json"
+    ).json()
+    assert ticked["is_checked"] is True
+    assert ticked["checked_by_person"] == me.id
+    assert ticked["checked_at"] is not None
+
+    unticked = authenticated_client.patch(
+        f"/api/shopping/items/{item.id}/", {"is_checked": False}, format="json"
+    ).json()
+    assert unticked["is_checked"] is False
+    assert unticked["checked_by_person"] is None
+    assert unticked["checked_at"] is None
+
+
+def test_item_delete_is_a_soft_delete_with_a_reason(authenticated_client, user):
+    (item,) = _rows(_list(_trip_for(user), user), user, "Хлеб")
+    resp = authenticated_client.delete(
+        f"/api/shopping/items/{item.id}/", {"reason": "передумали"}, format="json"
+    )
+    assert resp.status_code == 204
+    assert not ListItem.objects.filter(pk=item.pk).exists()
+    assert ListItem.all_objects.get(pk=item.pk).status == "disabled"
+
+
+# --------------------------------------------------------------------------- #
+# Last-write-wins — the offline queue's contract.
+# --------------------------------------------------------------------------- #
+def test_a_stale_queued_tick_loses_to_the_newer_stored_state(authenticated_client, user):
+    """A tick made offline at T-1 must NOT overwrite an untick the group made at T."""
+    other = UserFactory()
+    trip = _trip_for(user)
+    Membership.objects.create(user=other, trip=trip)
+    them = Person.objects.create(trip=trip, display_name="Толя", user=other)
+    (item,) = _rows(_list(trip, user), user, "Хлеб")
+
+    # The newer, already-committed fact: someone else ticked it just now.
+    set_item_checked(item=item, actor=other, is_checked=True)
+    item.refresh_from_db()
+    winner_at = item.state_at
+
+    # The queued mutation, stamped BEFORE that, finally reaches the server.
+    stale = (winner_at - timedelta(minutes=5)).isoformat()
+    resp = authenticated_client.patch(
+        f"/api/shopping/items/{item.id}/",
+        {"is_checked": False, "state_at": stale},
+        format="json",
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["is_checked"] is True, "the stale offline write must not win"
+    assert body["checked_by_person"] == them.id, "authorship stays with the winning tick"
+
+
+def test_a_newer_queued_tick_wins_and_takes_authorship(authenticated_client, user):
+    other = UserFactory()
+    trip = _trip_for(user)
+    Membership.objects.create(user=other, trip=trip)
+    me = Person.objects.create(trip=trip, display_name="Женя", user=user)
+    Person.objects.create(trip=trip, display_name="Толя", user=other)
+    (item,) = _rows(_list(trip, user), user, "Хлеб")
+
+    set_item_checked(item=item, actor=other, is_checked=True)
+    item.refresh_from_db()
+
+    newer = (item.state_at + timedelta(seconds=1)).isoformat()
+    body = authenticated_client.patch(
+        f"/api/shopping/items/{item.id}/",
+        {"is_checked": False, "state_at": newer},
+        format="json",
+    ).json()
+    assert body["is_checked"] is False
+    assert body["checked_by_person"] is None
+    assert body["checked_by_person"] != me.id
+
+
+def test_a_client_clock_from_the_future_cannot_win_every_future_race(user):
+    """A phone whose clock is a day fast would otherwise own the item forever."""
+    trip = _trip_for(user)
+    (item,) = _rows(_list(trip, user), user, "Хлеб")
+    far_future = timezone.now() + timedelta(days=1)
+
+    set_item_checked(item=item, actor=user, is_checked=True, state_at=far_future)
+    item.refresh_from_db()
+    assert item.state_at <= timezone.now()
+
+
+def test_state_at_without_is_checked_is_rejected(authenticated_client, user):
+    (item,) = _rows(_list(_trip_for(user), user), user, "Хлеб")
+    resp = authenticated_client.patch(
+        f"/api/shopping/items/{item.id}/",
+        {"state_at": timezone.now().isoformat()},
+        format="json",
+    )
+    assert resp.status_code == 400
+
+
+def test_a_redelivered_queue_entry_does_not_steal_authorship(user):
+    """The same tick arriving twice must not re-stamp the row with the second sender."""
+    other = UserFactory()
+    trip = _trip_for(user)
+    Membership.objects.create(user=other, trip=trip)
+    them = Person.objects.create(trip=trip, display_name="Толя", user=other)
+    Person.objects.create(trip=trip, display_name="Женя", user=user)
+    (item,) = _rows(_list(trip, user), user, "Хлеб")
+
+    set_item_checked(item=item, actor=other, is_checked=True)
+    item.refresh_from_db()
+    first_at = item.state_at
+
+    set_item_checked(item=item, actor=user, is_checked=True)  # same state, different actor
+    item.refresh_from_db()
+    assert item.checked_by_person_id == them.id
+    assert item.state_at == first_at
+
+
+# --------------------------------------------------------------------------- #
+# The 2-second poll: ETag / 304.
+# --------------------------------------------------------------------------- #
+def test_detail_carries_an_etag_and_an_unchanged_list_is_a_304(authenticated_client, user):
+    shopping_list = _list(_trip_for(user), user)
+    _rows(shopping_list, user, "Оливки")
+
+    first = authenticated_client.get(f"{LISTS}{shopping_list.id}/")
+    assert first.status_code == 200
+    etag = first["ETag"]
+    assert etag
+
+    again = authenticated_client.get(f"{LISTS}{shopping_list.id}/", HTTP_IF_NONE_MATCH=etag)
+    assert again.status_code == 304
+    assert again.content == b""
+
+
+def test_the_etag_changes_when_a_row_changes(authenticated_client, user):
+    shopping_list = _list(_trip_for(user), user)
+    (item,) = _rows(shopping_list, user, "Оливки")
+    etag = authenticated_client.get(f"{LISTS}{shopping_list.id}/")["ETag"]
+
+    set_item_checked(item=item, actor=user, is_checked=True)
+
+    resp = authenticated_client.get(f"{LISTS}{shopping_list.id}/", HTTP_IF_NONE_MATCH=etag)
+    assert resp.status_code == 200
+    assert resp.json()["items"][0]["is_checked"] is True
+
+
+# --------------------------------------------------------------------------- #
+# Presence.
+# --------------------------------------------------------------------------- #
+def test_presence_shows_the_others_and_never_the_viewer(authenticated_client, user):
+    other = UserFactory()
+    trip = _trip_for(user)
+    Membership.objects.create(user=other, trip=trip)
+    Person.objects.create(trip=trip, display_name="Женя", user=user)
+    them = Person.objects.create(trip=trip, display_name="Толя", user=other)
+    shopping_list = _list(trip, user)
+
+    ListPresence.objects.create(
+        shopping_list=shopping_list, user=other, person=them, last_seen_at=timezone.now()
+    )
+    resp = authenticated_client.post(f"{LISTS}{shopping_list.id}/presence/", {}, format="json")
+    assert resp.status_code == 200
+    assert resp.json()["present"] == [them.id]
+
+    # ... and the viewer's own beat, just recorded by that POST, is not echoed back at them.
+    detail = authenticated_client.get(f"{LISTS}{shopping_list.id}/").json()
+    assert detail["present"] == [them.id]
+
+
+def test_a_stale_heartbeat_drops_out_of_presence(authenticated_client, user):
+    other = UserFactory()
+    trip = _trip_for(user)
+    Membership.objects.create(user=other, trip=trip)
+    them = Person.objects.create(trip=trip, display_name="Толя", user=other)
+    shopping_list = _list(trip, user)
+
+    ListPresence.objects.create(
+        shopping_list=shopping_list,
+        user=other,
+        person=them,
+        last_seen_at=timezone.now() - PRESENCE_WINDOW - timedelta(seconds=5),
+    )
+    assert authenticated_client.get(f"{LISTS}{shopping_list.id}/").json()["present"] == []
+
+
+# --------------------------------------------------------------------------- #
+# Trip isolation (the IDOR spine).
+# --------------------------------------------------------------------------- #
+def test_a_stranger_sees_no_lists_and_cannot_open_one(api_client, user):
+    trip = _trip_for(user)
+    shopping_list = _list(trip, user)
+    (item,) = _rows(shopping_list, user, "Оливки")
+
+    stranger = UserFactory()
+    api_client.force_authenticate(user=stranger)
+
+    assert api_client.get(LISTS, {"trip": trip.id}).status_code == 404
+    assert api_client.get(f"{LISTS}{shopping_list.id}/").status_code == 404
+    assert (
+        api_client.patch(
+            f"/api/shopping/items/{item.id}/", {"is_checked": True}, format="json"
+        ).status_code
+        == 404
+    )
+    assert (
+        api_client.post(
+            f"{LISTS}{shopping_list.id}/items/",
+            {"items": [{"title": "хак"}]},
+            format="json",
+        ).status_code
+        == 404
+    )
+
+
+def test_unauthenticated_is_401(api_client, user):
+    shopping_list = _list(_trip_for(user), user)
+    assert api_client.get(f"{LISTS}{shopping_list.id}/").status_code == 401
+
+
+def test_any_member_can_add_and_tick_not_just_the_owner(api_client, user):
+    trip = _trip_for(user)
+    member = UserFactory()
+    Membership.objects.create(user=member, trip=trip)
+    shopping_list = _list(trip, user)
+    api_client.force_authenticate(user=member)
+
+    added = api_client.post(
+        f"{LISTS}{shopping_list.id}/items/", {"items": [{"title": "Фета"}]}, format="json"
+    )
+    assert added.status_code == 201
+    item_id = added.json()[0]["id"]
+    assert (
+        api_client.patch(
+            f"/api/shopping/items/{item_id}/", {"is_checked": True}, format="json"
+        ).status_code
+        == 200
+    )

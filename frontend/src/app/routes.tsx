@@ -19,6 +19,8 @@
 //        settle                    → SettlePage           (Sheet overlaid on balances)
 //        members                   → MembersPage          (roster + claim + invites)
 //        settings                  → TripSettingsPage     (trip/participants/categories)
+//        shopping                  → ShoppingListsPage    (Ф5 — Л1, the lists)
+//        shopping/:listId          → ShoppingListPage     (Ф5 — Л2/Л3 + the Л4 checkout sheet)
 //
 // 05-12 wiring: every wave-5 screen (built in 05-06..05-11) is mounted in place of the wave-5
 // PLACEHOLDER stubs from 05-05.
@@ -73,6 +75,13 @@ const MembersPage = lazy(() =>
 const InvitePage = lazy(() => import("../features/invite/InvitePage").then((m) => ({ default: m.InvitePage })));
 const TripSettingsPage = lazy(() =>
   import("../features/trip-settings/TripSettingsPage").then((m) => ({ default: m.TripSettingsPage })),
+);
+// Ф5 — shared shopping lists: the browse screen and one list.
+const ShoppingListsPage = lazy(() =>
+  import("../features/shopping/ShoppingListsPage").then((m) => ({ default: m.ShoppingListsPage })),
+);
+const ShoppingListPage = lazy(() =>
+  import("../features/shopping/ShoppingListPage").then((m) => ({ default: m.ShoppingListPage })),
 );
 
 /**
@@ -163,6 +172,11 @@ export const routes = [
           // always promised — rename the trip, add/rename/remove participants, re-point «кто за
           // кого платит», and own the category list.
           { path: "settings", element: <TripSettingsPage /> },
+          // Ф5: «Покупки» — the fifth nav destination. `shopping/:listId` is the list itself;
+          // a non-numeric id is handled inside the screen (the same guard ExpenseDetailPage has),
+          // not by a route constraint, so a bad deep link shows a banner rather than a blank page.
+          { path: "shopping", element: <ShoppingListsPage /> },
+          { path: "shopping/:listId", element: <ShoppingListPage /> },
         ],
       },
 

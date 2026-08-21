@@ -350,3 +350,119 @@ export const invitePreview = {
   person_display_name: "Галя",
   expires_at: "2026-09-01T10:00:00Z",
 };
+
+// --------------------------------------------------------------------------- //
+// Ф5 — shopping lists. Two active lists and one archived (the one that became the €23.80 market
+// expense), shaped exactly like apps/shopping/services.serialize_list / serialize_item.
+//
+// The «Супермаркет» list is the Л2 mockup verbatim: 12 rows, 7 of them in the basket, one alcohol
+// row, and Толя + Вика present. That is what makes it worth a fixture — it exercises the progress
+// count, the basket partition, the alcohol collection at checkout and the presence line at once.
+// --------------------------------------------------------------------------- //
+export const SHOPPING_LIST_IDS = {
+  supermarket: 700,
+  wine: 701,
+  market: 702, // archived → EXPENSE_IDS.market
+} as const;
+
+/** One row, with the two people the design puts on it. */
+function listItem(
+  id: number,
+  title: string,
+  opts: {
+    list?: number;
+    qty?: string;
+    alcohol?: boolean;
+    addedBy?: number;
+    checkedBy?: number;
+    at?: string;
+  } = {},
+) {
+  const checked = opts.checkedBy != null;
+  const at = opts.at ?? "2026-08-21T09:00:00.000Z";
+  return {
+    id,
+    list: opts.list ?? SHOPPING_LIST_IDS.supermarket,
+    title,
+    qty_text: opts.qty ?? "",
+    is_alcohol: opts.alcohol ?? false,
+    added_by_person: opts.addedBy ?? PERSON_IDS.yulya,
+    is_checked: checked,
+    checked_by_person: opts.checkedBy ?? null,
+    checked_at: checked ? at : null,
+    state_at: at,
+  };
+}
+
+export const supermarketItems = [
+  listItem(7001, "Оливки", { addedBy: PERSON_IDS.yulya }),
+  listItem(7002, "Персики", { qty: "2 кг", addedBy: PERSON_IDS.timofey }),
+  listItem(7003, "Масло оливковое", { addedBy: PERSON_IDS.tolya }),
+  listItem(7004, "Бумажные полотенца", { addedBy: PERSON_IDS.yulya }),
+  listItem(7005, "Вино розовое", { alcohol: true, addedBy: PERSON_IDS.zhenya }),
+  listItem(7006, "Вода 6 л", { qty: "×2", addedBy: PERSON_IDS.zhenya, checkedBy: PERSON_IDS.vika }),
+  listItem(7007, "Хлеб", { addedBy: PERSON_IDS.galya, checkedBy: PERSON_IDS.tolya }),
+  listItem(7008, "Пиво", { qty: "×6", alcohol: true, addedBy: PERSON_IDS.timofey, checkedBy: PERSON_IDS.tolya }),
+  listItem(7009, "Сыр фета", { addedBy: PERSON_IDS.zhenya, checkedBy: PERSON_IDS.vika }),
+  listItem(7010, "Помидоры", { qty: "1 кг", addedBy: PERSON_IDS.galya, checkedBy: PERSON_IDS.galya }),
+  listItem(7011, "Кофе", { addedBy: PERSON_IDS.tolya, checkedBy: PERSON_IDS.tolya }),
+  listItem(7012, "Йогурты", { qty: "×6", addedBy: PERSON_IDS.yulya, checkedBy: PERSON_IDS.yulya }),
+];
+
+export const shoppingListCards = [
+  {
+    id: SHOPPING_LIST_IDS.supermarket,
+    trip: TRIP_ID,
+    name: "Супермаркет",
+    is_alcohol: false,
+    state: "active" as const,
+    archived_at: null,
+    expense: null,
+    total_count: 12,
+    open_count: 5,
+    updated_at: "2026-08-21T09:05:00.000Z",
+    present: [PERSON_IDS.tolya, PERSON_IDS.vika],
+  },
+  {
+    id: SHOPPING_LIST_IDS.wine,
+    trip: TRIP_ID,
+    name: "Винный магазин",
+    is_alcohol: true,
+    state: "active" as const,
+    archived_at: null,
+    expense: null,
+    total_count: 4,
+    open_count: 4,
+    updated_at: "2026-08-20T18:00:00.000Z",
+    present: [],
+  },
+  {
+    id: SHOPPING_LIST_IDS.market,
+    trip: TRIP_ID,
+    name: "Рынок",
+    is_alcohol: false,
+    state: "archived" as const,
+    archived_at: "2026-08-21T11:00:00.000Z",
+    expense: EXPENSE_IDS.market,
+    total_count: 6,
+    open_count: 0,
+    updated_at: "2026-08-21T11:00:00.000Z",
+    present: [],
+  },
+];
+
+/** GET /api/shopping/lists/:id/ — the card plus every row. */
+export const supermarketDetail = {
+  ...shoppingListCards[0],
+  items: supermarketItems,
+};
+
+export const wineDetail = {
+  ...shoppingListCards[1],
+  items: [
+    listItem(7101, "Узо", { list: SHOPPING_LIST_IDS.wine, alcohol: true }),
+    listItem(7102, "Рецина", { list: SHOPPING_LIST_IDS.wine, alcohol: true }),
+    listItem(7103, "Метакса", { list: SHOPPING_LIST_IDS.wine, alcohol: true }),
+    listItem(7104, "Ципуро", { list: SHOPPING_LIST_IDS.wine, alcohol: true }),
+  ],
+};

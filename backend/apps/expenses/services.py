@@ -351,7 +351,39 @@ def _serialize_expense_result(expense) -> dict:
         ],
         # FULL ReceiptRead shape (auth-gated url) for the ACTIVE receipt, or None.
         "receipt": ReceiptReadSerializer(active_receipt).data if active_receipt else None,
+        # Ф5 — «Что купили»: the archived shopping list this expense came from, with the rows that
+        # went through the till. None for every expense entered by hand. This is the receipt's
+        # trust anchor without OCR: what the group bought, attached to what it cost.
+        "shopping": _serialize_shopping_composition(expense),
         "balances": compute_trip_balances(expense.trip),
+    }
+
+
+def _serialize_shopping_composition(expense):
+    """The Ф5 checkout composition for one expense, or ``None`` if it did not come from a list.
+
+    Resolved LAZILY through ``apps.get_model`` rather than by importing ``apps.shopping.models``:
+    the shopping service imports THIS module (its checkout calls ``create_expense``), so a module-
+    level import here would close the cycle. The lazy lookup is the same trick
+    ``apps.common.permissions`` uses to reach trips.Membership without a hard dependency.
+    """
+    from django.apps import apps as django_apps
+
+    ShoppingList = django_apps.get_model("shopping", "ShoppingList")
+    # ACTIVE-only manager: a soft-deleted list stops naming the bill, which is the point of the
+    # soft delete. ``order_by("id")`` is deterministic if a future epoch ever attaches two.
+    shopping_list = ShoppingList.objects.filter(expense=expense).order_by("id").first()
+    if shopping_list is None:
+        return None
+    return {
+        "list": shopping_list.id,
+        "list_name": shopping_list.name,
+        "state": "archived" if shopping_list.is_archived else "active",
+        "items": [
+            {"id": item.id, "title": item.title, "qty_text": item.qty_text,
+             "is_alcohol": item.is_alcohol}
+            for item in shopping_list.items.all()
+        ],
     }
 
 

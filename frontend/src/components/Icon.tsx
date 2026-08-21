@@ -26,7 +26,8 @@ export type IconName =
   | "cog" // settings — trip settings
   | "info" // info circle — info banner
   | "alert" // alert circle — error banner
-  | "luggage"; // suitcase glyph — trip avatar placeholder
+  | "luggage" // suitcase glyph — trip avatar placeholder
+  | "cart"; // shopping trolley — Покупки nav (Ф5)
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, "ref"> {
   /** Glyph to render. */
@@ -102,6 +103,14 @@ const PATHS: Record<IconName, React.ReactNode> = {
   ),
   // design/balances.html L112 — suitcase / trip placeholder
   luggage: <path d="M3 20h18M7 20c0-5 2-9 5-13M12 7c2 1 4 3 5 6M12 7c-2 1-4 1-6 0M12 7c2-1 3-3 3-5" />,
+  // «Покупки и предоплата» Л1 — the trolley, ported verbatim from the mockup's nav cell.
+  cart: (
+    <>
+      <path d="M2 4h3l2.2 11h11.3l2-8H6" />
+      <circle cx="9" cy="20" r="1.4" />
+      <circle cx="17" cy="20" r="1.4" />
+    </>
+  ),
 };
 
 /**
