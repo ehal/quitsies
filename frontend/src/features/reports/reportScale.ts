@@ -73,3 +73,28 @@ export function maxTotalOf(rows: TotalRow[]): string {
   }
   return maxStr;
 }
+
+/**
+ * The share of the trip's whole spend, as a WHOLE-NUMBER PERCENT for the row's meta line
+ * («53% трат»).
+ *
+ * Same contract as {@link barFraction}, and the same reason it is allowed to exist: this is a
+ * unitless PROPORTION for a caption, not a currency value. It never becomes an amount, is never
+ * summed with another percentage, and cannot reach a balance. The denominator is the server's own
+ * `grand_total` — the SPA does not add the category rows up to find it (that is exactly the client
+ * money math the field was added to prevent).
+ *
+ * Returns null when there is no usable denominator, so the caller drops the clause rather than
+ * printing «0% трат» or «NaN%» over a real amount.
+ */
+export function sharePercent(total: string, grandTotal: string | undefined): number | null {
+  if (!grandTotal) return null;
+  const whole = Number(grandTotal);
+  if (!Number.isFinite(whole) || whole <= 0) return null;
+
+  const value = Number(total);
+  if (!Number.isFinite(value) || value <= 0) return null;
+
+  const pct = Math.round((value / whole) * 100);
+  return pct > 100 ? 100 : pct;
+}

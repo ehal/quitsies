@@ -2,6 +2,11 @@
 // L399-408). `role="status"` (polite live region). Auto-dismisses after `duration` ms (default
 // ~2.4s per states.md), calling `onDismiss`. Renders a leading status dot + the message; an
 // optional trailing slot (e.g. an "Отменить" undo action or a subordinate Money amount).
+//
+// The dwell is FIVE seconds (Ф3 «единый компонент — тёмная плашка снизу, 5с»), not the old
+// 2.4: this is the same component the add-expense undo rides on, and 2.4s is not enough time to
+// read «Расход добавлен», notice it was the wrong one, and reach «Отменить» on a phone. A toast
+// whose undo expires before you can take it is decoration.
 
 import { useEffect } from "react";
 import type { ReactNode } from "react";
@@ -13,7 +18,7 @@ export interface ToastProps {
   kind?: ToastKind;
   /** The message copy (e.g. "Расход добавлен"). */
   children: ReactNode;
-  /** Auto-dismiss delay in ms; default 2400. Pass 0 to disable auto-dismiss. */
+  /** Auto-dismiss delay in ms; default {@link TOAST_DURATION_MS}. Pass 0 to disable auto-dismiss. */
   duration?: number;
   /** Called when the auto-dismiss timer fires. */
   onDismiss?: () => void;
@@ -22,7 +27,17 @@ export interface ToastProps {
   className?: string;
 }
 
-export function Toast({ kind = "success", children, duration = 2400, onDismiss, trailing, className }: ToastProps) {
+/** The one dwell time for every toast in the app — long enough to read AND to undo. */
+export const TOAST_DURATION_MS = 5000;
+
+export function Toast({
+  kind = "success",
+  children,
+  duration = TOAST_DURATION_MS,
+  onDismiss,
+  trailing,
+  className,
+}: ToastProps) {
   useEffect(() => {
     if (duration <= 0 || !onDismiss) return;
     const id = window.setTimeout(onDismiss, duration);

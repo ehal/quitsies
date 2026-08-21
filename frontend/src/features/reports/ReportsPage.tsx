@@ -1,27 +1,28 @@
-// ReportsPage.tsx — the reports screen (route /trips/:tripId/reports, RPT-01 + RPT-02). One job: a
-// read-only roll-up of where the trip money went, grouped two ways via a URL-driven tab:
-//   • BY CATEGORY (RPT-01): the server's by_category:[{category,name,total}] as a presentation bar
-//     chart + an amounts table; a €0.00 (comped) category renders as a calm `.zero` row, not an error.
-//   • BY PERSON  (RPT-02): the PAYER NODES (settled_by === null) — «Пришлось на него» from
-//     by_payer[].total, which is the rolled-up CHARGE (what this payer's group consumed), NOT
-//     out-of-pocket spend -- the old «Оплатил» label asserted the opposite and was wrong; and
-//     «Чистый баланс» joined from the balances query's per_payer[].balance (signed, colorblind-safe).
-//     Non-payer persons fold under their payer via the `.wc-sub` hint; a settled (zero) net = grey.
+// ReportsPage.tsx — where the trip's money went (route /trips/:tripId/reports, RPT-01 + RPT-02).
 //
-// The REAL API (05-RESEARCH §"reports"; 05-PATTERNS §"Reports DTO"; FOLLOW-UP-2) returns NO grand
-// total / pct / count / net in the reports payload — so:
-//   - the "Чистый баланс" column is the SEPARATE balances query (`['balances', id]` per_payer[].balance),
-//     never a client sum;
-//   - the chart bar width is a PRESENTATION ratio (reportScale.barFraction = total/max), explicitly a
-//     display scale, NOT an owed-amount computation;
-//   - NO client-summed grand total is rendered (the spec's grand total has no server field; summing
-//     by_category would be client money math — banned, CLAUDE.md §"What NOT to Use").
-// All amounts are server strings via <Money>. Settle-ups never enter category totals (server-side).
+// The screen leads with ONE number — «ПОТРАЧЕНО ЗА ПОЕЗДКУ €450.20 · 5 счетов · 6 участников» — and
+// then offers two ways to break it down, chosen by a URL-driven segmented control:
 //
-// Tabs are URL-driven (?tab=cat|ppl) via useSearchParams so the panel is deep-linkable + back/forward
-// behaves. No data refetch on tab switch — both panels read the same two cached queries. Never
-// scrollIntoView. The component reads useActiveTrip() (trip/persons/currency/minorUnits/payerNodes)
-// and useSession() (viewer) like every other Wave-5 screen.
+//   • ПО КАТЕГОРИЯМ (RPT-01): one row per category — glyph, name, amount, a proportion bar, and a
+//     caption reading «53% трат · 1 счёт, из них алкоголь €54.00».
+//   • ПО ЛЮДЯМ (RPT-02): one row per WALLET — the pair's avatars, «Женя и Галя», the net position
+//     as a signed pill, a proportion bar, and «доля группы €159.08» underneath. Dependents are
+//     inside the row they belong to rather than a footnote under the table.
+//
+// WHAT WAS REMOVED, AND WHY: each grouping used to render twice — a bar-chart card beside a table
+// card with the same names and the same amounts, the chart carrying the proportion and the table
+// carrying the figure. You had to read both to learn one thing. And «По людям» carried a 60-word
+// glossary explaining two column headings. One row per thing now carries every fact about it, and
+// the glossary is one introductory line, said once.
+//
+// MONEY: every amount is a server STRING via <Money>. The trip total is the SERVER's `grand_total`
+// — added up in Python precisely so the browser does not sum `by_category` for its own headline
+// (CLAUDE.md §5). The bar widths and the «53% трат» captions are PRESENTATION ratios (reportScale):
+// unitless proportions for a picture and a caption, never currency, never summed. The «чистый
+// баланс» pill is the separate balances query's `per_payer[].balance`, joined — never derived.
+//
+// Tabs are URL-driven (?tab=cat|ppl) via useSearchParams so a panel is deep-linkable and back/
+// forward behaves. No refetch on tab switch — both panels read the same two cached queries.
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -30,16 +31,20 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { getBalances, getReports } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
-import { participantsWord } from "../../lib/plural";
+import { billsWord, participantsWord, peopleWord } from "../../lib/plural";
+import { screenState } from "../../lib/screenState";
+import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import {
   AppShell,
-  Avatar,
+  AvatarPair,
   Banner,
   Button,
-  Card,
+  CategoryIcon,
+  EmptyArt,
   EmptyState,
+  EMPTY_NO_REPORTS,
   ErrorState,
   Icon,
   Money,
@@ -49,8 +54,8 @@ import {
 } from "../../components";
 import type { MoneyKind, NavItem } from "../../components";
 import type { BalancesT, PersonT, ReportsT } from "../../api/dto";
-import { ReportBars } from "./ReportBars";
-import type { ReportBarRow } from "./ReportBars";
+import { barFraction, maxTotalOf, sharePercent } from "./reportScale";
+import { ReportRow } from "./ReportRow";
 import styles from "./ReportsPage.module.css";
 
 const TRIPS_ROUTE = "/trips";
@@ -80,9 +85,7 @@ function tripHrefFor(tripId: number) {
 /**
  * Classify a SIGNED server balance string into its display kind by reading its SIGN (presentation
  * only — this inspects the server-determined sign, it does NOT compute or sum a balance):
- *   positive → credit (вам должны, teal +)   negative → debit (вы должны, amber −)   zero → settled (grey)
- * `Number(...)` here is a sign read for display classification, mirroring lib/money.ts — it never
- * produces or aggregates a money value.
+ * positive → credit, negative → debit, zero → settled.
  */
 function netKind(balance: string): MoneyKind {
   const n = Number(balance);
@@ -90,18 +93,16 @@ function netKind(balance: string): MoneyKind {
   return n > 0 ? "credit" : "debit";
 }
 
-/** The colorblind-safe Russian net label for the status pill (sign + label, never color-only). */
+/** The colourblind-safe Russian net label for the pill's accessible name. */
 function netLabel(kind: MoneyKind): string {
-  if (kind === "credit") return "вам должны";
-  if (kind === "debit") return "вы должны";
-  return "сведено";
+  if (kind === "credit") return "в плюсе";
+  if (kind === "debit") return "в минусе";
+  return "в расчёте";
 }
 
 /**
  * SELECT the key of the largest positive total (the single `.lead` accent row) — a PRESENTATION
- * flag, found by a numeric size COMPARISON, never a sum (no reduce/+ over money). Returns null when
- * no row is positive (e.g. all €0.00 → no coral leader). The numeric read is for display ordering
- * only; it produces no money value.
+ * flag, found by a numeric size COMPARISON, never a sum. Null when no row is positive.
  */
 function leadKeyByMax(rows: { key: number; total: string }[]): number | null {
   let leadKey: number | null = null;
@@ -114,6 +115,11 @@ function leadKeyByMax(rows: { key: number; total: string }[]): number | null {
     }
   }
   return leadKey;
+}
+
+/** True when a money string is zero in any shape. No arithmetic. */
+function isZero(value: string): boolean {
+  return /^[+-]?0*[.,]?0*$/.test(value.trim());
 }
 
 export function ReportsPage() {
@@ -144,14 +150,14 @@ export function ReportsPage() {
 
   const enabled = Number.isFinite(tripId);
 
-  // The report roll-up: by_category + by_payer (ACTIVE ledger only, server-grouped).
+  // The report roll-up: grand_total + by_category + by_payer (ACTIVE ledger only, server-grouped).
   const reportsQuery = useQuery({
     queryKey: queryKeys.reports(tripId),
     queryFn: () => getReports(tripId),
     enabled,
   });
 
-  // The balances query — joined ONLY for the "Чистый баланс" net column (per_payer[].balance).
+  // The balances query — joined ONLY for the net-position pill (per_payer[].balance).
   const balancesQuery = useQuery({
     queryKey: queryKeys.balances(tripId),
     queryFn: () => getBalances(tripId),
@@ -164,21 +170,15 @@ export function ReportsPage() {
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
 
-  // EITHER the report or the trip context failing is a failed screen: every figure needs the
-  // trip's currency, and a missing currency used to pin the page to its skeleton forever (fix 1).
-  const failed = reportsQuery.isError || tripFailed;
-
-  // The success render needs the trip currency for <Money>; the reports query can resolve before the
-  // trip query, leaving currency "" (Intl would throw). Treat "loading OR no currency yet" as loading.
-  const showLoading =
-    !failed && (reportsQuery.isLoading || balancesQuery.isLoading || !currency);
-
-  // Empty = the report has no category rows AND no payer rows (no active expenses at all).
-  const isEmpty =
-    !showLoading &&
-    !failed &&
-    (reports?.by_category.length ?? 0) === 0 &&
-    (reports?.by_payer.length ?? 0) === 0;
+  const state = screenState({
+    isError: reportsQuery.isError || tripFailed,
+    isLoading: reportsQuery.isLoading || balancesQuery.isLoading,
+    // <Money> formats through Intl, which THROWS on an empty currency code.
+    ready: Boolean(currency),
+    isEmpty:
+      (reports?.by_category.length ?? 0) === 0 && (reports?.by_payer.length ?? 0) === 0,
+  });
+  const showSkeleton = useDelayedFlag(state === "loading");
 
   return (
     <AppShell
@@ -195,9 +195,36 @@ export function ReportsPage() {
       hrefFor={hrefFor}
       settingsHref={`/trips/${tripId}/settings`}
     >
-      {showLoading ? (
-        <ReportsSkeleton />
-      ) : failed ? (
+      {/* The net position is a SEPARATE request. When it fails the spend figures still render, so
+          the «По людям» rows quietly showed «—» in the Итог column as if the trip were simply
+          unresolved — a missing net paired with a real spend figure reads as a fact, not a gap.
+          Say it, and offer the retry; the same rule History applies to its settlements feed. */}
+      {/* …and only on the tab that shows it: «По категориям» renders no net position at all, so
+          announcing a gap there would raise an alert over a report that is entirely intact. */}
+      {tab === "ppl" && state !== "loading" && state !== "error" && balancesQuery.isError ? (
+        <Banner
+          kind="error"
+          title="Итог не загрузился"
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => balancesQuery.refetch()}
+              disabled={balancesQuery.isFetching}
+            >
+              {balancesQuery.isFetching ? "Обновляю…" : "Повторить"}
+            </Button>
+          }
+        >
+          Показано только то, кто сколько потратил. Кто в плюсе, а кто в минусе — пока неизвестно.
+        </Banner>
+      ) : null}
+
+      {state === "loading" ? (
+        showSkeleton ? (
+          <ReportsSkeleton />
+        ) : null
+      ) : state === "error" ? (
         <ReportsError
           error={reportsQuery.isError ? reportsQuery.error : tripError}
           onRetry={() => {
@@ -207,22 +234,34 @@ export function ReportsPage() {
           retrying={reportsQuery.isFetching || tripRetrying}
           onToBalances={() => navigate(hrefFor("balances"))}
         />
-      ) : isEmpty ? (
+      ) : state === "empty" ? (
         <section data-state="empty" className={styles.stateCentered}>
           <EmptyState
-            title="Пока считать нечего"
+            title={EMPTY_NO_REPORTS.title}
+            art={
+              <EmptyArt tone="muted">
+                <Icon name="reports" />
+              </EmptyArt>
+            }
             action={
               <Button variant="primary" onClick={() => navigate(hrefFor("add"))}>
-                <Icon name="add" size={18} /> Добавить первую трату
+                <Icon name="add" size={18} /> {EMPTY_NO_REPORTS.cta}
               </Button>
             }
           >
-            В поездке ещё нет ни одной траты. Добавьте первый расход — и отчёт по категориям и людям
-            соберётся сам.
+            {EMPTY_NO_REPORTS.body}
           </EmptyState>
         </section>
       ) : (
         <div className={styles.reportsShell} data-state="normal">
+          <TripTotal
+            grandTotal={reports?.grand_total}
+            expenseCount={reports?.expense_count}
+            headcount={persons.length}
+            currency={currency}
+            minorUnits={minorUnits}
+          />
+
           <div className={styles.segWrap}>
             <Segmented<ReportTab>
               options={TAB_OPTIONS}
@@ -252,9 +291,43 @@ export function ReportsPage() {
 }
 
 // --------------------------------------------------------------------------- //
-// BY CATEGORY (RPT-01) — presentation bar chart + an amounts table.            //
-// A €0.00 category is a calm `.zero` row (settled-grey money), not an error.   //
-// NO client-summed grand total (omitted — there is no server field for it).    //
+// The trip total — the SERVER's grand_total, above the tabs so it holds for     //
+// both groupings. This is the report's «Итого»: it is the same number whichever //
+// way you slice the rows, so it belongs above the switch, not at the foot of    //
+// one of them.                                                                  //
+// --------------------------------------------------------------------------- //
+function TripTotal({
+  grandTotal,
+  expenseCount,
+  headcount,
+  currency,
+  minorUnits,
+}: {
+  grandTotal: string | undefined;
+  expenseCount: number | undefined;
+  headcount: number;
+  currency: string;
+  minorUnits: number;
+}) {
+  // No server total (an older build) → no headline. Summing the rows to invent one is the exact
+  // client money math the field was added to prevent, and a wrong total here would be the most
+  // visible way to lose trust in the ledger.
+  if (!grandTotal) return null;
+
+  return (
+    <div className={styles.tripTotal}>
+      <div className="t-kicker">Потрачено за поездку</div>
+      <Money value={grandTotal} currency={currency} minorUnits={minorUnits} variant="lg" />
+      <div className={styles.totalMeta}>
+        {typeof expenseCount === "number" ? `${expenseCount} ${billsWord(expenseCount)} · ` : null}
+        {headcount} {participantsWord(headcount)}
+      </div>
+    </div>
+  );
+}
+
+// --------------------------------------------------------------------------- //
+// ПО КАТЕГОРИЯМ — one row per category: glyph, name, amount, bar, caption.     //
 // --------------------------------------------------------------------------- //
 function CategoryPanel({
   reports,
@@ -270,100 +343,92 @@ function CategoryPanel({
   if (rows.length === 0) {
     return (
       <section data-panel="cat" className={styles.panel}>
-        <Card flat className={styles.emptyCard}>
+        <div className="card">
           <EmptyState title="Нет категорий с тратами">
             Здесь появится разбивка по категориям, как только добавите трату.
           </EmptyState>
-        </Card>
+        </div>
       </section>
     );
   }
 
-  // Mark the single widest non-zero row as `.lead` (coral); a €0.00 row is `.zero` (calm).
-  // `leadCategoryId` is a PRESENTATION flag (which bar gets the accent) found by a sign/size
-  // comparison — NOT a money computation and NOT a sum (no reduce/+ over amounts).
+  // Presentation flags only: which bar wears the accent (a size COMPARISON, never a sum) and what
+  // the bars are scaled against (the single largest total STRING, SELECTED not aggregated).
   const leadCategoryId = leadKeyByMax(rows.map((r) => ({ key: r.category, total: r.total })));
-
-  const bars: ReportBarRow[] = rows.map((r) => {
-    const isZero = Number(r.total) <= 0;
-    return {
-      key: r.category,
-      label: r.name,
-      total: r.total,
-      lead: leadCategoryId === r.category,
-      zero: isZero,
-    };
-  });
+  const max = maxTotalOf(rows);
 
   return (
     <section data-panel="cat" className={styles.panel}>
-      <div className="dash-2col even">
-        {/* chart card */}
-        <Card className={styles.catCard}>
-          <div className="card-head">
-            <h2>Структура расходов</h2>
-            <span className="ch-meta">
-              {rows.length} {pluralCat(rows.length)}
-            </span>
-          </div>
-          <ReportBars rows={bars} currency={currency} minorUnits={minorUnits} />
-        </Card>
-
-        {/* amounts table card */}
-        <Card className={styles.tableCard}>
-          <div className="card-head">
-            <h2>Суммы по категориям</h2>
-          </div>
-          <table className="rep-table">
-            <thead>
-              <tr>
-                <th scope="col">Категория</th>
-                <th scope="col" className="num">
-                  Сумма
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const isZero = Number(r.total) <= 0;
-                const trClass = [
-                  leadCategoryId === r.category ? "lead" : null,
-                  isZero ? "zero" : null,
-                ]
-                  .filter(Boolean)
-                  .join(" ");
-                return (
-                  <tr key={r.category} className={trClass || undefined}>
-                    <td>
-                      <span className="cat-name">
-                        <span className="swatch" aria-hidden="true" />
-                        {r.name}
-                      </span>
-                    </td>
-                    <td className="num">
-                      <Money
-                        value={r.total}
-                        currency={currency}
-                        minorUnits={minorUnits}
-                        kind={isZero ? "settled" : undefined}
-                      />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </Card>
+      <div className="card list-card">
+        {rows.map((r) => {
+          const zero = isZero(r.total);
+          const pct = sharePercent(r.total, reports.grand_total);
+          const isLead = leadCategoryId === r.category;
+          return (
+            <ReportRow
+              key={r.category}
+              leading={
+                <span className={`glyph-tile sm ${isLead ? "accent" : ""}`} aria-hidden="true">
+                  <CategoryIcon name={r.name} size={18} />
+                </span>
+              }
+              label={r.name}
+              amount={r.total}
+              fraction={barFraction(r.total, max)}
+              lead={isLead}
+              zero={zero}
+              barLabel={
+                pct != null
+                  ? `${r.name}: ${pct}% трат поездки`
+                  : `${r.name}: доля от наибольшей категории`
+              }
+              caption={<CategoryCaption pct={pct} count={r.count} alcohol={r.alcohol_total} currency={currency} minorUnits={minorUnits} />}
+              currency={currency}
+              minorUnits={minorUnits}
+            />
+          );
+        })}
       </div>
     </section>
   );
 }
 
+/** «53% трат · 1 счёт, из них алкоголь €54.00» — every clause dropped when it has nothing to say. */
+function CategoryCaption({
+  pct,
+  count,
+  alcohol,
+  currency,
+  minorUnits,
+}: {
+  pct: number | null;
+  count: number | undefined;
+  alcohol: string | undefined;
+  currency: string;
+  minorUnits: number;
+}) {
+  const parts: string[] = [];
+  if (pct != null) parts.push(`${pct}% трат`);
+  if (typeof count === "number") parts.push(`${count} ${billsWord(count)}`);
+  const showAlcohol = alcohol != null && !isZero(alcohol);
+
+  if (parts.length === 0 && !showAlcohol) return null;
+
+  return (
+    <>
+      {parts.join(" · ")}
+      {showAlcohol ? (
+        <>
+          {parts.length > 0 ? ", " : null}
+          из них алкоголь <Money value={alcohol!} currency={currency} minorUnits={minorUnits} />
+        </>
+      ) : null}
+    </>
+  );
+}
+
 // --------------------------------------------------------------------------- //
-// BY PERSON (RPT-02) — the PAYER NODES (settled_by === null) only. The charge  //
-// from by_payer[].total; «Чистый баланс» joined from balances.per_payer[].     //
-// balance (server string, signed, colorblind-safe). Non-payers fold under their //
-// payer via the `.wc-sub` hint. A settled (zero) net is grey, not an error.     //
+// ПО ЛЮДЯМ — one row per WALLET: the pair, its net position, its share.        //
 // --------------------------------------------------------------------------- //
 function PersonPanel({
   reports,
@@ -380,8 +445,7 @@ function PersonPanel({
   currency: string;
   minorUnits: number;
 }) {
-  // Lookup maps: rolled-up CHARGE per payer (by_payer) + «Чистый баланс» (balances.per_payer).
-  const paidByPayer = useMemo(
+  const chargeByPayer = useMemo(
     () => new Map(reports.by_payer.map((p) => [p.payer, p.total])),
     [reports.by_payer],
   );
@@ -389,8 +453,6 @@ function PersonPanel({
     () => new Map((balances?.per_payer ?? []).map((p) => [p.payer, p.balance])),
     [balances],
   );
-
-  // The dependents folded under each payer (non-payer persons → their settling payer's id).
   const dependentsByPayer = useMemo(() => {
     const map = new Map<number, PersonT[]>();
     for (const p of persons) {
@@ -406,159 +468,121 @@ function PersonPanel({
   if (payerNodes.length === 0) {
     return (
       <section data-panel="ppl" className={styles.panel}>
-        <Card flat className={styles.emptyCard}>
+        <div className="card">
           <EmptyState title="Никто пока не платил">
             Как только появятся траты, увидите, на кого сколько пришлось и чей баланс в плюсе.
           </EmptyState>
-        </Card>
+        </div>
       </section>
     );
   }
 
-  // The charge bars over the payer nodes (presentation widths from reportScale).
-  // `leadPayerId` is a presentation flag (the top payer's accent) — a size compare, never a sum.
-  const leadPayerId = leadKeyByMax(
-    payerNodes.map((p) => ({ key: p.id, total: paidByPayer.get(p.id) ?? "0" })),
-  );
-
-  const bars: ReportBarRow[] = payerNodes.map((p) => {
-    const paid = paidByPayer.get(p.id) ?? "0.00";
-    return {
-      key: p.id,
-      label: p.display_name,
-      total: paid,
-      lead: leadPayerId === p.id,
-      zero: Number(paid) <= 0,
-    };
-  });
+  const chargeRows = payerNodes.map((p) => ({
+    key: p.id,
+    total: chargeByPayer.get(p.id) ?? "0",
+  }));
+  const leadPayerId = leadKeyByMax(chargeRows);
+  const max = maxTotalOf(chargeRows.map((r) => ({ total: r.total })));
 
   return (
     <section data-panel="ppl" className={styles.panel}>
-      <Card className={styles.pplCard}>
-        <div className="card-head">
-          <h2>Кто сколько потратил</h2>
-          <span className="ch-meta">
-            {payerNodes.length} {pluralPayer(payerNodes.length)}
-          </span>
-        </div>
-        <ReportBars rows={bars} currency={currency} minorUnits={minorUnits} />
-
-        <hr className="divider" />
-
-        <table className="rep-table">
-          <thead>
-            <tr>
-              <th scope="col">Плательщик</th>
-              <th scope="col" className="num">
-                Пришлось на него
-              </th>
-              <th scope="col" className="num">
-                Чистый баланс
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {payerNodes.map((p) => {
-              const paid = paidByPayer.get(p.id) ?? "0.00";
-              const net = netByPayer.get(p.id);
-              const deps = dependentsByPayer.get(p.id) ?? [];
-              const subHint = deps
-                .map((d) => `${d.display_name} → ${p.display_name}`)
-                .join(" · ");
-              const isLead = leadPayerId === p.id;
-              return (
-                <tr key={p.id} className={isLead ? "lead" : undefined}>
-                  <td>
-                    <span className="who-cell">
-                      <Avatar payer name={p.display_name} personId={p.id} />
-                      <span>
-                        <span className="wc-name">{p.display_name}</span>
-                        {subHint ? <span className="wc-sub">{subHint}</span> : null}
-                      </span>
-                    </span>
-                  </td>
-                  <td className="num">
-                    <Money value={paid} currency={currency} minorUnits={minorUnits} />
-                  </td>
-                  <td className="num">
-                    {net === undefined ? (
-                      <span className="net-line">—</span>
-                    ) : (
-                      <NetCell value={net} currency={currency} minorUnits={minorUnits} />
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <div className="card list-card">
+        {/* The glossary, said ONCE and in two sentences — it used to be sixty words of column
+            definitions under a table that repeated the chart above it. */}
         <p className={styles.pplNote}>
-          «Пришлось на него» — доля этого плательщика в тратах поездки: его собственная плюс доли
-          тех, за кого он платит. Это НЕ сумма, которую он выложил по счетам. «Чистый баланс» —
-          итог по балансам: плюс — этому участнику должны, минус — должен он.
+          Доля группы — сколько потребила пара (носитель кошелька + кто платит через него). Итог —
+          кто в плюсе после всех счетов и переводов.
         </p>
-      </Card>
+
+        {payerNodes.map((p) => {
+          const charge = chargeByPayer.get(p.id) ?? "0.00";
+          const net = netByPayer.get(p.id);
+          const deps = dependentsByPayer.get(p.id) ?? [];
+          const kind = net ? netKind(net) : "settled";
+          return (
+            <ReportRow
+              key={p.id}
+              leading={
+                <AvatarPair
+                  payerName={p.display_name}
+                  payerId={p.id}
+                  dependents={deps.map((d) => ({ id: d.id, name: d.display_name }))}
+                  size="sm"
+                />
+              }
+              label={pairName(p.display_name, deps.map((d) => d.display_name))}
+              trailing={
+                net !== undefined ? (
+                  <Status kind={kind} className="rep-pill" aria-label={netLabel(kind)}>
+                    <Money
+                      value={net}
+                      currency={currency}
+                      minorUnits={minorUnits}
+                      signed
+                      kind={kind}
+                    />
+                  </Status>
+                ) : (
+                  <span className="rep-amt t-subtle">—</span>
+                )
+              }
+              fraction={barFraction(charge, max)}
+              lead={leadPayerId === p.id}
+              zero={isZero(charge)}
+              barLabel={`${p.display_name}: доля группы относительно самой большой`}
+              caption={
+                <>
+                  доля группы{" "}
+                  <Money value={charge} currency={currency} minorUnits={minorUnits} />
+                </>
+              }
+              currency={currency}
+              minorUnits={minorUnits}
+            />
+          );
+        })}
+      </div>
     </section>
   );
 }
 
 /**
- * The "Чистый баланс" cell — a colorblind-safe net reading: a Status pill (credit/debit/settled
- * color + an explicit Russian label) wrapping a SIGNED <Money> (the +/− glyph). The value + sign are
- * the SERVER balance string; nothing is recomputed here.
+ * «Женя и Галя» — the wallet named as the pair it settles for.
+ *
+ * Beyond one dependent the names would run past the row, so it counts — but a count needs its
+ * noun: «Женя и 2» reads as a truncated name, not as a number of people. Same phrasing as the
+ * card's payer sentence, and a family wallet settling for three is squarely in scope.
  */
-function NetCell({
-  value,
-  currency,
-  minorUnits,
-}: {
-  value: string;
-  currency: string;
-  minorUnits: number;
-}) {
-  const kind = netKind(value);
-  return (
-    <span className="net-line">
-      <Status kind={kind} aria-label={netLabel(kind)}>
-        <Money value={value} currency={currency} minorUnits={minorUnits} signed kind={kind} />
-      </Status>
-    </span>
-  );
+export function pairName(payer: string, dependents: string[]): string {
+  if (dependents.length === 0) return payer;
+  if (dependents.length === 1) return `${payer} и ${dependents[0]}`;
+  const rest = dependents.length;
+  return `${payer} и ещё ${rest} ${peopleWord(rest)}`;
 }
 
 // --------------------------------------------------------------------------- //
-// Loading — a report-shaped skeleton (segmented bar + two card columns).       //
+// Loading — the report's own geometry (hero, tabs, bars), greyed.              //
 // --------------------------------------------------------------------------- //
 function ReportsSkeleton() {
   return (
-    <div className={styles.reportsShell} aria-busy="true" data-state="loading">
-      <div className={styles.segWrap}>
-        <Skeleton width="100%" height={46} radius={10} />
+    <div className={styles.reportsShell} data-state="loading">
+      <div className={styles.tripTotal}>
+        <Skeleton width={160} height={12} />
+        <Skeleton width={190} height={44} radius={12} />
+        <Skeleton width={140} height={13} />
       </div>
-      <div className="dash-2col even">
-        <Card>
-          <div className={styles.skPad}>
-            <Skeleton width={150} height={16} className={styles.skLine} />
-            <Skeleton width="100%" height={11} className={styles.skLine} />
-            <Skeleton width="78%" height={11} className={styles.skLine} />
-            <Skeleton width="60%" height={11} />
-          </div>
-        </Card>
-        <Card>
-          <div className={styles.skPad}>
-            <Skeleton width={150} height={16} className={styles.skLine} />
-            <Skeleton width="100%" height={14} className={styles.skLine} />
-            <Skeleton width="100%" height={14} className={styles.skLine} />
-            <Skeleton width="100%" height={14} />
-          </div>
-        </Card>
+      <div className={styles.segWrap}>
+        <Skeleton width="100%" height={50} radius={10} />
+      </div>
+      <div className="card">
+        <Skeleton variant="bars" rows={3} />
       </div>
     </div>
   );
 }
 
 // --------------------------------------------------------------------------- //
-// Error — forbidden (no retry) / session / retryable (+ a "К балансам" exit).  //
+// Error — forbidden (no retry) / session / retryable (+ a «К балансам» exit).  //
 // --------------------------------------------------------------------------- //
 function ReportsError({
   error,
@@ -591,8 +615,8 @@ function ReportsError({
     );
   }
 
-  // 5xx / network → retryable in the shared wording (fix 1), with a calm «К балансам» alternative
-  // (reports.md error state) for the reader who came here only to check a number.
+  // 5xx / network → retryable in the shared wording, with a calm «К балансам» alternative for the
+  // reader who came here only to check a number.
   return (
     <div className="page-narrow">
       <ErrorState variant="retry" onRetry={onRetry} retrying={retrying} />
@@ -603,24 +627,6 @@ function ReportsError({
       </div>
     </div>
   );
-}
-
-/** Russian plural for "категория" (count is a non-money item count). */
-function pluralCat(n: number): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return "категория";
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "категории";
-  return "категорий";
-}
-
-/** Russian plural for "плательщик" (non-money count). */
-function pluralPayer(n: number): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return "плательщик";
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "плательщика";
-  return "плательщиков";
 }
 
 export default ReportsPage;

@@ -1,24 +1,39 @@
-/* ReportsPage.module.css — screen-local LAYOUT for the reports screen. Ported from design/reports.html's
-   <style> block (the segmented wrap, the `.chart`/`.bar-row` bar chart, the `.card-head`, the
-   `.rep-table` + `.swatch`/`.who-cell`/`.net-line` table vocabulary), MINUS:
-     - the `.demo-band` review state-switcher (review-only chrome — reports.md "Gotchas"),
-     - the `.rep-summary` mobile grand-total block + the `.chart-card-head` total chip (there is NO
-       server grand total; summing by_category would be client money math — FOLLOW-UP-2 / T-05-36; the
-       page omits a grand total entirely),
-     - the `.bar-fill` scaleX TRANSITION is kept but honors prefers-reduced-motion.
+/* ReportsPage.module.css — screen-local LAYOUT for the reports screen (R10–R11).
 
-   The `.chart` / `.bar-row` / `.rep-table` / `.who-cell` / `.net-line` markup classes are emitted by
-   ReportBars + ReportsPage as plain class strings, so these selectors are :global() (a CSS-module
-   local class would not reach them) — mirroring HistoryPage.module.css / BalancesPage.module.css. NO
-   token redefinition and NO core design-system class override; only the screen-local layout vocabulary. */
+   The screen is now a headline, a switch, and ONE list. It used to be two cards side by side per
+   grouping — a bar chart beside a table carrying the same names and the same amounts — so the
+   `.chart`/`.bar-row` and `.rep-table`/`.swatch`/`.net-line` vocabularies both went away with the
+   duplication. What replaced them is `.rep-row`: label, amount, bar and caption in one block, which
+   is the order the questions are asked in.
+
+   The `.rep-*` markup classes are emitted by ReportRow as plain class strings, so these selectors
+   are :global() (a CSS-module local class would not reach them) — mirroring HistoryPage.module.css
+   / BalancesPage.module.css. NO token redefinition, NO literal colour, NO design-system override. */
 
 .reportsShell {
   width: 100%;
 }
 
+/* ── the trip total, above the tabs ───────────────────────────────────────── */
+.tripTotal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  padding: var(--sp-2) 0 var(--sp-5);
+}
+.tripTotal :global(.money.lg) {
+  font-size: 40px;
+}
+.totalMeta {
+  font-size: 13px;
+  color: var(--fg-subtle);
+}
+
 /* segmented tab control — full-width on this screen */
 .segWrap {
-  margin-bottom: var(--sp-6);
+  margin-bottom: var(--sp-4);
 }
 .fullSeg {
   display: flex;
@@ -32,55 +47,47 @@
   display: block;
 }
 
-/* card section header (chart card / table card) */
-:global(.card-head) {
+/* ── one report row: label + amount, a proportion bar, a caption ──────────── */
+:global(.rep-row) {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-5) var(--sp-5) var(--sp-3);
+  flex-direction: column;
+  gap: 7px;
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
 }
-:global(.card-head) h2 {
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+:global(.rep-top) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-:global(.card-head) :global(.ch-meta) {
-  font-size: 13px;
-  color: var(--fg-subtle);
+:global(.rep-label) {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.rep-amt) {
+  font-size: 15px;
+  flex: none;
+}
+:global(.rep-pill) {
+  flex: none;
+  white-space: nowrap;
+}
+:global(.rep-pill) :global(.money) {
+  font-size: 13.5px;
+  color: inherit;
+}
+:global(.rep-pill) :global(.money) :global(.cur),
+:global(.rep-pill) :global(.money) :global(.minor) {
+  color: inherit;
+  opacity: 0.78;
 }
 
-/* chart: horizontal bars, one light source, coral accent for the leader */
-:global(.chart) {
-  padding: var(--sp-1) var(--sp-5) var(--sp-5);
-}
-:global(.bar-row) {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 7px;
-  padding: var(--sp-3) 0;
-}
-:global(.bar-row) + :global(.bar-row) {
-  border-top: 1px solid var(--border);
-}
-:global(.bar-top) {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--sp-3);
-}
-:global(.bar-label) {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--fg);
-}
-:global(.bar-amt) {
-  font-size: 14px;
-}
-:global(.bar-track) {
-  height: 10px;
+:global(.rep-track) {
+  height: 8px;
   border-radius: var(--r-sm);
   background: var(--surface-sunken);
   /* A hairline, not a literal drop shadow: the old `inset 0 1px 2px oklch(22% …/0.05)` was a
@@ -88,7 +95,7 @@
   box-shadow: inset 0 0 0 1px var(--border);
   overflow: hidden;
 }
-:global(.bar-fill) {
+:global(.rep-fill) {
   height: 100%;
   border-radius: var(--r-sm);
   background: var(--border-strong);
@@ -97,133 +104,37 @@
   transform: scaleX(var(--v, 0));
   transition: transform var(--dur-slow) var(--ease-out);
 }
-:global(.bar-row.lead) :global(.bar-fill) {
+/* Exactly ONE row wears the accent — the largest. An accent on every bar is not an accent. */
+:global(.rep-row.lead) :global(.rep-fill) {
   background: var(--accent);
 }
-:global(.bar-row.lead) :global(.bar-amt) {
+:global(.rep-row.lead) :global(.rep-amt) {
   color: var(--accent-hover);
 }
-:global(.bar-row.zero) :global(.bar-fill) {
+:global(.rep-row.zero) :global(.rep-fill) {
   background: var(--border);
 }
-:global(.bar-meta) {
-  font-size: 12px;
-  color: var(--fg-subtle);
-}
-:global(.bar-meta) b {
-  color: var(--fg-muted);
-  font-weight: 700;
-}
 
-/* aligned table (categories / payers) */
-:global(.rep-table) {
-  width: 100%;
-  border-collapse: collapse;
-}
-:global(.rep-table) th {
-  text-align: left;
+:global(.rep-caption) {
   font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--fg-subtle);
-  padding: 0 var(--sp-5) var(--sp-2);
 }
-:global(.rep-table) th:global(.num),
-:global(.rep-table) td:global(.num) {
-  text-align: right;
-}
-:global(.rep-table) td {
-  padding: var(--sp-3) var(--sp-5);
-  font-size: 15px;
-  vertical-align: middle;
-}
-:global(.rep-table) tbody tr + tr td {
-  border-top: 1px solid var(--border);
-}
-:global(.rep-table) :global(.swatch) {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  margin-right: var(--sp-2);
-  vertical-align: middle;
-  background: var(--border-strong);
-  flex-shrink: 0;
-}
-:global(.rep-table) tr:global(.lead) :global(.swatch) {
-  background: var(--accent);
-}
-:global(.rep-table) tr:global(.zero) :global(.swatch) {
-  background: var(--border);
-}
-:global(.rep-table) :global(.cat-name) {
+:global(.rep-caption) :global(.money) {
+  font-size: inherit;
   font-weight: 600;
-  display: flex;
-  align-items: center;
-}
-:global(.rep-table) :global(.cat-name) :global(.cn-sub) {
-  font-weight: 400;
-  font-size: 12px;
-  color: var(--fg-subtle);
-  margin-left: 6px;
-}
-:global(.rep-table) :global(.money) {
-  font-size: 15px;
-}
-
-/* person cell: avatar + name + settle hint */
-:global(.who-cell) {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-:global(.who-cell) :global(.avatar) {
-  width: 34px;
-  height: 34px;
-  font-size: 12px;
-}
-:global(.who-cell) :global(.wc-name) {
-  font-weight: 600;
-}
-:global(.who-cell) :global(.wc-sub) {
-  display: block;
-  font-size: 12px;
-  color: var(--fg-subtle);
-  font-weight: 400;
-}
-:global(.net-line) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-}
-:global(.net-line) :global(.status) {
-  white-space: nowrap;
-}
-:global(.net-line) :global(.status) :global(.money) {
-  font-size: 14px;
-}
-:global(.net-line) :global(.status) :global(.money) :global(.cur),
-:global(.net-line) :global(.status) :global(.money) :global(.minor) {
   color: inherit;
-  opacity: 0.78;
+}
+:global(.rep-caption) :global(.money) :global(.cur),
+:global(.rep-caption) :global(.money) :global(.minor) {
+  color: inherit;
 }
 
-/* the per-payer explainer note under the table */
+/* the one-line glossary at the head of «По людям» — said once, not per column */
 .pplNote {
   font-size: 12px;
   color: var(--fg-subtle);
-  margin-top: var(--sp-3);
-  padding: 0 var(--sp-5) var(--sp-5);
+  padding: var(--sp-4) var(--sp-4) var(--sp-1);
   line-height: 1.5;
-}
-
-/* screen-local card flavors (overflow clip so the chart bars never bleed the radius) */
-.catCard,
-.pplCard,
-.tableCard {
-  overflow: hidden;
 }
 
 /* empty / error helpers */
@@ -232,53 +143,34 @@
   margin-inline: auto;
   padding: var(--sp-6) var(--sp-4) 0;
 }
-.emptyCard {
-  padding: var(--sp-2);
-}
 .errorAlt {
   padding-top: var(--sp-5);
 }
 
-/* loading skeleton padding/lines */
-.skPad {
-  padding: var(--sp-5);
-}
-.skLine {
-  margin-bottom: var(--sp-4);
-}
-
 /* ============ DESKTOP ============ */
 @media (min-width: 1024px) {
-  /* by-category: chart card + table card SIDE BY SIDE, equal-height */
-  .panel :global(.dash-2col.even) {
-    align-items: stretch;
+  /* A report is a document too: give it a measure rather than stretching three bars over 1040px. */
+  .reportsShell {
+    max-width: 720px;
+    margin-inline: auto;
   }
-  .catCard,
-  .tableCard {
-    display: flex;
-    flex-direction: column;
+  .tripTotal {
+    padding: 0 0 var(--sp-6);
   }
-  .tableCard :global(.rep-table) {
-    flex: 1;
+  .tripTotal :global(.money.lg) {
+    font-size: 48px;
   }
-  /* person table breathes wider */
-  .pplCard :global(.rep-table) td {
-    padding: var(--sp-4) var(--sp-6);
+  :global(.rep-row) {
+    padding: var(--sp-4) var(--sp-6) var(--sp-5);
   }
-  .pplCard :global(.rep-table) th {
-    padding: var(--sp-2) var(--sp-6);
-  }
-  :global(.card-head) {
-    padding: var(--sp-6) var(--sp-6) var(--sp-3);
-  }
-  :global(.chart) {
-    padding: var(--sp-1) var(--sp-6) var(--sp-6);
+  .pplNote {
+    padding: var(--sp-5) var(--sp-6) var(--sp-1);
   }
 }
 
-/* honor reduced motion — freeze the bar-fill grow */
+/* honor reduced motion — freeze the bar grow */
 @media (prefers-reduced-motion: reduce) {
-  :global(.bar-fill) {
+  :global(.rep-fill) {
     transition: none;
   }
 }

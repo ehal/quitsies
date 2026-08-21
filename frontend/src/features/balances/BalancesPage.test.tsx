@@ -2,14 +2,14 @@
 // user-event), all against the verbatim Greek-trip fixtures:
 //
 //   1. Normal: the hero <Money> shows the SERVER `balance` string for the viewer (Женя, +€142.50) —
-//      NOT a recomputed value; the per-payer cells render (Толя −€118.00, Тимофей −€24.50); each edge
-//      shows the claim «{debtor} должен {creditor}» + a «Записать оплату» control that navigates to
-//      /trips/:id/settle carrying the REAL debtor/creditor payer ids + amount via router state. A
-//      screen-level no-recompute guard asserts every on-screen money value is one of the fixture
-//      strings (the SPA derived nothing).
-//   2. All-settled (`edges: []`): the celebrated AllSettled renders («Никто никому не должен») and the
-//      directed edge list does NOT (the three readings stay distinct).
-//   3. A 500 on balances → a retryable error (the «Попробовать снова» action is offered).
+//      NOT a recomputed value; each wallet cell renders its PAIR (Толя −€118.00 «за себя и Вику»,
+//      Тимофей −€24.50) with a word under the amount; each transfer row states its direction and is
+//      itself the «Записать оплату» control, navigating to /trips/:id/settle carrying the REAL
+//      debtor/creditor payer ids + amount via router state. A screen-level no-recompute guard
+//      asserts every on-screen money value is one of the fixture strings (the SPA derived nothing).
+//   2. All-settled (`edges: []`): «Все в расчёте» fills the transfers section while the hero and the
+//      wallets stay on screen, and no transfer row renders (the readings stay distinct).
+//   3. A 500 on balances → a retryable error (the «Повторить» action is offered).
 //
 // The page reads useActiveTrip() (trip + persons + currency + payerNodes) and useSession() (viewer
 // id) — so each render wraps it in SessionProvider + an ActiveTripProvider mounted at the real
@@ -75,8 +75,8 @@ describe("BalancesPage — normal", () => {
     expect(hero).toHaveTextContent(".50");
     expect(hero.className).toContain("credit");
 
-    // The per-payer grid renders all three payer nodes by name (dependents never appear as cells).
-    // Scope to the `.payer-net` grid — names also appear inside the edge claims below it.
+    // The wallet grid renders all three payer nodes by name (a dependent is never its own cell).
+    // Scope to the `.payer-net` grid — names also appear inside the transfer rows below it.
     const payerNet = container.querySelector(".payer-net") as HTMLElement;
     expect(payerNet).toBeTruthy();
     expect(within(payerNet).getByText("Толя")).toBeInTheDocument();
@@ -84,35 +84,42 @@ describe("BalancesPage — normal", () => {
     // The viewer cell is suffixed «· вы».
     expect(within(payerNet).getByText("Женя · вы")).toBeInTheDocument();
 
+    // The people who settle THROUGH a wallet are visible on it — the fix that put Галя and Вика
+    // back on the screen that decides what they owe. The name is inflected for the phrase.
+    expect(within(payerNet).getByText("за себя и Галю")).toBeInTheDocument();
+    expect(within(payerNet).getByText("за себя и Вику")).toBeInTheDocument();
+    expect(within(payerNet).getByText("за себя и Юлю")).toBeInTheDocument();
+
+    // Every amount carries a WORD, not just a sign and a colour.
+    expect(within(payerNet).getByText("получает")).toBeInTheDocument();
+    expect(within(payerNet).getAllByText("отдаёт").length).toBe(2);
+
     // The reconcile trust line is a static server signal (not a client sum).
     expect(screen.getByText("Сумма позиций сходится в ноль")).toBeInTheDocument();
   });
 
-  it("lists the directed edges with the «{debtor} должен {creditor}» claim and a settle shortcut", async () => {
+  it("lists the directed transfers, each row itself the «Записать оплату» control", async () => {
     const { container } = renderBalances();
     await screen.findByLabelText(/вам должны 142/);
 
-    // Three directed edges, each stating the direction — colorblind-safe, and readable without
+    // Three directed transfers, each stating the direction — colorblind-safe, and readable without
     // relying on position alone. The claim keeps both names in the NOMINATIVE and puts an arrow
     // between them, because Russian dative cannot be derived from an arbitrary display name; the
-    // direction is spelled out for assistive tech in the aria-label.
-    const edgeCard = container.querySelector(".edge-card") as HTMLElement;
-    expect(edgeCard).toBeTruthy();
-    const claims = within(edgeCard).getAllByLabelText(/^Должник .+, получатель .+$/);
-    expect(claims.length).toBe(3);
+    // direction is spelled out for assistive tech in the row's accessible name.
+    const card = container.querySelector(".transfer-card") as HTMLElement;
+    expect(card).toBeTruthy();
+    const rows = within(card).getAllByRole("button", {
+      name: /^Записать оплату: должник .+, получатель .+$/,
+    });
+    expect(rows.length).toBe(3);
 
-    // The first edge (Толя → Женя, €100.00) names Толя as debtor and Женя as creditor.
-    // NOTE: this used to assert the substring "Жен" with a comment claiming it matched the dative
-    // «Жене». It never did — the app rendered «должен Женя», and "Жен" matched the nominative just
-    // as happily, so the grammatical bug sat behind a green test.
-    const firstClaim = claims[0];
-    expect(firstClaim).toHaveAttribute("aria-label", "Должник Толя, получатель Женя");
-    expect(firstClaim).toHaveTextContent("Толя");
-    expect(firstClaim).toHaveTextContent("Женя");
+    // The first transfer (Толя → Женя, €100.00) names Толя as debtor and Женя as creditor.
+    expect(rows[0]).toHaveAccessibleName("Записать оплату: должник Толя, получатель Женя");
+    expect(rows[0]).toHaveTextContent("Толя");
+    expect(rows[0]).toHaveTextContent("Женя");
 
-    // Each edge offers «Записать оплату».
-    const settleButtons = within(edgeCard).getAllByRole("button", { name: "Записать оплату" });
-    expect(settleButtons.length).toBe(3);
+    // The instruction is said ONCE under the list, not repeated on every row.
+    expect(screen.getByText("Тап по строке — записать оплату")).toBeInTheDocument();
   });
 
   it("hands the REAL debtor/creditor payer ids + amount to settle via router state", async () => {
@@ -120,9 +127,9 @@ describe("BalancesPage — normal", () => {
     renderBalances();
     await screen.findByLabelText(/вам должны 142/);
 
-    // Click the first edge's «Записать оплату» (Толя → Женя, €100.00).
-    const settleButtons = screen.getAllByRole("button", { name: "Записать оплату" });
-    await user.click(settleButtons[0]);
+    // Tap the first transfer row (Толя → Женя, €100.00) — the row IS the control.
+    const rows = screen.getAllByRole("button", { name: /^Записать оплату: / });
+    await user.click(rows[0]);
 
     // The settle route received the REAL payer ids (NOT slugs) + the server amount string.
     const sentinel = await screen.findByTestId("settle-state");
@@ -152,7 +159,7 @@ describe("BalancesPage — normal", () => {
 });
 
 describe("BalancesPage — all-settled", () => {
-  it("renders the celebrated AllSettled (NOT the edge list) when edges is empty", async () => {
+  it("fills the transfers section with «Все в расчёте» and keeps the wallets on screen", async () => {
     server.use(
       http.get("*/api/trips/:id/balances/", () => HttpResponse.json(greek.balancesAllSettled)),
     );
@@ -160,12 +167,32 @@ describe("BalancesPage — all-settled", () => {
     const { container } = renderBalances();
 
     // The celebrated copy renders…
-    expect(await screen.findByText("Никто никому не должен")).toBeInTheDocument();
-    expect(screen.getByText("Все балансы сведены к нулю.")).toBeInTheDocument();
-    // …and there is NO directed-edge list / settle control (distinct from the normal reading).
-    // (The brand subtitle «кто кому должен» lives in the shell, so we assert on the edge-card DOM.)
-    expect(container.querySelector(".edge-card")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Записать оплату" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Все в расчёте" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Никто никому не должен — все балансы сведены к нулю."),
+    ).toBeInTheDocument();
+    // …with NO transfer row (distinct from the normal reading)…
+    expect(container.querySelector(".transfer-card")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Записать оплату: / })).not.toBeInTheDocument();
+    // …and the wallets stay visible, which is exactly when they are most reassuring to see.
+    expect(container.querySelector(".payer-net")).toBeTruthy();
+    expect(screen.getByText("Сумма позиций сходится в ноль")).toBeInTheDocument();
+  });
+
+  it("is a DIFFERENT reading from «nothing recorded yet»", async () => {
+    // An empty per_payer means the ledger is empty; a populated one with no edges means it nets
+    // out. Collapsing the two would tell a group with unpaid debts that they have none.
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => HttpResponse.json({ per_payer: [], edges: [] })),
+    );
+
+    renderBalances();
+
+    expect(
+      await screen.findByRole("heading", { name: "Пока никто никому не должен" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Все в расчёте" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Добавить расход/ })).toBeInTheDocument();
   });
 });
 
@@ -183,9 +210,9 @@ describe("BalancesPage — error", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument(),
     );
-    // Not the all-settled / normal readings. THIS is the bug the state exists for: an empty
-    // balances screen and «никто никому не должен» must never be the same picture.
-    expect(screen.queryByText("Никто никому не должен")).not.toBeInTheDocument();
+    // Not the all-settled / normal readings. THIS is the bug the state exists for: a failed
+    // balances screen and «все в расчёте» must never be the same picture.
+    expect(screen.queryByRole("heading", { name: "Все в расчёте" })).not.toBeInTheDocument();
   });
 
   it("does not sit on a skeleton forever when the TRIP itself fails to load", async () => {

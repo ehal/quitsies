@@ -1,14 +1,28 @@
-/* ExpenseDetailPage.module.css — screen-local LAYOUT for the "show-the-math" expense detail, ported
-   from design/expense-detail.html's <style> block (the 2-col detail grid, the кто ел/пил layer rows,
-   the food/alcohol split key, the per-person shares table, the per-payer roll-up, the receipt states,
-   and the lightbox). NO token redefinition and NO design-system class override — only the screen-local
-   vocabulary that design-system.css does not already carry (.card/.section-label/.stack-x/.t-x/.field/
-   .avatar/.money/.banner all live there). These selectors are :global() because the markup classes are
-   emitted by this screen's own components (SharesTable/ReceiptPanel) + the page JSX, not by
-   CSS-module-scoped names. .edPage is a module-scoped layout hook the page references by name. */
+/* ExpenseDetailPage.module.css — screen-local LAYOUT for the expense card (R07).
+
+   The card is ONE reading column now, top to bottom: what the bill was → how it was split → the
+   receipt → the actions. It used to be a two-column grid whose side column held the actions and
+   the receipt — which on a phone stacked AFTER the math, putting «Удалить расход» between the
+   reader and the routine «Прикрепить чек». The side column is gone; on a wide screen the column
+   simply centres rather than stranding 360px of nothing.
+
+   NO token redefinition and NO design-system class override — only the screen-local vocabulary
+   design-system.css does not already carry. These selectors are :global() because the markup
+   classes are emitted by this screen's own components (SharesTable/ReceiptPanel) + the page JSX.
+   .edPage / .headCard / .actions are module-scoped hooks the page references by name. */
 
 .edPage {
   display: block;
+}
+
+/* The header card holds two stacked blocks (identity, then the total) with a hairline between. */
+.headCard {
+  overflow: hidden;
+}
+
+/* The actions card closes the page — deliberately last, and after the receipt. */
+.actions {
+  margin-top: var(--sp-2);
 }
 
 /* the success toast host (bottom-center) */
@@ -20,104 +34,131 @@
   z-index: 50;
 }
 
-/* ── total / header card ─────────────────────────────────────────────────── */
+/* ── header card: identity, then the total ───────────────────────────────── */
 :global(.detail-head) {
   display: flex;
-  flex-direction: column;
-  gap: var(--sp-4);
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
 }
-:global(.detail-head) :global(.total) {
+:global(.detail-head) :global(.head-main) {
+  min-width: 0;
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--sp-4);
+  flex-direction: column;
+  gap: 2px;
 }
-:global(.detail-head) :global(.total) :global(.ttl) {
+:global(.detail-head) :global(.ttl) {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 22px;
+  font-size: 20px;
   line-height: 1.2;
   letter-spacing: -0.02em;
-  max-width: 22ch;
 }
-:global(.detail-head.disabled) :global(.total) :global(.ttl) {
+:global(.detail-head) :global(.head-meta) {
+  font-size: 13px;
+  color: var(--fg-subtle);
+}
+:global(.detail-head.disabled) :global(.ttl) {
   text-decoration: line-through;
   color: var(--fg-muted);
 }
-:global(.meta-line) {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--fg-muted);
-  font-size: 14px;
-}
 
-/* ── layer heads (кто ел / пил / платил) ─────────────────────────────────── */
-:global(.layer-head) {
+/* The total sits on its own line, label left and the number right — the one place on the card
+   where a figure is allowed to be loud. */
+:global(.head-total) {
   display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-3);
-}
-:global(.avatars) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-}
-:global(.av-tag) {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 11px 5px 5px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  font-size: 14px;
-  font-weight: 600;
-}
-:global(.av-tag) :global(.avatar) {
-  width: 26px;
-  height: 26px;
-  font-size: 11px;
-}
-:global(.av-tag.pay) {
-  display: flex;
-  width: 100%;
-  justify-content: flex-start;
-  min-height: 44px;
-}
-:global(.av-tag.pay) :global(.money) {
-  margin-left: auto;
-  font-weight: 700;
-}
-
-/* ── food/alcohol split key ──────────────────────────────────────────────── */
-:global(.split-key) {
-  display: flex;
-  flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
-  gap: var(--sp-3);
+  gap: var(--sp-4);
+  padding: 0 var(--sp-4) var(--sp-4);
+}
+:global(.head-total) :global(.ht-label) {
   font-size: 13px;
-}
-:global(.split-key) :global(.k) {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--fg-muted);
   font-weight: 600;
+  color: var(--fg-subtle);
 }
-:global(.split-key) :global(.sw) {
+:global(.head-total) :global(.money.lg) {
+  font-size: 40px;
+}
+
+/* SharesTable's root. It owns the space between its two sections, and that space is NOT free:
+   `.sec-head:first-child` cancels the heading's own top margin (it is always the first child of
+   its section), so without a gap here «Между плательщиками» sits flush against the equation pill
+   that closes the section above it. */
+:global(.shares-math) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+/* ── «Как разделили»: the story, then the per-person list, in one card ───── */
+:global(.split-card) {
+  overflow: hidden;
+}
+:global(.split-story) > :global(.story-line) {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: var(--sp-3) var(--sp-4);
+  font-size: 14px;
+  line-height: 1.5;
+}
+:global(.split-story) > :global(.story-line) + :global(.story-line) {
+  border-top: 1px solid var(--border);
+}
+/* Inside a sentence an amount is a word, not a figure in a column: it takes the sentence's size
+   and colour, pennies included, instead of splitting «€100.00» into three greys. */
+:global(.split-story) :global(.money),
+:global(.split-story) :global(.money) :global(.cur),
+:global(.split-story) :global(.money) :global(.minor) {
+  font-size: inherit;
+  color: inherit;
+}
+/* The swatch ties a sentence to the layer it describes. Shape, not just colour: the personal and
+   alcohol swatches are outlined so the three are distinguishable without hue. */
+:global(.story-line) :global(.sw) {
   width: 10px;
   height: 10px;
   border-radius: 3px;
-  flex-shrink: 0;
+  flex: none;
+  margin-top: 6px;
 }
-:global(.split-key) :global(.sw.food) {
+:global(.story-line) :global(.sw.shared) {
   background: var(--accent);
 }
-:global(.split-key) :global(.sw.alc) {
-  background: color-mix(in oklab, var(--accent) 26%, var(--surface));
-  border: 1px solid var(--border);
+:global(.story-line) :global(.sw.personal) {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+:global(.story-line) :global(.sw.alcohol) {
+  background: var(--accent-weak);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+/* The closing equation. It reads as a trust line, so it takes the .reconcile mint treatment. */
+/* It carries BOTH .reconcile and .split-sum; naming both keeps the layout independent of which
+   stylesheet the bundler happens to emit first. */
+:global(.reconcile.split-sum) {
+  margin-top: var(--sp-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+}
+:global(.reconcile.split-sum) :global(.sum-eq) {
+  font-variant-numeric: tabular-nums;
+}
+:global(.reconcile.split-sum) :global(.money) {
+  font-size: inherit;
+  color: inherit;
+}
+:global(.reconcile.split-sum) :global(.money) :global(.cur),
+:global(.reconcile.split-sum) :global(.money) :global(.minor) {
+  color: inherit;
+}
+:global(.reconcile.split-sum) :global(.sum-note) {
+  opacity: 0.8;
 }
 
 /* ── per-person shares table ─────────────────────────────────────────────── */
@@ -139,8 +180,11 @@
   color: var(--fg-subtle);
   padding-bottom: var(--sp-2);
 }
-:global(.shares) thead th.num,
-:global(.shares) td.num {
+/* The .num column has to be :global() too: a bare `.num` inside a CSS module is SCOPED, so this
+   rule compiled to `th.<hash>_num` and never matched the plain class the JSX emits — the «Доля»
+   column has been left-aligned since it was written, quietly, because nothing rendered wrong. */
+:global(.shares) thead th:global(.num),
+:global(.shares) td:global(.num) {
   text-align: right;
 }
 :global(.shares) tbody tr + tr td {
@@ -156,44 +200,59 @@
   height: 30px;
   font-size: 12px;
 }
+/* «пил», said on the row that already names the person — instead of a second table listing the
+   same people under a «Кто пил» heading. */
+:global(.shares) :global(.drank-tag) {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-hover);
+  background: var(--accent-weak);
+  border-radius: var(--r-sm);
+  padding: 2px 7px;
+  white-space: nowrap;
+}
 :global(.shares) :global(.who-cell) :global(.nm) {
   font-weight: 600;
 }
 
-/* ── roll-up to payer nodes ──────────────────────────────────────────────── */
-:global(.rollup) :global(.edge) {
+/* ── «Между плательщиками»: one row per wallet ───────────────────────────── */
+:global(.rollup) :global(.ru-row) {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: 10px;
   padding: var(--sp-3) var(--sp-4);
   min-height: 56px;
 }
-:global(.rollup) :global(.edge) + :global(.edge) {
-  border-top: 1px solid var(--border);
-}
-:global(.rollup) :global(.who) {
+:global(.rollup) :global(.ru-main) {
+  flex: 1;
+  min-width: 0;
   display: flex;
-  align-items: center;
-  gap: var(--sp-2);
+  flex-direction: column;
 }
-:global(.rollup) :global(.who) :global(.avatar) {
-  width: 30px;
-  height: 30px;
+:global(.rollup) :global(.ru-name) {
+  font-weight: 600;
+  font-size: 14.5px;
+}
+:global(.rollup) :global(.ru-sub) {
   font-size: 12px;
-}
-:global(.rollup) :global(.who) :global(.nm) {
-  font-weight: 600;
-  font-size: 14px;
-}
-:global(.rollup) :global(.edge-amt) {
-  margin-left: auto;
-  text-align: right;
-}
-:global(.rollup) :global(.edge-amt) :global(.t-micro) {
   color: var(--fg-subtle);
-  display: block;
-  text-align: right;
+}
+:global(.rollup) :global(.ru-sub) :global(.money) {
+  font-size: inherit;
   font-weight: 600;
+}
+:global(.rollup) :global(.ru-right) {
+  text-align: right;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+:global(.rollup) :global(.ru-right) :global(.money) {
+  font-size: 15px;
+}
+:global(.rollup) :global(.ru-right) :global(.amt-word) {
+  display: block;
 }
 
 /* ── meta facts (side rail) ──────────────────────────────────────────────── */
@@ -218,6 +277,15 @@
 /* ── soft-deleted banner ─────────────────────────────────────────────────── */
 :global(.deleted-note) {
   text-decoration: none;
+}
+
+/* the receipt panel's own secondary line */
+:global(.meta-line) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--fg-muted);
+  font-size: 14px;
 }
 
 /* ── receipt states ──────────────────────────────────────────────────────── */
@@ -377,56 +445,30 @@
   box-shadow: var(--e2);
 }
 
-/* skeleton helper rows (loading) */
-:global(.sk-row) {
+/* ── ONE reading column, at every width ──────────────────────────────────── */
+:global(.detail-grid) {
   display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-4);
+  flex-direction: column;
+  gap: var(--sp-6);
 }
-:global(.sk-row) + :global(.sk-row) {
-  border-top: 1px solid var(--border);
+:global(.detail-grid) > :global(.col-main) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-width: 0;
 }
 
-/* ── DESKTOP: two columns (main = the math, side = meta/actions/receipt) ───── */
 @media (min-width: 1024px) {
+  /* A card is a document, not a dashboard: give it a measure and centre it, rather than stretching
+     a bill across 1040px because the space happens to be there. */
   :global(.detail-grid) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 360px;
-    align-items: start;
-    gap: var(--sp-8);
+    max-width: 720px;
+    margin-inline: auto;
   }
-  :global(.detail-grid) > :global(.col-main) {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-6);
-    min-width: 0;
+  :global(.detail-head) {
+    padding: var(--sp-5);
   }
-  :global(.detail-grid) > :global(.col-side) {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-6);
-    position: sticky;
-    top: var(--sp-8);
-  }
-  :global(.layers-grid) {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--sp-6);
-  }
-}
-
-/* mobile stacks single-column with the side column following the math */
-@media (max-width: 1023px) {
-  :global(.detail-grid) {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-6);
-  }
-  :global(.detail-grid) > :global(.col-main),
-  :global(.detail-grid) > :global(.col-side) {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-6);
+  :global(.head-total) {
+    padding: 0 var(--sp-5) var(--sp-5);
   }
 }

@@ -299,3 +299,72 @@ def test_wr01_inv5_violation_raises_not_silently_passed(
     monkeypatch.setattr(orchestrators, "net_balances", _duplicate_pair_edges)
     with pytest.raises(AssertionError, match="INV-5"):
         compute_balances([(e, _overlay())])
+
+
+# --------------------------------------------------------------------------- #
+# per_payer_paid — the Σ(paid) half of the balance, exposed rather than discarded
+# --------------------------------------------------------------------------- #
+def test_per_payer_paid_is_keyed_by_RESOLVED_payer_node_not_by_who_handed_over_the_cash() -> None:
+    """A dependent's payment belongs to the wallet it settles through.
+
+    This is the field the expense card reads to say «заплатил €X» / «не платил». Keyed on the raw
+    payment row it would say «не платил» under a wallet whose own balance says it is owed money —
+    the card contradicting itself on the one screen whose job is showing the math.
+    """
+    # Галя (2) settles through Женя (1); Галя physically pays the whole 120.00 bill for four.
+    e = ExpenseInput(
+        total_minor=12000,
+        is_food=True,
+        participations=(
+            ParticipationInput(1, ate=True, drank=False),
+            ParticipationInput(2, ate=True, drank=False),
+            ParticipationInput(3, ate=True, drank=False),
+            ParticipationInput(4, ate=True, drank=False),
+        ),
+        alcohol_lines=(),
+        payments=(PaymentInput(payer_person_id=2, amount_minor=12000),),
+    )
+    overlay = PayerOverlay(settled_by=((2, 1), (4, 3)))
+
+    b = compute_expense_breakdown(e, overlay)
+    paid = dict(b.per_payer_paid)
+
+    # The money is credited to Женя's wallet, not to Галя as a node of her own.
+    assert paid == {1: 12000}
+    assert 2 not in paid
+    # And it is exactly the term the signed balance subtracted the charge from.
+    charge = dict(b.per_payer_charge)
+    for payer, balance in b.per_payer_balance:
+        assert balance == paid.get(payer, 0) - charge.get(payer, 0)
+
+
+def test_per_payer_paid_sums_two_payments_from_the_same_wallet() -> None:
+    """Both spouses paying is ONE wallet fronting the total, not two half-payers (CC-63)."""
+    e = ExpenseInput(
+        total_minor=15000,
+        is_food=True,
+        participations=(
+            ParticipationInput(1, ate=True, drank=False),
+            ParticipationInput(2, ate=True, drank=False),
+        ),
+        alcohol_lines=(),
+        payments=(
+            PaymentInput(payer_person_id=1, amount_minor=10000),
+            PaymentInput(payer_person_id=2, amount_minor=5000),
+        ),
+    )
+    overlay = PayerOverlay(settled_by=((2, 1),))
+
+    assert dict(compute_expense_breakdown(e, overlay).per_payer_paid) == {1: 15000}
+
+
+def test_per_payer_paid_is_empty_for_a_comped_bill_nobody_paid_for() -> None:
+    """A €0.00 row has no payments, so no wallet fronted anything — an empty tuple, not a zero."""
+    e = ExpenseInput(
+        total_minor=0,
+        is_food=True,
+        participations=(ParticipationInput(1, ate=True, drank=False),),
+        alcohol_lines=(),
+        payments=(),
+    )
+    assert compute_expense_breakdown(e, PayerOverlay(settled_by=())).per_payer_paid == ()

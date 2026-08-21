@@ -20,3 +20,56 @@ export function pluralRu(n: number, one: string, few: string, many: string): str
 export function participantsWord(n: number): string {
   return pluralRu(n, "участник", "участника", "участников");
 }
+
+/** «N перевод/перевода/переводов» — the netted transfer rows on the balances screen. */
+export function transfersWord(n: number): string {
+  return pluralRu(n, "перевод", "перевода", "переводов");
+}
+
+/** «N операция/операции/операций» — the non-money item count in a history day header. */
+export function operationsWord(n: number): string {
+  return pluralRu(n, "операция", "операции", "операций");
+}
+
+/** «N кошелёк/кошелька/кошельков» — payer nodes, phrased as wallets on the balances screen. */
+export function walletsWord(n: number): string {
+  return pluralRu(n, "кошелёк", "кошелька", "кошельков");
+}
+
+/** «N счёт/счёта/счетов» — bills, in the reports hero and each category row. */
+export function billsWord(n: number): string {
+  return pluralRu(n, "счёт", "счёта", "счетов");
+}
+
+/** «N человек/человека/человек» — heads, where «участник» would be too formal. */
+export function peopleWord(n: number): string {
+  return pluralRu(n, "человек", "человека", "человек");
+}
+
+/**
+ * The collective numeral phrase the split story uses: «на пятерых», «на двоих».
+ *
+ * Russian counts a group of people with a collective numeral, and «на 5 человек» — the shape a
+ * template produces — reads like a form field next to «Ели все шестеро». The words only exist up
+ * to ten in common use, so beyond that it falls back to the digits, which at that size is what a
+ * person would say anyway.
+ */
+const COLLECTIVE_NA: readonly string[] = [
+  "", // 0 — never rendered (a layer with no members has no sentence)
+  "на одного",
+  "на двоих",
+  "на троих",
+  "на четверых",
+  "на пятерых",
+  "на шестерых",
+  "на семерых",
+  "на восьмерых",
+  "на девятерых",
+  "на десятерых",
+];
+
+/** «на пятерых» for 1–10; «на 14 человек» beyond that; "" for a count of 0 or less. */
+export function naCollective(n: number): string {
+  if (n <= 0) return "";
+  return COLLECTIVE_NA[n] ?? `на ${n} ${peopleWord(n)}`;
+}

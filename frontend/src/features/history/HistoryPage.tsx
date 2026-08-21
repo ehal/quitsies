@@ -10,12 +10,13 @@
 // count; row totals are server strings via <Money>. No element scroll-into-view API — the cursor is
 // driven by an explicit «Загрузить ещё» button (history.md keeps a tappable affordance, no auto-scroll).
 //
-// Lifecycle (shared error/state pattern), mutually exclusive + visually distinct:
-//   isLoading            → a ledger-shaped Skeleton (day-head + sk-rows)
-//   success && empty     → EmptyState («Расходов пока нет» + CTA «Добавить расход» → expenses/new)
-//                          — DISTINCT from loading (an empty feed is not a spinner)
-//   success && rows      → day-grouped <HistoryRow> sections + a load-more affordance while hasNextPage
-//   isError              → 403 no-access (no retry) / 401 session line / 5xx retryable
+// Lifecycle — ONE reading at a time, from the shared ladder (lib/screenState):
+//   loading → a ledger-shaped Skeleton (day-head + rows), held back 150ms so a warm cache never
+//             flashes grey blocks at a feed that was already on screen
+//   empty   → EmptyState («Запишите первый расход» + CTA) — DISTINCT from loading, because an
+//             empty feed is not a spinner and must not look like one
+//   data    → day-grouped <HistoryRow> sections + a load-more affordance while hasNextPage
+//   error   → 403 no-access (no retry) / 401 session line / 5xx retryable
 //
 // A restore mutation invalidates ['history',id] + ['balances',id] (+ ['reports',id]) so the refetched
 // feed + balances reflect server truth — the SPA never recomputes a day total after a restore.
@@ -34,17 +35,20 @@ import { DeleteSettlementSheet } from "./DeleteSettlementSheet";
 import { listSettlements } from "../../api/settlements";
 import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
-import { formatDayLabel } from "../../lib/dates";
+import { formatDayHeading } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
-import { participantsWord } from "../../lib/plural";
+import { operationsWord, participantsWord } from "../../lib/plural";
+import { screenState } from "../../lib/screenState";
+import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import {
   AppShell,
   Banner,
   Button,
+  EmptyArt,
   EmptyState,
-  EMPTY_NO_EXPENSES,
+  EMPTY_NO_HISTORY,
   ErrorState,
   Icon,
   Skeleton,
@@ -219,15 +223,16 @@ export function HistoryPage() {
   const hrefFor = tripHrefFor(tripId);
 
   // EITHER the feed or the trip context failing is a failed screen: row totals need the trip's
-  // currency, and a missing currency used to pin the page to its skeleton forever (fix 1).
+  // currency, and a missing currency used to pin the page to its skeleton forever.
   const failed = historyQuery.isError || tripFailed;
-
-  // The success render needs the trip currency for <Money>; the history query can resolve before the
-  // trip query, leaving currency "" (Intl would throw). Treat "loading OR no currency yet" as loading.
-  const showLoading =
-    !failed && (historyQuery.isLoading || settlementsQuery.isLoading || !currency);
-
-  const isEmpty = !showLoading && !failed && groups.length === 0;
+  const state = screenState({
+    isError: failed,
+    isLoading: historyQuery.isLoading || settlementsQuery.isLoading,
+    // <Money> formats through Intl, which THROWS on an empty currency code.
+    ready: Boolean(currency),
+    isEmpty: groups.length === 0,
+  });
+  const showSkeleton = useDelayedFlag(state === "loading");
 
   return (
     <AppShell
@@ -251,7 +256,7 @@ export function HistoryPage() {
           transfer — the one thing that makes a debt look unpaid. Say it, and offer the retry;
           this is the same "a visible try again beats an invisible lie" rule the offline work
           established. Not a full-page error: the expenses that DID load are still worth seeing. */}
-      {!showLoading && !failed && settlementsQuery.isError ? (
+      {state !== "loading" && state !== "error" && settlementsQuery.isError ? (
         <Banner
           kind="error"
           title="Переводы не загрузились"
@@ -271,9 +276,11 @@ export function HistoryPage() {
         </Banner>
       ) : null}
 
-      {showLoading ? (
-        <LedgerSkeleton />
-      ) : failed ? (
+      {state === "loading" ? (
+        showSkeleton ? (
+          <LedgerSkeleton />
+        ) : null
+      ) : state === "error" ? (
         <HistoryError
           error={historyQuery.isError ? historyQuery.error : tripError}
           onRetry={() => {
@@ -282,17 +289,22 @@ export function HistoryPage() {
           }}
           retrying={historyQuery.isFetching || tripRetrying}
         />
-      ) : isEmpty ? (
+      ) : state === "empty" ? (
         <section data-state="empty" className={styles.stateCentered}>
           <EmptyState
-            title={EMPTY_NO_EXPENSES.title}
+            title={EMPTY_NO_HISTORY.title}
+            art={
+              <EmptyArt tone="muted">
+                <Icon name="history" />
+              </EmptyArt>
+            }
             action={
               <Button variant="primary" onClick={() => navigate(hrefFor("add"))}>
-                <Icon name="add" size={18} /> {EMPTY_NO_EXPENSES.cta}
+                <Icon name="add" size={18} /> {EMPTY_NO_HISTORY.cta}
               </Button>
             }
           >
-            {EMPTY_NO_EXPENSES.body}
+            {EMPTY_NO_HISTORY.body}
           </EmptyState>
         </section>
       ) : (
@@ -370,13 +382,15 @@ function LedgerList({
         {groups.map((group) => (
           <section key={group.dayKey} className={styles.dayGroup}>
             {/* Day header: the calendar date + a NON-money item count (NO money tally, FOLLOW-UP-4).
-                The date is the human reading — «Сегодня» / «Вчера» / «11 июня» — and it is the ONLY
-                place the date appears now: the rows below it dropped their repeat of it (fix 3). */}
+                It names the weekday — «11 июня, четверг» — because that is what locates you in the
+                trip: «11 июня» is a date, «четверг» is the day you remember the boat on. Today and
+                yesterday keep their word form. It is the ONLY place the date appears; the rows
+                below dropped their repeat of it. */}
             <div className="day-head">
-              <span className="day-n">{formatDayLabel(group.dayKey)}</span>
+              <span className="day-n">{formatDayHeading(group.dayKey)}</span>
               <span className="day-dot" aria-hidden="true" />
               <span className="day-date">
-                {group.rows.length} {pluralOps(group.rows.length)}
+                {group.rows.length} {operationsWord(group.rows.length)}
               </span>
             </div>
             <div className="day-list">
@@ -413,30 +427,23 @@ function LedgerList({
   );
 }
 
-/** Russian plural for "операция" (1 операция / 2-4 операции / 5+ операций). Non-money count only. */
-function pluralOps(n: number): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return "операция";
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "операции";
-  return "операций";
-}
-
 // --------------------------------------------------------------------------- //
 // Loading — a ledger-shaped skeleton (same geometry, greyed; not empty/error). //
 // --------------------------------------------------------------------------- //
 function LedgerSkeleton() {
   return (
-    <div className={styles.ledgerShell} aria-busy="true" data-state="loading">
+    <div className={styles.ledgerShell} data-state="loading">
       <div className="ledger">
         {[0, 1].map((d) => (
           <section key={d} className={styles.dayGroup}>
             <div className="day-head" style={{ position: "static" }}>
-              <Skeleton width={64} height={14} />
-              <Skeleton width={48} height={11} />
+              <Skeleton width={120} height={14} />
+              <Skeleton width={64} height={11} />
             </div>
             <div className="day-list">
-              <Skeleton variant="balance-row" rows={2} />
+              {/* The row shape, not a generic bar: the 38px category tile leads here exactly as it
+                  does in HistoryRow, so nothing jumps when the feed lands. */}
+              <Skeleton variant="history-row" rows={d === 0 ? 3 : 2} />
             </div>
           </section>
         ))}

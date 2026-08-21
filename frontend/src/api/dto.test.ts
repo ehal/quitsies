@@ -370,3 +370,41 @@ describe("dto — create/edit responses MUST parse via ExpenseDetail, not the na
     expect(typeof full.breakdown.alcohol_component).toBe("string");
   });
 });
+
+describe("dto — the dish array survives the parse boundary under the SERVER's key (Ф2 × Ф3)", () => {
+  // THE TEST THAT WOULD HAVE CAUGHT IT. Ф3 built the card's «Отдельно: Юля — €24.40» row against
+  // the brief's `personal_line_items`; Ф2 shipped the server emitting `personal_items`. Both
+  // branches were green and the feature was dead between them, because zod STRIPS keys it was
+  // not told about and the field is optional — so the card rendered no row, threw nothing and
+  // failed nothing. A parse-boundary test is the only place that gap is visible, since neither
+  // side's own suite ever sees the other side's spelling.
+  const serverShape = {
+    ...greek.tavernaWithDishDetail,
+    // exactly what backend/apps/expenses/services.py::_serialize_expense_result builds
+    personal_items: [{ person: greek.PERSON_IDS.yulya, title: "Отдельно: Юля", amount: "24.40" }],
+  };
+
+  it("keeps personal_items — the key the server actually sends", () => {
+    const parsed = ExpenseDetail.parse(serverShape);
+    expect(parsed.personal_items).toEqual([
+      { person: greek.PERSON_IDS.yulya, title: "Отдельно: Юля", amount: "24.40" },
+    ]);
+  });
+
+  it("keeps breakdown.personal_component, so the card's closing equality can speak", () => {
+    const parsed = ExpenseDetail.parse(serverShape);
+    // Ф3 renders «сходится с чеком» from the server COMPONENTS, not from the rendered rows —
+    // without this the card shows the dish lines and stays silent about the total.
+    expect(parsed.breakdown.personal_component).toBe("24.40");
+    expect(parsed.breakdown.food_component).toBe("108.00");
+  });
+
+  it("drops an array sent under the OLD key instead of silently half-working", () => {
+    const legacy = { ...greek.tavernaWithDishDetail } as Record<string, unknown>;
+    delete legacy.personal_items;
+    legacy.personal_line_items = [{ person: greek.PERSON_IDS.yulya, amount: "24.40" }];
+    const parsed = ExpenseDetail.parse(legacy);
+    expect(parsed.personal_items).toBeUndefined();
+    expect("personal_line_items" in parsed).toBe(false);
+  });
+});

@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { barFraction, maxTotalOf } from "./reportScale";
+import { barFraction, maxTotalOf, sharePercent } from "./reportScale";
 
 describe("reportScale.barFraction — a presentation (display) ratio, not money math", () => {
   it("returns the max value's share as 1 (the longest bar)", () => {
@@ -75,5 +75,34 @@ describe("reportScale.maxTotalOf — selects the largest total STRING (never a s
 
   it("returns a safe '0' for an empty dataset (no rows to select from)", () => {
     expect(barFraction("0.00", maxTotalOf([]))).toBe(0);
+  });
+});
+
+describe("sharePercent — the «53% трат» clause", () => {
+  it("reads a row's share of the SERVER's grand total", () => {
+    // The Greek fixture: 240.00 of 450.20 is 53%, 186.40 is 41%, 23.80 is 5%.
+    expect(sharePercent("240.00", "450.20")).toBe(53);
+    expect(sharePercent("186.40", "450.20")).toBe(41);
+    expect(sharePercent("23.80", "450.20")).toBe(5);
+  });
+
+  it("drops the clause when the server sent no grand total (deploy skew)", () => {
+    // Rather than summing the rows to invent one — which is the client money math the field
+    // exists to prevent.
+    expect(sharePercent("240.00", undefined)).toBeNull();
+  });
+
+  it("drops the clause rather than dividing by nothing", () => {
+    expect(sharePercent("0.00", "0.00")).toBeNull();
+    expect(sharePercent("10.00", "0.00")).toBeNull();
+    expect(sharePercent("10.00", "не число")).toBeNull();
+  });
+
+  it("says nothing about a €0.00 comped row", () => {
+    expect(sharePercent("0.00", "450.20")).toBeNull();
+  });
+
+  it("clamps a row that somehow exceeds the total, instead of printing «112% трат»", () => {
+    expect(sharePercent("500.00", "450.20")).toBe(100);
   });
 });

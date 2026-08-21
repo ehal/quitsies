@@ -963,9 +963,16 @@ def test_create_without_personal_items_is_unchanged(authenticated_client, user):
         "expense", "breakdown", "participations", "payments", "alcohol_lines",
         "receipt", "balances", "personal_items",
     }
+    # The exact key set, deliberately — this assertion is what tells us the response SHAPE moved,
+    # and it has already earned its keep once: Ф3 landed `per_payer_paid` and the two per-head
+    # display nominals while Ф2 was in flight, and this is the test that noticed at the merge.
+    # Adding a key here is a decision, not a formality: every client parses this body, and zod
+    # strips what it was not told about, so a field nobody adds to dto.ts is a field that silently
+    # does not exist.
     assert set(data["breakdown"]) == {
-        "per_individual", "per_payer_charge", "per_payer_balance",
+        "per_individual", "per_payer_charge", "per_payer_balance", "per_payer_paid",
         "food_component", "alcohol_component", "personal_component",
+        "food_per_eater", "alcohol_per_drinker",
     }
     # The math is the classic even split — a dishless bill is untouched by Ф2.
     assert data["breakdown"]["food_component"] == "30.00"

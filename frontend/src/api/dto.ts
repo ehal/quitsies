@@ -97,6 +97,19 @@ export const Breakdown = z.object({
       amount: z.string(), // MONEY = string (signed)
     }),
   ),
+  // What each WALLET fronted, with a dependent's payment already resolved onto the payer it
+  // settles through. NOT interchangeable with the top-level `payments` rows, which are keyed by
+  // the PERSON who handed over the money: for a couple where the dependent pays, those two live
+  // in different key spaces. `.optional()` for the usual deploy-skew reason — an older server
+  // omits it, and the card drops one clause rather than failing .parse().
+  per_payer_paid: z
+    .array(
+      z.object({
+        payer: z.number(),
+        amount: z.string(), // MONEY = string
+      }),
+    )
+    .optional(),
 });
 
 // GET /api/trips/:id/balances/ — compute_trip_balances. Keys: per_payer[].payer/balance,
@@ -133,15 +146,31 @@ export const ExpenseResult = z.object({
   balances: Balances,
 });
 
-// GET /api/trips/:id/reports/ — compute_trip_reports. ONLY by_category[].{category,name,total}
-// + by_payer[].{payer,total}. NO grand total, NO pct/count/comped, NO net/name on payer (the
-// "Чистый баланс" column composes balances.per_payer[].balance client-side).
+// GET /api/trips/:id/reports/ — compute_trip_reports: by_category[].{category,name,total,count,
+// alcohol_total} + by_payer[].{payer,total}, plus the trip-wide grand_total + expense_count.
+//
+// The four newer fields are `.optional()` rather than required, and NOT defaulted to a value.
+// They are the Ф3 additive growth, and a deploy skew (a new bundle briefly talking to an older
+// server) must degrade one line — the «Потрачено за поездку» hero simply does not render — not
+// fail .parse() and blank the whole reports screen. Defaulting grand_total to "0.00" would be
+// worse than either: a report that confidently states the trip cost nothing.
+//
+// Still NO pct and NO net/name on payer: the percentage is a presentation ratio (reportScale)
+// and the "Чистый баланс" column composes balances.per_payer[].balance client-side.
 export const Reports = z.object({
+  /** The trip's whole spend — the server's own sum of the category rows (money = string). */
+  grand_total: z.string().optional(),
+  /** How many ACTIVE bills the report covers («4 счёта») — a count, never money. */
+  expense_count: z.number().optional(),
   by_category: z.array(
     z.object({
       category: z.number(),
       name: z.string(),
       total: z.string(), // MONEY = string
+      /** Bills filed under this category («2 счёта») — a count, never money. */
+      count: z.number().optional(),
+      /** This category's alcohol side («из них алкоголь €54.00»); "0.00" when there is none. */
+      alcohol_total: z.string().optional(), // MONEY = string
     }),
   ),
   by_payer: z.array(
@@ -203,6 +232,18 @@ export const CategoryList = z.array(Category);
 const BreakdownWithComponents = Breakdown.extend({
   food_component: z.string(), // MONEY = string
   alcohol_component: z.string(), // MONEY = string
+  // The per-head DISPLAY nominals the card's «Как разделили» sentences read («по €22.07 с
+  // человека»). NULL when nobody is in that layer — an alcohol-free bill has no per-drinker
+  // price — and the card omits the sentence rather than quoting €0.00 to an empty set.
+  // `.optional()` on top of `.nullable()` for the usual deploy-skew reason: an older server
+  // omits the key entirely, and that must cost one sentence, not the whole card.
+  food_per_eater: z.string().nullable().optional(), // MONEY = string
+  alcohol_per_drinker: z.string().nullable().optional(), // MONEY = string
+  // Ф2's third component: the part of the bill charged to individuals rather than shared. It is
+  // what makes the card's closing equation true once personal line items exist — see the note on
+  // `reconcileEquation`, which builds that equation from the server's COMPONENTS and not from
+  // whatever rows the card happened to draw.
+  personal_component: z.string().nullable().optional(), // MONEY = string
 });
 
 // GET /api/expenses/:id/ (and create/edit/replay) — the ENRICHED _serialize_expense_result shape
@@ -247,6 +288,28 @@ export const ExpenseDetail = z.object({
     }),
   ),
   receipt: ReceiptRead.nullable(),
+  // Ф2's personal line items — a dish one person ordered for themselves, charged to them in full
+  // and NOT spread over the eaters («Отдельно: Юля — €24.40» in the card's split story).
+  //
+  // THE KEY IS `personal_items`, and it is worth knowing why this comment exists. Ф3 wrote the
+  // reader against the brief, which calls the array `personal_line_items` and the owner
+  // `member_id`; Ф2 shipped the server against the codebase, which already spells "a person on
+  // this bill" exactly one way (`participations[].person`). Both branches were green and the
+  // feature was dead between them: zod STRIPS unknown keys and this field is optional, so a
+  // server sending `personal_items` produced a card with no dish row, no console error and no
+  // failing test. Reconciled at the merge on the server's spelling (docs/NEXT-STEPS.md §4.1).
+  // The owner reader stays tolerant of both spellings — that half costs nothing and the brief
+  // will outlive this note. Absent on every expense created before Ф2, so the field is optional.
+  personal_items: z
+    .array(
+      z.object({
+        person: z.number().optional(),
+        member_id: z.number().optional(),
+        title: z.string().nullable().optional(),
+        amount: z.string(), // MONEY = string
+      }),
+    )
+    .optional(),
   balances: Balances,
 });
 

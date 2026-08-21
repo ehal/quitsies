@@ -1,21 +1,22 @@
-// ReportsPage.test.tsx — proves RPT-01 + RPT-02's load-bearing contracts (RTL + MSW + user-event),
-// against the verbatim Greek-trip fixtures (reconciled to the REAL DTOs):
+// ReportsPage.test.tsx — RPT-01 + RPT-02's load-bearing contracts (RTL + MSW + user-event), against
+// the verbatim Greek-trip fixtures:
 //
-//   1. ?tab=cat (RPT-01): the by_category rows render with their SERVER totals; a €0.00 (comped)
-//      category is a calm `.zero` row (settled-grey money), NOT an error / NOT hidden.
-//   2. ?tab=ppl (RPT-02): the 3 PAYER NODES (settled_by===null) list with «Пришлось на него»
-//      (the rolled-up CHARGE) from by_payer[].total
-//      and «Чистый баланс» from the SEPARATE balances query's per_payer[].balance — both server strings,
-//      NEITHER recomputed; non-payer persons fold under their payer via the `.wc-sub` hint.
-//   3. NO client-summed grand total is rendered anywhere (the spec's grand total has no server field;
-//      summing by_category would be client money math — banned).
-//   4. The chart bar WIDTH comes from reportScale (the presentation `--v` 0..1 ratio), not a money calc.
+//   1. The trip total is the SERVER's `grand_total` — and when the server does not send one, the
+//      headline DISAPPEARS rather than being summed from the rows. That negative is the point of
+//      the field existing.
+//   2. ?tab=cat (RPT-01): one row per category carrying name, server total, a proportion bar and a
+//      caption («53% трат · 1 счёт, из них алкоголь €54.00»). A €0.00 comped category is a calm
+//      `.zero` row — never an error, never hidden.
+//   3. ?tab=ppl (RPT-02): one row per PAYER NODE (settled_by===null) carrying the pair, the net
+//      position pill from the SEPARATE balances query, and «доля группы» from by_payer[].total —
+//      both server strings, neither recomputed. Dependents live inside their wallet's row.
+//   4. Bar widths and caption percentages are PRESENTATION ratios (0..1 / 0..100), never money.
 //   5. The tab is URL-driven (?tab=) — switching updates the param and swaps the panel.
 //
-// The page reads useActiveTrip() (trip + persons + currency + payerNodes) and useSession() (viewer) —
-// so each render wraps it in SessionProvider + an ActiveTripProvider mounted at the real
-// /trips/:tripId/* layout route (both fetch through the shared MSW server). A fresh QueryClient per
-// render isolates the cache; the MemoryRouter carries the ?tab= query so the URL-driven tab is observable.
+// The page reads useActiveTrip() (trip + persons + currency + payerNodes) and useSession(), so each
+// render wraps it in SessionProvider + an ActiveTripProvider mounted at the real /trips/:tripId/*
+// layout route (both fetch through the shared MSW server). A fresh QueryClient per render isolates
+// the cache; the MemoryRouter carries the ?tab= query so the URL-driven tab is observable.
 
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -58,93 +59,128 @@ function renderReports(
   );
 }
 
+/** The rows of the panel currently on screen. */
+function rowsOf(container: HTMLElement, panel: "cat" | "ppl"): HTMLElement[] {
+  return Array.from(container.querySelectorAll(`[data-panel="${panel}"] .rep-row`));
+}
+
+/** The row whose label matches, from the panel currently on screen. */
+function rowNamed(container: HTMLElement, panel: "cat" | "ppl", label: string): HTMLElement {
+  const row = rowsOf(container, panel).find(
+    (r) => (r.querySelector(".rep-label") as HTMLElement).textContent === label,
+  );
+  expect(row).toBeTruthy();
+  return row!;
+}
+
 afterEach(() => {
   server.resetHandlers();
   vi.restoreAllMocks();
 });
 
 // --------------------------------------------------------------------------- //
+// The trip total                                                               //
+// --------------------------------------------------------------------------- //
+describe("ReportsPage — the trip total", () => {
+  it("leads with the SERVER's grand_total, above the tabs", async () => {
+    const { container } = renderReports("cat");
+    await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
+
+    expect(screen.getByText("Потрачено за поездку")).toBeInTheDocument();
+    // 450.20 is the server's own sum of the category rows — the SPA did not add them up.
+    const hero = screen.getByText("Потрачено за поездку").parentElement as HTMLElement;
+    const heroMoney = hero.querySelector(".money") as HTMLElement;
+    expect(heroMoney.textContent).toContain("450");
+    expect(heroMoney.textContent).toContain(".20");
+    // «5 счетов · 6 участников» — both counts, neither of them money.
+    expect(hero.textContent).toContain("5 счетов");
+    expect(hero.textContent).toContain("6 участников");
+  });
+
+  it("DROPS the headline when the server sends no total, instead of summing the rows", async () => {
+    // The whole reason grand_total exists. A report that invents its own headline is one refactor
+    // away from a headline that disagrees with the rows under it.
+    server.use(
+      http.get("*/api/trips/:id/reports/", () =>
+        HttpResponse.json({
+          by_category: greek.reports.by_category,
+          by_payer: greek.reports.by_payer,
+        }),
+      ),
+    );
+
+    const { container } = renderReports("cat");
+    await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
+
+    expect(screen.queryByText("Потрачено за поездку")).not.toBeInTheDocument();
+    // And 450.20 appears nowhere — nothing computed it.
+    expect(container.textContent ?? "").not.toContain("450");
+  });
+});
+
+// --------------------------------------------------------------------------- //
 // RPT-01 — by category                                                         //
 // --------------------------------------------------------------------------- //
 describe("ReportsPage — by category (RPT-01)", () => {
-  it("renders the server by_category rows with their server totals (no recompute)", async () => {
+  it("renders one row per category carrying name, server total, bar and caption", async () => {
     const { container } = renderReports("cat");
 
-    // The category panel renders (not the person panel).
     await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
     expect(container.querySelector('[data-panel="ppl"]')).toBeNull();
 
-    // Each non-zero category name + its SERVER total string appears (the table, server-verbatim).
+    // Four categories, each named ONCE — the chart-plus-table duplication is gone.
+    expect(rowsOf(container, "cat")).toHaveLength(4);
     const panel = container.querySelector('[data-panel="cat"]') as HTMLElement;
-    expect(within(panel).getAllByText("Еда").length).toBeGreaterThan(0);
-    expect(within(panel).getAllByText("Магазин").length).toBeGreaterThan(0);
-    expect(within(panel).getAllByText("Экскурсии").length).toBeGreaterThan(0);
+    expect(within(panel).getAllByText("Еда")).toHaveLength(1);
 
-    // The Food total "186.40" is rendered as a Money decomposition (integer 186 + minor .40).
-    const table = panel.querySelector(".rep-table") as HTMLElement;
-    expect(table.textContent).toContain("186");
-    expect(table.textContent).toContain(".40");
-    expect(table.textContent).toContain("240"); // Excursion
-    expect(table.textContent).toContain("23"); // Store
+    // The Food row: the SERVER total (186.40) and the caption's own facts.
+    const food = rowNamed(container, "cat", "Еда");
+    const text = (food.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toContain("186");
+    expect(text).toContain(".40");
+    // 186.40 of 450.20 is 41% — a proportion for a caption, not a currency value.
+    expect(text).toContain("41% трат");
+    expect(text).toContain("2 счёта");
+    // The alcohol clause is a SERVER string, and only appears where there was alcohol.
+    expect(text).toContain("из них алкоголь");
+    expect(text).toContain("54");
+    expect((rowNamed(container, "cat", "Магазин").textContent ?? "")).not.toContain("алкоголь");
   });
 
   it("renders a €0.00 (comped) category as a calm .zero row, not an error and not hidden", async () => {
     const { container } = renderReports("cat");
-
     await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
 
-    // The €0.00 category ("Прочее", total "0.00") renders as a `.zero` table row…
-    const table = container.querySelector('[data-panel="cat"] .rep-table') as HTMLElement;
-    const zeroRow = within(table).getByText("Прочее").closest("tr") as HTMLElement;
-    expect(zeroRow).toBeTruthy();
+    const zeroRow = rowNamed(container, "cat", "Прочее");
     expect(zeroRow.className).toContain("zero");
 
-    // …with calm settled-grey money (NOT a debit/credit, NOT an error/banner).
+    // Calm settled-grey money (NOT a debit/credit, NOT an error banner).
     const money = zeroRow.querySelector(".money") as HTMLElement;
     expect(money.className).toContain("settled");
-    expect(table.querySelector(".banner")).toBeNull();
+    expect(zeroRow.querySelector(".banner")).toBeNull();
+    // And it says nothing about a percentage: 0% of the trip is not a fact worth printing.
+    expect(zeroRow.textContent ?? "").not.toContain("% трат");
   });
 
-  it("derives the bar WIDTH from reportScale (a presentation --v ratio), not a money value", async () => {
+  it("derives the bar WIDTH from reportScale (a presentation ratio), not a money value", async () => {
     const { container } = renderReports("cat");
+    await waitFor(() => expect(rowsOf(container, "cat").length).toBeGreaterThan(0));
 
-    await waitFor(() => expect(container.querySelectorAll('[data-panel="cat"] .bar-row').length).toBeGreaterThan(0));
-
-    const bars = Array.from(
-      container.querySelectorAll('[data-panel="cat"] .bar-row'),
-    ) as HTMLElement[];
-
-    // Every bar carries a `--v` style AND a data-fraction in the 0..1 range (the display scale).
-    for (const bar of bars) {
-      const v = bar.style.getPropertyValue("--v");
-      expect(v).not.toBe("");
-      const f = Number(bar.getAttribute("data-fraction"));
+    for (const row of rowsOf(container, "cat")) {
+      expect(row.style.getPropertyValue("--v")).not.toBe("");
+      const f = Number(row.getAttribute("data-fraction"));
       expect(f).toBeGreaterThanOrEqual(0);
       expect(f).toBeLessThanOrEqual(1);
     }
 
-    // The largest category (Excursion €240.00) is the lead bar at fraction 1; a €0.00 bar is 0.
-    const leadBar = container.querySelector('[data-panel="cat"] .bar-row.lead') as HTMLElement;
-    expect(leadBar).toBeTruthy();
-    expect(Number(leadBar.getAttribute("data-fraction"))).toBe(1);
-    expect(leadBar.textContent).toContain("Экскурсии");
+    // Exactly ONE row wears the accent — the largest (Экскурсии €240.00) at fraction 1.
+    const leads = container.querySelectorAll('[data-panel="cat"] .rep-row.lead');
+    expect(leads).toHaveLength(1);
+    const leadRow = leads[0] as HTMLElement;
+    expect(Number(leadRow.getAttribute("data-fraction"))).toBe(1);
+    expect(leadRow.textContent).toContain("Экскурсии");
 
-    const zeroBar = container.querySelector('[data-panel="cat"] .bar-row.zero') as HTMLElement;
-    expect(zeroBar).toBeTruthy();
-    expect(Number(zeroBar.getAttribute("data-fraction"))).toBe(0);
-  });
-
-  it("renders NO client-summed grand total in the category panel (no money sum)", async () => {
-    const { container } = renderReports("cat");
-    await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
-
-    const panel = container.querySelector('[data-panel="cat"]') as HTMLElement;
-    // The four category totals are 186.40 + 23.80 + 240.00 + 0.00 = 450.20 — that grand total must
-    // NEVER appear (it has no server field; summing would be client money math, FOLLOW-UP-2).
-    expect(panel.textContent).not.toContain("450.20");
-    expect(panel.textContent).not.toContain("450");
-    // No "Всего"/"Итого" grand-total foot row either.
-    expect(panel.textContent ?? "").not.toMatch(/всего|итого/i);
+    expect(Number(rowNamed(container, "cat", "Прочее").getAttribute("data-fraction"))).toBe(0);
   });
 });
 
@@ -152,76 +188,59 @@ describe("ReportsPage — by category (RPT-01)", () => {
 // RPT-02 — by person                                                           //
 // --------------------------------------------------------------------------- //
 describe("ReportsPage — by person (RPT-02)", () => {
-  it("lists the 3 payer nodes with «Пришлось на него» (by_payer) + «Чистый баланс» (balances.per_payer), non-payers folded", async () => {
+  it("lists one row per WALLET: the pair, its net position, and its share of the group", async () => {
     const { container } = renderReports("ppl");
 
-    // The person panel renders (not the category panel).
     await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
     expect(container.querySelector('[data-panel="cat"]')).toBeNull();
 
-    const table = container.querySelector('[data-panel="ppl"] .rep-table') as HTMLElement;
-    const bodyRows = Array.from(table.querySelectorAll("tbody tr")) as HTMLElement[];
+    // EXACTLY the 3 payer nodes — not all 6 members. Each is named as the PAIR it settles for, so
+    // the dependents are inside the row that decides their money instead of a footnote below it.
+    const rows = rowsOf(container, "ppl");
+    expect(rows).toHaveLength(3);
+    const labels = rows.map((r) => (r.querySelector(".rep-label") as HTMLElement).textContent);
+    expect(labels).toEqual(
+      expect.arrayContaining(["Женя и Галя", "Толя и Вика", "Тимофей и Юля"]),
+    );
 
-    // EXACTLY the 3 payer nodes (Женя/Толя/Тимофей) — NOT all 6 members.
-    expect(bodyRows.length).toBe(3);
-    const names = bodyRows.map((r) => (r.querySelector(".wc-name") as HTMLElement).textContent);
-    expect(names).toEqual(expect.arrayContaining(["Женя", "Толя", "Тимофей"]));
-    // The dependents (Галя/Вика/Юля) are NOT their own rows.
-    for (const dep of ["Галя", "Вика", "Юля"]) {
-      expect(table.querySelector(".wc-name")?.textContent).not.toBe(dep);
-    }
+    // «доля группы» is the SERVER by_payer total (Женя's wallet: 210.20), verbatim.
+    const zhenya = rowNamed(container, "ppl", "Женя и Галя");
+    const text = (zhenya.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toContain("доля группы");
+    expect(text).toContain("210");
+    expect(text).toContain(".20");
 
-    // Non-payers fold under their payer via the `.wc-sub` hint ("Галя → Женя" etc.).
-    const zhenyaRow = bodyRows.find(
-      (r) => (r.querySelector(".wc-name") as HTMLElement).textContent === "Женя",
-    ) as HTMLElement;
-    expect((zhenyaRow.querySelector(".wc-sub") as HTMLElement).textContent).toContain("Галя → Женя");
+    // The net is the SEPARATE balances query's per_payer balance (+142.50) — a different number
+    // from the charge, and never recomputed from it.
+    const pill = zhenya.querySelector(".status") as HTMLElement;
+    expect(pill.className).toContain("credit");
+    expect(pill.textContent).toContain("142");
+    expect(pill.textContent).toContain(".50");
+    expect(pill.querySelector(".money")?.textContent).toContain("+"); // signed
 
-    // The column header must NOT claim this is out-of-pocket spend. by_payer is the rolled-up
-    // CHARGE — what this payer's group CONSUMED (see expenses/services.py::build_reports). The old
-    // «Оплатил» heading, with the note «сколько плательщик внёс из своего кармана», asserted the
-    // opposite: a payer who fronted €100 for a €38 share was reported as having paid €38.
-    expect(screen.getByRole("columnheader", { name: "Пришлось на него" })).toBeInTheDocument();
-    expect(screen.queryByRole("columnheader", { name: "Оплатил" })).not.toBeInTheDocument();
-
-    // The value itself is the SERVER by_payer total (Женя 210.20 from the fixture), verbatim.
-    const cells = zhenyaRow.querySelectorAll("td.num");
-    expect((cells[0] as HTMLElement).textContent).toContain("210");
-    expect((cells[0] as HTMLElement).textContent).toContain(".20");
-
-    // «Чистый баланс» = the SERVER balances.per_payer balance (Женя +142.50) — NOT the paid amount,
-    // NOT recomputed. The credit sign + colorblind-safe Status label are present.
-    const netCell = cells[1] as HTMLElement;
-    expect(netCell.textContent).toContain("142");
-    expect(netCell.textContent).toContain(".50");
-    const status = netCell.querySelector(".status") as HTMLElement;
-    expect(status.className).toContain("credit"); // +142.50 → вам должны
-    expect(netCell.querySelector(".money")?.textContent).toContain("+"); // signed
+    // The glossary is ONE line, said once — not a definition per column.
+    const notes = container.querySelectorAll('[data-panel="ppl"] p');
+    expect(notes).toHaveLength(1);
+    expect(notes[0].textContent).toContain("Доля группы");
+    expect(notes[0].textContent).toContain("Итог");
   });
 
-  it("renders a negative net as a debit (Тимофей −24.50) — the server balance, distinct from the charge", async () => {
+  it("renders a negative net as a debit — the server balance, distinct from the charge", async () => {
     const { container } = renderReports("ppl");
     await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
 
-    const table = container.querySelector('[data-panel="ppl"] .rep-table') as HTMLElement;
-    const bodyRows = Array.from(table.querySelectorAll("tbody tr")) as HTMLElement[];
-    const timofeyRow = bodyRows.find(
-      (r) => (r.querySelector(".wc-name") as HTMLElement).textContent === "Тимофей",
-    ) as HTMLElement;
-
-    const cells = timofeyRow.querySelectorAll("td.num");
-    // charge = by_payer 216.20; Чистый баланс = balances −24.50 — two UNRELATED server numbers.
-    expect((cells[0] as HTMLElement).textContent).toContain("216");
-    const netCell = cells[1] as HTMLElement;
-    expect(netCell.textContent).toContain("24");
-    expect(netCell.textContent).toContain(".50");
-    const status = netCell.querySelector(".status") as HTMLElement;
-    expect(status.className).toContain("debit"); // −24.50 → вы должны
-    expect(netCell.querySelector(".money")?.textContent).toContain("−"); // U+2212 minus
+    const row = rowNamed(container, "ppl", "Тимофей и Юля");
+    const text = (row.textContent ?? "").replace(/\s+/g, " ");
+    // charge = by_payer 216.20; net = balances −24.50 — two UNRELATED server numbers on one row.
+    expect(text).toContain("216");
+    const pill = row.querySelector(".status") as HTMLElement;
+    expect(pill.className).toContain("debit");
+    expect(pill.textContent).toContain("24");
+    expect(pill.textContent).toContain(".50");
+    expect(pill.querySelector(".money")?.textContent).toContain("−"); // U+2212 minus
   });
 
-  it("renders a settled (zero) net as calm grey (settled), not an error", async () => {
-    // Override balances so a payer is exactly 0.00 → the net renders settled-grey, not a debit/error.
+  it("renders a settled (zero) net as calm grey, not an error", async () => {
     server.use(
       http.get("*/api/trips/:id/balances/", () =>
         HttpResponse.json({
@@ -237,35 +256,70 @@ describe("ReportsPage — by person (RPT-02)", () => {
     const { container } = renderReports("ppl");
     await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
 
-    const table = container.querySelector('[data-panel="ppl"] .rep-table') as HTMLElement;
-    const statuses = Array.from(table.querySelectorAll(".status")) as HTMLElement[];
-    expect(statuses.length).toBe(3);
+    const statuses = Array.from(
+      container.querySelectorAll('[data-panel="ppl"] .status'),
+    ) as HTMLElement[];
+    expect(statuses).toHaveLength(3);
     for (const s of statuses) {
-      expect(s.className).toContain("settled"); // calm grey
+      expect(s.className).toContain("settled");
       expect(s.className).not.toContain("debit");
       expect(s.className).not.toContain("credit");
     }
-    expect(table.querySelector(".banner")).toBeNull(); // settled is NOT an error
+    expect(container.querySelector('[data-panel="ppl"] .banner')).toBeNull();
   });
 });
 
 // --------------------------------------------------------------------------- //
 // URL-driven tabs + lifecycle                                                  //
 // --------------------------------------------------------------------------- //
+describe("ReportsPage — a partial failure", () => {
+  it("says the «Итог» column is missing instead of blanking it, and offers the retry", async () => {
+    // The net position is a separate request. When it failed, every wallet rendered «—» beside a
+    // real spend figure — which reads as a fact about the trip rather than as a gap. History got
+    // this right for its settlements feed; this screen had not.
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => new HttpResponse(null, { status: 500 })),
+    );
+
+    const { container } = renderReports("ppl");
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Итог не загрузился")).toBeInTheDocument();
+    expect(within(alert).getByRole("button", { name: "Повторить" })).toBeInTheDocument();
+    // The spend half still renders — the rows that DID load are worth seeing.
+    expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy();
+    expect((container.textContent ?? "").replace(/\s+/g, " ")).toContain("доля группы");
+  });
+
+  it("says nothing on «По категориям», where no net position is shown at all", async () => {
+    // An alert claiming something is missing, over a report that is entirely intact, is worse
+    // than silence: it teaches the reader to distrust a screen that is telling the truth.
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => new HttpResponse(null, { status: 500 })),
+    );
+
+    const { container } = renderReports("cat");
+    await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Итог не загрузился")).not.toBeInTheDocument();
+  });
+});
+
 describe("ReportsPage — URL-driven tabs", () => {
   it("switching the segmented control swaps the panel (URL-driven ?tab=)", async () => {
     const { container } = renderReports("cat");
     await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
 
-    // Click «По людям» → the person panel replaces the category panel. The Segmented control uses
-    // the radiogroup/radio pattern (INF-5), not tablist/tab.
+    // The Segmented control uses the radiogroup/radio pattern (INF-5), not tablist/tab.
     const user = userEvent.setup();
     await user.click(screen.getByRole("radio", { name: "По людям" }));
 
     await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
     expect(container.querySelector('[data-panel="cat"]')).toBeNull();
+    // The headline holds across the switch — it is the same total either way you slice it.
+    expect(screen.getByText("Потрачено за поездку")).toBeInTheDocument();
 
-    // And back to «По категориям».
     await user.click(screen.getByRole("radio", { name: "По категориям" }));
     await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
   });
@@ -281,11 +335,11 @@ describe("ReportsPage — lifecycle states", () => {
   it("shows an empty state when the report has no categories and no payers", async () => {
     server.use(
       http.get("*/api/trips/:id/reports/", () =>
-        HttpResponse.json({ by_category: [], by_payer: [] }),
+        HttpResponse.json({ grand_total: "0.00", expense_count: 0, by_category: [], by_payer: [] }),
       ),
     );
     renderReports("cat");
-    expect(await screen.findByText("Пока считать нечего")).toBeInTheDocument();
+    expect(await screen.findByText("Появятся после первого расхода")).toBeInTheDocument();
     // Distinct from loading.
     expect(document.querySelector('[data-state="loading"]')).toBeNull();
   });
@@ -297,15 +351,10 @@ describe("ReportsPage — lifecycle states", () => {
     renderReports("cat");
     expect(await screen.findByText("Не получилось загрузить")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument();
-    // The "К балансам" alternative is offered (reports.md error state).
+    // The «К балансам» alternative is offered for the reader who came only to check a number.
     expect(screen.getByRole("button", { name: "К балансам" })).toBeInTheDocument();
   });
-});
 
-// --------------------------------------------------------------------------- //
-// Ф0 fix 1 — «Повторить» actually re-requests the report                        //
-// --------------------------------------------------------------------------- //
-describe("ReportsPage — retrying a failed load", () => {
   it("re-requests the report when «Повторить» is pressed", async () => {
     let calls = 0;
     server.use(
@@ -322,7 +371,7 @@ describe("ReportsPage — retrying a failed load", () => {
 
     await user.click(await screen.findByRole("button", { name: "Повторить" }));
 
-    expect(await screen.findByText("Структура расходов")).toBeInTheDocument();
+    expect(await screen.findByText("Потрачено за поездку")).toBeInTheDocument();
     expect(calls).toBeGreaterThanOrEqual(2);
   });
 });

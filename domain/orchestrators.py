@@ -83,11 +83,11 @@ def compute_expense_breakdown(e: ExpenseInput, overlay: PayerOverlay) -> Expense
         overlay: The per-expense payer-overlay snapshot resolving each person to a payer node.
 
     Returns:
-        A frozen ``ExpenseBreakdown`` exposing ``per_individual``, ``per_payer_charge``, and
-        ``per_payer_balance`` (each a tuple of ``(id, amount_minor)`` pairs sorted by id), plus
-        the integer ``food_component``, ``alcohol_component`` and ``personal_component``
-        (``food + alcohol + personal == total``, INV-2 — the alcohol and personal sides are
-        re-resolved via the engine-internal ``_resolve_alcohol_component`` /
+        A frozen ``ExpenseBreakdown`` exposing ``per_individual``, ``per_payer_charge``,
+        ``per_payer_balance`` and ``per_payer_paid`` (each a tuple of ``(id, amount_minor)`` pairs
+        sorted by id), plus the integer ``food_component``, ``alcohol_component`` and
+        ``personal_component`` (``food + alcohol + personal == total``, INV-2 — the alcohol and
+        personal sides are re-resolved via the engine-internal ``_resolve_alcohol_component`` /
         ``_resolve_personal_component``).
 
     Raises:
@@ -117,6 +117,10 @@ def compute_expense_breakdown(e: ExpenseInput, overlay: PayerOverlay) -> Expense
         per_individual=_as_pairs(per_individual),
         per_payer_charge=_as_pairs(per_payer_charge),
         per_payer_balance=_as_pairs(per_payer_balance),
+        # The same ``paid`` the balance above subtracted from — exposed rather than discarded, so
+        # a caller asking "what did this WALLET front?" gets the payer-node answer instead of
+        # having to read the person-keyed payment rows and guess.
+        per_payer_paid=_as_pairs(paid),
         food_component=food_component,
         alcohol_component=alcohol_component,
         personal_component=personal_component,

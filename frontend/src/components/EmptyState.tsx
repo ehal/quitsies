@@ -51,4 +51,48 @@ export const EMPTY_NO_EXPENSES = {
   cta: "Добавить расход",
 } as const;
 
+// --------------------------------------------------------------------------- //
+// The three READ-SCREEN empties (Ф3). Each names what is missing on ITS screen  //
+// rather than reusing one generic line, because the three are reached for       //
+// different reasons and a shared sentence answers none of them well.            //
+// --------------------------------------------------------------------------- //
+
+/** Балансы, before the trip has a single expense — the debts question, answered honestly. */
+export const EMPTY_NO_BALANCES = {
+  title: "Пока никто никому не должен",
+  body: "Добавьте первый счёт — балансы посчитаются сами.",
+  cta: "Добавить расход",
+} as const;
+
+/** История, before the first row exists. */
+export const EMPTY_NO_HISTORY = {
+  title: "Запишите первый расход",
+  body: "Здесь появится каждая трата и каждый перевод — по дням.",
+  cta: "Добавить расход",
+} as const;
+
+/** Отчёты, before there is anything to group. */
+export const EMPTY_NO_REPORTS = {
+  title: "Появятся после первого расхода",
+  body: "Отчёт по категориям и людям соберётся сам, как только в поездке будет первая трата.",
+  cta: "Добавить первую трату",
+} as const;
+
+/**
+ * The empty state's spot illustration: ONE app icon, enlarged inside a soft accent disc.
+ *
+ * Deliberately not clipart. The screens these appear on are the app's own — balances, history,
+ * reports — and the glyph on the empty state is the SAME glyph the bottom nav uses for that
+ * screen, so the picture says "this is the balances screen, and it has nothing in it yet"
+ * instead of decorating the page with an unrelated drawing. Decorative (`aria-hidden`): the
+ * heading below it carries the meaning.
+ */
+export function EmptyArt({ children, tone = "accent" }: { children: ReactNode; tone?: "accent" | "muted" }) {
+  return (
+    <span className={`empty-glyph ${tone}`} aria-hidden="true">
+      {children}
+    </span>
+  );
+}
+
 export default EmptyState;

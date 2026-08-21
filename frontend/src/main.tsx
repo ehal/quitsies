@@ -7,6 +7,8 @@ import { RouterProvider } from "react-router-dom";
 // component classes that consume them. Order is load-bearing.
 import "./styles/tokens.css";
 import "./styles/design-system.css";
+// The read screens' own component vocabulary (Ф3) — composes with the two above, adds no tokens.
+import "./styles/read-screens.css";
 
 import { router } from "./app/routes";
 import { SessionProvider } from "./app/SessionProvider";
