@@ -39,6 +39,19 @@ export interface ActiveTripValue {
   payerNodes: PersonT[];
   /** True while either the trip or persons query is in flight. */
   isLoading: boolean;
+  /**
+   * True when the trip context itself failed to load (Ф0 fix 1). Screens gate their success render
+   * on `currency`, which only ever arrives from the trip query — so when THAT query 500s while the
+   * screen's own query succeeds, the page used to sit on its skeleton forever with no way out. A
+   * screen that cannot say whose money it is showing must say so, not spin.
+   */
+  isError: boolean;
+  /** The trip/persons query error (whichever failed first), for mapping to a UiError kind. */
+  error: unknown;
+  /** Re-run the trip + persons queries (the «Повторить» action on a trip-context failure). */
+  retry: () => void;
+  /** Whether a trip/persons refetch is currently in flight (disables the retry control). */
+  isRetrying: boolean;
   /** Switch trips — navigates back to the trip list. */
   switchTrip: () => void;
 }
@@ -83,9 +96,31 @@ export function ActiveTripProvider({ children }: { children: ReactNode }) {
       // Payer nodes: settled_by === null (self-settling). Dependents roll up onto these.
       payerNodes: persons.filter((p) => p.settled_by === null),
       isLoading: tripQuery.isLoading || personsQuery.isLoading,
+      isError: tripQuery.isError || personsQuery.isError,
+      error: tripQuery.error ?? personsQuery.error,
+      retry: () => {
+        void tripQuery.refetch();
+        void personsQuery.refetch();
+      },
+      isRetrying: tripQuery.isFetching || personsQuery.isFetching,
       switchTrip: () => navigate("/trips"),
     };
-  }, [tripId, trip, persons, tripQuery.isLoading, personsQuery.isLoading, navigate]);
+    // The query OBJECTS are new on every render, so the deps list names the individual fields
+    // whose change must rebuild the context value (`refetch` is stable, so `retry` need not be).
+  }, [
+    tripId,
+    trip,
+    persons,
+    tripQuery.isLoading,
+    personsQuery.isLoading,
+    tripQuery.isError,
+    personsQuery.isError,
+    tripQuery.error,
+    personsQuery.error,
+    tripQuery.isFetching,
+    personsQuery.isFetching,
+    navigate,
+  ]);
 
   return <ActiveTripContext.Provider value={value}>{children}</ActiveTripContext.Provider>;
 }

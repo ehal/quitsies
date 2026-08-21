@@ -301,3 +301,98 @@ describe("ExpenseDetailPage — empty-breakdown graceful degradation", () => {
     expect(container.querySelector(".shares")).toBeNull();
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Ф0 fixes 5-6 — no empty sections, and a heading that is not the tag again     //
+// --------------------------------------------------------------------------- //
+describe("ExpenseDetailPage — sections with nothing in them", () => {
+  it("does not render «Кто пил» for a bill nobody drank on", async () => {
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          // A dry bill: everyone ate, nobody drank.
+          participations: greek.tavernaDetail.participations.map((p) => ({ ...p, drank: false })),
+        }),
+      ),
+    );
+
+    renderDetail();
+
+    // The section that HAS members is there…
+    expect(await screen.findByText("Кто ел")).toBeInTheDocument();
+    // …and the one that has none is gone entirely — not a heading with a counter reading 0.
+    expect(screen.queryByText("Кто пил")).not.toBeInTheDocument();
+  });
+
+  it("renders none of the member sections on a €0.00 comped row", async () => {
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          expense: {
+            id: greek.EXPENSE_IDS.freeTour,
+            trip: greek.TRIP_ID,
+            category: greek.CATEGORY_IDS.excursion,
+            title: "",
+            date: "2026-05-01",
+            total: "0.00",
+            status: "active",
+          },
+          breakdown: {
+            per_individual: [],
+            per_payer_charge: [],
+            per_payer_balance: [],
+            food_component: "0.00",
+            alcohol_component: "0.00",
+          },
+          participations: [],
+          payments: [],
+          alcohol_lines: [],
+          receipt: null,
+          balances: greek.balancesAllSettled,
+        }),
+      ),
+    );
+
+    renderDetail(greek.EXPENSE_IDS.freeTour);
+    await screen.findByText("Доли по людям");
+
+    for (const heading of ["Кто ел", "Кто пил", "Кто платил"]) {
+      expect(screen.queryByText(heading)).not.toBeInTheDocument();
+    }
+  });
+});
+
+describe("ExpenseDetailPage — the header", () => {
+  it("titles an unnamed bill by its day instead of repeating the category tag", async () => {
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          expense: { ...greek.tavernaDetail.expense, title: "" },
+        }),
+      ),
+    );
+
+    const { container } = renderDetail();
+    await screen.findByText("Доли по людям");
+
+    // `.ttl` is the CARD's heading — the shell's own «Расход» page title is a different element.
+    const heading = container.querySelector(".detail-head .ttl") as HTMLElement;
+    // The tag still says «Еда»; the heading no longer says it a second time.
+    expect((container.querySelector(".tag") as HTMLElement).textContent).toBe("Еда");
+    expect(heading.textContent).not.toBe("Еда");
+    // The day is human, and it appears exactly once on the card.
+    expect(heading.textContent).toContain("2 мая");
+    expect(screen.getAllByText(/2 мая/)).toHaveLength(1);
+    expect(document.body.textContent ?? "").not.toContain("2026-05-02");
+  });
+
+  it("leads with the bill's own name when it has one", async () => {
+    const { container } = renderDetail();
+    await screen.findByText("Доли по людям");
+
+    const heading = container.querySelector(".detail-head .ttl") as HTMLElement;
+    expect(heading.textContent).toBe("Ужин в таверне");
+  });
+});

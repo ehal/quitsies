@@ -177,13 +177,48 @@ describe("BalancesPage — error", () => {
 
     renderBalances();
 
-    // The retryable reading surfaces with a «Попробовать снова» action (not a forbidden/expired one).
+    // The retryable reading surfaces with a «Повторить» action (not a forbidden/expired one).
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText("Что-то пошло не так")).toBeInTheDocument();
+    expect(within(alert).getByText("Не получилось загрузить")).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Попробовать снова" })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument(),
     );
-    // Not the all-settled / normal readings.
+    // Not the all-settled / normal readings. THIS is the bug the state exists for: an empty
+    // balances screen and «никто никому не должен» must never be the same picture.
     expect(screen.queryByText("Никто никому не должен")).not.toBeInTheDocument();
+  });
+
+  it("does not sit on a skeleton forever when the TRIP itself fails to load", async () => {
+    // The screens gate their success render on the trip currency, which only the trip query can
+    // supply — so a 500 there left balances spinning with no message and no way out.
+    server.use(http.get("*/api/trips/:id/", () => new HttpResponse(null, { status: 500 })));
+
+    renderBalances();
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Не получилось загрузить")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument();
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+
+  it("re-requests the balances when «Повторить» is pressed", async () => {
+    let calls = 0;
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => {
+        calls += 1;
+        return calls === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json(greek.balances);
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderBalances();
+
+    await user.click(await screen.findByRole("button", { name: "Повторить" }));
+
+    // The retry is a real refetch: the second response renders the answer.
+    expect(await screen.findByText("Кто кому должен")).toBeInTheDocument();
+    expect(calls).toBeGreaterThanOrEqual(2);
   });
 });

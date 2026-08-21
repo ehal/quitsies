@@ -173,7 +173,11 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         trip_id = parse_optional_trip_filter(self.request.query_params.get("trip"))
         if trip_id is not None:
             qs = qs.filter(trip_id=trip_id)
-        return qs
+        # ``ExpenseReadSerializer.payers`` walks ``expense.payments`` for every row it renders
+        # (UX-11). Without this prefetch the history feed would issue one extra query PER ROW;
+        # with it, one query for the whole page. The prefetch goes through Payment's default
+        # (active-only) manager — exactly what the serializer reads.
+        return qs.prefetch_related("payments")
 
     # NOTE (EXPENSES-API-3): no get_serializer_context override — create() builds the WRITE
     # serializer explicitly with context={"trip": trip}, and list/retrieve's ExpenseReadSerializer

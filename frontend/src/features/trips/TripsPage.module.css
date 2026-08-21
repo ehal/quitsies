@@ -97,10 +97,11 @@
   margin-inline: auto;
 }
 
-/* a "+ Создать поездку" affordance in the normal state too (above the grid) */
+/* the "+ Создать поездку" affordance in the normal state: FULL WIDTH directly under the list
+   heading (Ф0 fix 10). It was right-aligned, which put the screen's only action in the corner a
+   one-handed thumb reaches last; a full-width target under the heading is reachable and is also
+   the widest thing to hit. */
 .normalActions {
-  display: flex;
-  justify-content: flex-end;
   margin-bottom: var(--sp-4);
 }
 @media (min-width: 1024px) {

@@ -99,8 +99,11 @@ export function TripsPage() {
           <TripsError error={query.error} onRetry={() => query.refetch()} />
         ) : query.data && query.data.length > 0 ? (
           <section data-state="normal">
+            {/* Full width, directly under the list heading (fix 10). It used to be a small
+                right-aligned button floating above the grid — the screen's only action, parked in
+                the corner a thumb reaches last on a phone held in one hand. */}
             <div className={styles.normalActions}>
-              <Button variant="primary" onClick={goCreate}>
+              <Button variant="primary" block onClick={goCreate}>
                 <Icon name="add" size={18} /> Создать поездку
               </Button>
             </div>

@@ -156,3 +156,96 @@ describe("HistoryRow — settlement transfer", () => {
     expect(row.tagName).not.toBe("A");
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Ф0 fixes 2-4 — the row answers «кто платил?», drops the raw date, and draws   //
+// its own category                                                             //
+// --------------------------------------------------------------------------- //
+describe("HistoryRow — the meta line", () => {
+  it("names the payer, so the feed answers «кто платил?» without opening the card", () => {
+    const { container } = renderRow(expenseRow({ payers: [11] }));
+    const meta = container.querySelector(".x-meta") as HTMLElement;
+    expect(meta.textContent).toContain("платил Женя");
+  });
+
+  it("names both payers of a split bill", () => {
+    const { container } = renderRow(expenseRow({ payers: [11, 13] }));
+    const meta = container.querySelector(".x-meta") as HTMLElement;
+    expect(meta.textContent).toContain("платили Женя и Толя");
+  });
+
+  it("names the first payer and counts the rest once a row would outgrow its line", () => {
+    const { container } = renderRow(expenseRow({ payers: [11, 13, 15, 17] }));
+    const meta = container.querySelector(".x-meta") as HTMLElement;
+    expect(meta.textContent).toContain("платили Женя и ещё 3 человека");
+  });
+
+  it("says nothing about payers when the row names none (a feed older than the field)", () => {
+    const { container } = renderRow(expenseRow({ payers: [] }));
+    const meta = container.querySelector(".x-meta") as HTMLElement;
+    expect(meta.textContent ?? "").not.toMatch(/платил/);
+  });
+
+  it("prefixes the category only when the row's own name is something else", () => {
+    // Named bill: «Ужин в таверне» leads, so the category belongs on the meta line…
+    const named = renderRow(expenseRow({ title: "Ужин в таверне", payers: [11] }));
+    expect((named.container.querySelector(".x-meta") as HTMLElement).textContent).toContain(
+      "Категория #1",
+    );
+    named.unmount();
+
+    // …but an UNNAMED bill is already titled by its category — repeating it is the duplication
+    // fix 6 removes from the expense card, so the meta line carries the payer alone.
+    const unnamed = renderRow(expenseRow({ title: "", payers: [11] }));
+    const meta = unnamed.container.querySelector(".x-meta") as HTMLElement;
+    expect(meta.textContent).toBe("платил Женя");
+  });
+
+  it("does NOT repeat the day the group header above it already gives", () => {
+    const { container } = renderRow(expenseRow({ date: "2026-05-02", payers: [11] }));
+    expect(container.textContent ?? "").not.toContain("2026-05-02");
+  });
+
+  it("keeps a comped €0.00 row calm AND still names who fronted it", () => {
+    const { container } = renderRow(expenseRow({ total: "0.00", payers: [11] }));
+    const meta = container.querySelector(".x-meta") as HTMLElement;
+    expect(meta.textContent).toContain("бесплатно");
+    expect(meta.textContent).toContain("платил Женя");
+  });
+});
+
+describe("HistoryRow — the category glyph", () => {
+  /** The glyph path an expense row draws when its category resolves to `name`. */
+  function glyphPathFor(name: string): string | null | undefined {
+    const view = render(
+      <MemoryRouter>
+        <HistoryRow
+          row={expenseRow({})}
+          tripId={1}
+          currency={CURRENCY}
+          minorUnits={MINOR}
+          categoryName={() => name}
+          personName={who}
+        />
+      </MemoryRouter>,
+    );
+    const d = view.container.querySelector(".x-cat svg path")?.getAttribute("d");
+    view.unmount();
+    return d;
+  }
+
+  it("draws the category, not the same clock on every row", () => {
+    const food = glyphPathFor("Еда");
+    const store = glyphPathFor("Магазин");
+    const excursion = glyphPathFor("Экскурсии");
+
+    expect(food).toBeTruthy();
+    expect(new Set([food, store, excursion]).size).toBe(3);
+  });
+
+  it("falls back to a neutral glyph for a category the set does not recognise", () => {
+    // A user-written category is a label, never a behaviour switch — an unknown one must still
+    // draw something rather than nothing.
+    expect(glyphPathFor("Фуникулёр")).toBeTruthy();
+  });
+});

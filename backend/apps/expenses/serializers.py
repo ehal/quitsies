@@ -209,7 +209,16 @@ class ExpenseReadSerializer(serializers.ModelSerializer):
     client must also never mass-assign ownership, undelete, or move an expense between trips.
     ``status`` is EXPOSED so the SPA flags a disabled row in the history feed (Pattern 7).
     ``total`` serializes as a STRING via ``COERCE_DECIMAL_TO_STRING = True`` (never hand-``str()``).
+
+    ``payers`` (UX-11) is the ONE addition the history list needed: a row could not answer "who
+    paid for this?" — the most common question while scrolling the feed — without opening the
+    detail. It is a list of PERSON IDS (never names, never amounts): the client already resolves
+    ids to display names everywhere else, and putting an amount on a list row would invite a
+    client-side tally. Additive and always present, so a row created before the field existed
+    still parses; an empty list simply means the row has no payment children.
     """
+
+    payers = serializers.SerializerMethodField()
 
     class Meta:
         model = Expense
@@ -221,11 +230,21 @@ class ExpenseReadSerializer(serializers.ModelSerializer):
             "date",
             "total",
             "status",
+            "payers",
             "created_by",
             "created_at",
         ]
         # Output-only serializer -> every field read-only (IN-03 mass-assignment hardening).
         read_only_fields = fields
+
+    def get_payers(self, obj):
+        """The ids of the people who fronted this bill, ascending (deterministic order).
+
+        Reads ``obj.payments`` — the related manager is the soft-delete-filtered default, so a
+        tombstoned payment never surfaces. ``ExpenseViewSet`` prefetches this relation on the
+        list action, so the feed stays one query for the payments rather than one per row.
+        """
+        return sorted({payment.payer_id for payment in obj.payments.all()})
 
 
 # --------------------------------------------------------------------------- #

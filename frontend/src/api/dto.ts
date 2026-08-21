@@ -65,6 +65,12 @@ export const ExpenseRead = z.object({
   date: z.string(),
   total: z.string(), // MONEY = string
   status: StatusEnum,
+  // UX-11 — the person ids who fronted this bill, so the history row can answer «кто платил?»
+  // without a detail round-trip. IDS ONLY: names are resolved client-side from the trip persons
+  // (as everywhere else), and an amount here would invite a client-side tally. `.default([])` for
+  // the same reason as `title` above — a deploy skew (new bundle, older server) must degrade to
+  // "payer unknown" on one meta line, not fail .parse() and blank the whole history screen.
+  payers: z.array(z.number()).default([]),
   created_by: z.number(),
   created_at: z.string(),
 });

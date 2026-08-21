@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "../../test/handlers";
 import * as greek from "../../test/fixtures/greek-trip";
+import { formatDayLabel } from "../../lib/dates";
 import { SessionProvider } from "../../app/SessionProvider";
 import { ActiveTripProvider } from "../../app/ActiveTripProvider";
 import { HistoryPage } from "./HistoryPage";
@@ -100,14 +101,16 @@ describe("HistoryPage — normal (paginated, day-grouped)", () => {
 
     const { container } = renderHistory();
 
-    // The first page's rows render, grouped by day (two day headers for 05-03 and 05-02).
-    // (The date also appears in each expense row's meta, so scope day assertions to `.day-head .day-n`,
-    // which only exists in the real header — NOT the loading skeleton — so this also waits past loading.)
+    // The first page's rows render, grouped by day (two day headers for 05-03 and 05-02). The
+    // header now carries the HUMAN date (fix 3) — «Сегодня»/«Вчера»/«3 мая» — and it is the only
+    // place the date appears, so `.day-head .day-n` is also how we assert the day ORDER. The
+    // expected labels go through the same formatter rather than being hard-coded, because what
+    // this test is about is the grouping and its order, not the wording (that is dates.test.ts).
     await waitFor(() => expect(container.querySelectorAll(".day-head .day-n").length).toBe(2));
     const dayKeys = Array.from(container.querySelectorAll(".day-head .day-n")).map(
       (n) => n.textContent,
     );
-    expect(dayKeys).toEqual(["2026-05-03", "2026-05-02"]);
+    expect(dayKeys).toEqual([formatDayLabel("2026-05-03"), formatDayLabel("2026-05-02")]);
 
     // The cursor affordance is present (hasNextPage) and NOT the terminal hint.
     const loadMore = screen.getByRole("button", { name: "Загрузить ещё" });
@@ -120,7 +123,7 @@ describe("HistoryPage — normal (paginated, day-grouped)", () => {
     await waitFor(() =>
       expect(
         Array.from(container.querySelectorAll(".day-head .day-n")).map((n) => n.textContent),
-      ).toContain("2026-05-01"),
+      ).toContain(formatDayLabel("2026-05-01")),
     );
     expect(call).toBeGreaterThanOrEqual(2);
 
@@ -170,7 +173,11 @@ describe("HistoryPage — normal (paginated, day-grouped)", () => {
     // 06-03 listCategories — food id 1 → "Еда") to the meta line. That reordering is the whole
     // point of the field: a 50-row history is scannable by what the bill was, not by its category.
     const row = await screen.findByText("Ужин в таверне");
-    expect(screen.getByText(/Еда ·/)).toBeInTheDocument();
+    expect(screen.getByText("Еда")).toBeInTheDocument();
+    // Ф0 fix 2: the meta line answers «кто платил?» without opening the card — the Taverna was
+    // fronted by Женя. Ф0 fix 3: it no longer repeats the date the day header above already gives.
+    expect(screen.getByText("платил Женя")).toBeInTheDocument();
+    expect(screen.queryByText(/2026-05-02/)).toBeNull();
     await user.click(row);
 
     const sentinel = await screen.findByTestId("detail-id");
@@ -303,7 +310,7 @@ describe("HistoryPage — settlement transfer row", () => {
     const dayKeys = Array.from(container.querySelectorAll(".day-head .day-n")).map(
       (n) => n.textContent,
     );
-    expect(dayKeys).toEqual(["2026-05-04", "2026-05-02"]);
+    expect(dayKeys).toEqual([formatDayLabel("2026-05-04"), formatDayLabel("2026-05-02")]);
   });
 });
 
@@ -360,5 +367,41 @@ describe("HistoryPage — a failed settlements request is not silent", () => {
     await waitFor(() =>
       expect(screen.getAllByText(/Ужин в таверне/).length).toBeGreaterThan(0),
     );
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// Ф0 fix 1 — a failed history load is a STATE, never an empty page             //
+// --------------------------------------------------------------------------- //
+describe("HistoryPage — a failed load", () => {
+  it("shows the error state and re-requests the feed when «Повторить» is pressed", async () => {
+    let calls = 0;
+    server.use(
+      http.get("*/api/expenses/", () => {
+        calls += 1;
+        return calls === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json(greek.historyPage);
+      }),
+      http.get("*/api/settlements/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderHistory();
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Не получилось загрузить")).toBeInTheDocument();
+    expect(
+      within(alert).getByText("Проверьте соединение и попробуйте ещё раз"),
+    ).toBeInTheDocument();
+    // NOT the empty reading: "нет расходов" and "не смогли их загрузить" are different facts.
+    expect(screen.queryByText("Расходов пока нет")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+
+    expect(await screen.findByText("Ужин в таверне")).toBeInTheDocument();
+    expect(calls).toBeGreaterThanOrEqual(2);
   });
 });

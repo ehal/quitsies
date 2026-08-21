@@ -166,3 +166,30 @@ describe("CreateTripPage — validation + structure", () => {
     expect(document.querySelector(".money")).toBeNull();
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Ф0 fix 8 — the add-person button has a NAME, not two labels glued together    //
+// --------------------------------------------------------------------------- //
+describe("CreateTripPage — accessibility of the add-person control", () => {
+  it("is announced as «Добавить человека», not «Добавить человекабез аккаунта»", () => {
+    renderCreate();
+
+    // The accessible name is exact — a screen reader used to read the visible «без аккаунта»
+    // suffix straight onto the end of the label with no separator between them.
+    const button = screen.getByRole("button", { name: "Добавить человека" });
+    expect(button).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /человекабез/ })).toBeNull();
+
+    // The suffix is still on screen — it was removed from the NAME, not from the interface.
+    expect(screen.getByText("без аккаунта")).toBeInTheDocument();
+  });
+
+  it("still adds a participant row when pressed", async () => {
+    const user = userEvent.setup();
+    renderCreate();
+
+    const before = screen.getAllByLabelText("Имя участника").length;
+    await user.click(screen.getByRole("button", { name: "Добавить человека" }));
+    expect(screen.getAllByLabelText("Имя участника")).toHaveLength(before + 1);
+  });
+});

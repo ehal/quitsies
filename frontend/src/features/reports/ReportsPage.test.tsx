@@ -295,8 +295,34 @@ describe("ReportsPage — lifecycle states", () => {
       http.get("*/api/trips/:id/reports/", () => new HttpResponse(null, { status: 500 })),
     );
     renderReports("cat");
-    expect(await screen.findByText("Что-то пошло не так")).toBeInTheDocument();
+    expect(await screen.findByText("Не получилось загрузить")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument();
     // The "К балансам" alternative is offered (reports.md error state).
     expect(screen.getByRole("button", { name: "К балансам" })).toBeInTheDocument();
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// Ф0 fix 1 — «Повторить» actually re-requests the report                        //
+// --------------------------------------------------------------------------- //
+describe("ReportsPage — retrying a failed load", () => {
+  it("re-requests the report when «Повторить» is pressed", async () => {
+    let calls = 0;
+    server.use(
+      http.get("*/api/trips/:id/reports/", () => {
+        calls += 1;
+        return calls === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json(greek.reports);
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderReports("cat");
+
+    await user.click(await screen.findByRole("button", { name: "Повторить" }));
+
+    expect(await screen.findByText("Структура расходов")).toBeInTheDocument();
+    expect(calls).toBeGreaterThanOrEqual(2);
   });
 });

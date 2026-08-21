@@ -5,8 +5,9 @@
 // threat T-05-32). Three expense readings + one transfer reading:
 //
 //   - expense (active)   : .x-row button → Link to the expense detail (/trips/:id/expenses/:expenseId);
-//                          category Tag + date meta + total <Money>. A €0.00 comped row is CALM
-//                          (settled-grey money + a «бесплатно» note), NOT an error (UI-SPEC).
+//                          the category glyph, the bill's name, a «{Категория} · платил {Имя}» meta and
+//                          the total <Money>. A €0.00 comped row is CALM (settled-grey money + a
+//                          «бесплатно» note), NOT an error (UI-SPEC).
 //   - expense (disabled) : .x-row.deleted — a NON-navigable container (the row itself is inert; only
 //                          the Restore control is interactive). Struck-through name + greyed money, a
 //                          who-deleted/reason meta line, and a «Восстановить» control → restoreExpense.
@@ -18,12 +19,22 @@
 //                          now carries ONE control, «Удалить» (UX-06), when the parent passes
 //                          onDeleteSettlement. Without that handler the reading is unchanged.
 //
-// NO per-row payer label / participant count / alcohol amount — those are NOT on a list row (they live
-// on the detail; 05-RESEARCH "History"). No element scroll-into-view API anywhere (CLAUDE.md §5).
+// TWO THINGS THE ROW GAINED AND ONE IT LOST (Ф0 fixes 2-4):
+//   + the PAYER. «Кто платил?» is the question people ask while scrolling the feed ("did I already
+//     enter this?", "whose bill is this?"), and answering it used to cost a tap into the detail.
+//     The list endpoint now carries `payers` (person ids) and the meta line names them.
+//   + the CATEGORY GLYPH. Every row drew the same clock, so the category was legible only by
+//     reading it; the form's glyph set is now shared (components/CategoryIcon).
+//   - the RAW DATE. «2026-05-02» in a Russian interface was machine output, and it repeated the day
+//     header standing directly above it. The day group owns the date now (formatDayLabel).
+//
+// Still NO participant count / alcohol amount on a list row — those live on the detail
+// (05-RESEARCH "History"). No element scroll-into-view API anywhere (CLAUDE.md §5).
 
 import { Link } from "react-router-dom";
 
-import { Icon, Money } from "../../components";
+import { CategoryIcon, Icon, Money } from "../../components";
+import { pluralRu } from "../../lib/plural";
 import type { ExpenseReadT } from "../../api/dto";
 import type { LedgerRow } from "./historyMerge";
 
@@ -45,7 +56,7 @@ export interface HistoryRowProps {
   minorUnits: number;
   /** Resolve a category id → a display label (presentation-only; falls back to «Категория #id»). */
   categoryName: (categoryId: number) => string;
-  /** Resolve a person id → a display name (for the transfer «{from} → {to}» edge). */
+  /** Resolve a person id → a display name (for the payer meta + the transfer «{from} → {to}» edge). */
   personName: (personId: number) => string;
   /** Restore a soft-deleted expense (the «Восстановить» control). */
   onRestore?: (expenseId: number) => void;
@@ -61,6 +72,23 @@ export interface HistoryRowProps {
 /** True when a money string is zero (any sign / fraction width) — the calm comped reading. */
 function isZeroMoney(value: string): boolean {
   return /^[+-]?0(\.0+)?$/.test(value.trim());
+}
+
+/**
+ * The «платил {Имя}» fragment for a row's payers, or null when the row names none (a feed served by
+ * a build older than the `payers` field, or a bill with no payment children).
+ *
+ * One payer is the overwhelming case and gets the plain sentence. Two get both names, because the
+ * pair IS the useful fact. Beyond that the row would grow past its single line, so it names the
+ * first and counts the rest — the detail is one tap away and carries the amounts. This is a COUNT,
+ * never a sum: no amount is read here.
+ */
+function payerLabel(payers: number[], nameOf: (id: number) => string): string | null {
+  if (payers.length === 0) return null;
+  if (payers.length === 1) return `платил ${nameOf(payers[0])}`;
+  if (payers.length === 2) return `платили ${nameOf(payers[0])} и ${nameOf(payers[1])}`;
+  const rest = payers.length - 1;
+  return `платили ${nameOf(payers[0])} и ещё ${rest} ${pluralRu(rest, "человек", "человека", "человек")}`;
 }
 
 export function HistoryRow({
@@ -118,6 +146,7 @@ export function HistoryRow({
   const e = row.item as ExpenseReadMaybeAudit;
   const label = categoryName(e.category);
   const zero = isZeroMoney(e.total);
+  const paidBy = payerLabel(e.payers ?? [], personName);
 
   // Soft-deleted expense — inert, struck-through, with who/reason + a Restore control.
   if (e.status === "disabled") {
@@ -126,10 +155,10 @@ export function HistoryRow({
     return (
       <div className="x-row deleted" data-row="expense-deleted">
         <span className="x-cat" aria-hidden="true">
-          <Icon name="history" size={19} />
+          <CategoryIcon name={label} size={19} />
         </span>
         <span className="x-main">
-          <span className="x-name">{label}</span>
+          <span className="x-name">{e.title || label}</span>
           <span className="x-del-meta">
             {who ? (
               <>
@@ -167,20 +196,20 @@ export function HistoryRow({
       data-row="expense"
     >
       <span className="x-cat" aria-hidden="true">
-        <Icon name="history" size={19} />
+        <CategoryIcon name={label} size={19} />
       </span>
       <span className="x-main">
         {/* UX-08: the bill's own name leads when it has one, with the category demoted to the meta
-            line — that is what makes a 50-row history scannable. Unnamed bills are unchanged: the
-            category is the name and the meta stays the date alone, so nothing regresses for rows
-            created before the field existed. */}
+            line — that is what makes a 50-row history scannable. */}
         <span className="x-name">{e.title || label}</span>
+        {/* The meta line names the payer, and prefixes the category ONLY when the row's own name is
+            something else — repeating «Еда» directly under a row already titled «Еда» is the same
+            duplication fix 6 removes from the expense card. */}
         <span className="x-meta">
-          {zero ? (
-            <span className="x-comp-note">бесплатно</span>
-          ) : (
-            <span>{e.title ? `${label} · ${e.date}` : e.date}</span>
-          )}
+          {zero ? <span className="x-comp-note">бесплатно</span> : null}
+          {!zero && e.title ? <span>{label}</span> : null}
+          {paidBy && (zero || e.title) ? <span aria-hidden="true">·</span> : null}
+          {paidBy ? <span className="paid-by">{paidBy}</span> : null}
         </span>
       </span>
       <span className="x-right">

@@ -135,3 +135,23 @@ describe("TripsPage — error", () => {
     );
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Ф0 fix 10 — «Создать поездку» is a full-width target, not a corner button      //
+// --------------------------------------------------------------------------- //
+describe("TripsPage — the create action", () => {
+  it("renders the CTA full width above the list", async () => {
+    server.use(
+      http.get("*/api/trips/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [greek.trip] }),
+      ),
+    );
+
+    renderTrips();
+
+    const cta = await screen.findByRole("button", { name: /Создать поездку/ });
+    // `.btn-block` is the design system's full-width modifier — the audit's «вне зоны большого
+    // пальца» complaint was about a small right-aligned button, so the width IS the fix.
+    expect(cta.className).toContain("btn-block");
+  });
+});

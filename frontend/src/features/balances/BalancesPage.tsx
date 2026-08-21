@@ -70,7 +70,18 @@ function viewerPayerId(persons: PersonT[], userId: number | undefined): number |
 
 export function BalancesPage() {
   const navigate = useNavigate();
-  const { tripId, trip, persons, currency, minorUnits, payerNodes } = useActiveTrip();
+  const {
+    tripId,
+    trip,
+    persons,
+    currency,
+    minorUnits,
+    payerNodes,
+    isError: tripFailed,
+    error: tripError,
+    retry: retryTrip,
+    isRetrying: tripRetrying,
+  } = useActiveTrip();
   const { user } = useSession();
 
   const query = useQuery({
@@ -82,10 +93,14 @@ export function BalancesPage() {
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
 
+  // EITHER query failing is a failed screen: the balances numbers are useless without the trip's
+  // currency, and a missing currency used to pin the page to its skeleton forever (fix 1).
+  const failed = query.isError || tripFailed;
+
   // The success render needs the trip currency for <Money> formatting; the balances query can
   // resolve BEFORE the trip query, leaving currency "" (Intl would throw "Invalid currency code").
   // Treat "balances loading OR trip currency not yet available" as the single loading reading.
-  const showLoading = query.isLoading || (!query.isError && !currency);
+  const showLoading = !failed && (query.isLoading || !currency);
 
   return (
     <AppShell
@@ -104,7 +119,7 @@ export function BalancesPage() {
           userId), and guided setup creates every participant unlinked — so for a trip built in
           the app the hero silently never renders and nobody can tell why. Say why, once, with the
           fix one tap away. Suppressed while loading/erroring so it never competes with those. */}
-      {!showLoading && !query.isError && viewerPayerId(persons, user?.id) === null ? (
+      {!showLoading && !failed && viewerPayerId(persons, user?.id) === null ? (
         <Banner
           kind="info"
           title="Отметьте, кто вы"
@@ -120,8 +135,15 @@ export function BalancesPage() {
 
       {showLoading ? (
         <BalancesSkeleton />
-      ) : query.isError ? (
-        <BalancesError error={query.error} onRetry={() => query.refetch()} retrying={query.isFetching} />
+      ) : failed ? (
+        <BalancesError
+          error={query.isError ? query.error : tripError}
+          onRetry={() => {
+            if (query.isError) void query.refetch();
+            if (tripFailed) retryTrip();
+          }}
+          retrying={query.isFetching || tripRetrying}
+        />
       ) : query.data && query.data.edges.length === 0 ? (
         // All-settled — a celebrated success, NOT empty and NOT error.
         <AllSettled payers={payerNodes.map((p) => ({ id: p.id, name: p.display_name }))} />
@@ -277,12 +299,11 @@ function BalancesError({
     );
   }
 
-  // 5xx / network → retryable.
+  // 5xx / network → retryable. The copy is the shared ErrorState default: one wording across
+  // balances, history and reports, so a failed load reads the same wherever it happens (fix 1).
   return (
     <div className="page-narrow">
-      <ErrorState variant="retry" onRetry={onRetry} retrying={retrying}>
-        Не удалось загрузить балансы.
-      </ErrorState>
+      <ErrorState variant="retry" onRetry={onRetry} retrying={retrying} />
     </div>
   );
 }

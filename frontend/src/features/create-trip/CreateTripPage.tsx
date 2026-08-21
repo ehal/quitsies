@@ -292,12 +292,25 @@ export function CreateTripPage() {
                 </span>
               ) : null}
 
-              <button type="button" className={styles.addRow} onClick={addPerson}>
+              {/* The «без аккаунта» suffix is a note ABOUT the button, not part of its name: with
+                  no separator between them a screen reader announced «Добавить человекабез
+                  аккаунта» as one word. An explicit aria-label fixes the name; aria-hidden keeps
+                  the suffix out of the name computation so the two can never fuse again (fix 8).
+                  The suffix stays fully visible — it is only removed from the ACCESSIBLE name, and
+                  it carries no information the button's own label does not. */}
+              <button
+                type="button"
+                className={styles.addRow}
+                onClick={addPerson}
+                aria-label="Добавить человека"
+              >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                   <path d="M12 5v14M5 12h14" />
                 </svg>
                 Добавить человека
-                <span className={styles.sub}>без аккаунта</span>
+                <span className={styles.sub} aria-hidden="true">
+                  без аккаунта
+                </span>
               </button>
             </section>
 

@@ -118,7 +118,18 @@ function leadKeyByMax(rows: { key: number; total: string }[]): number | null {
 
 export function ReportsPage() {
   const navigate = useNavigate();
-  const { tripId, trip, persons, currency, minorUnits, payerNodes } = useActiveTrip();
+  const {
+    tripId,
+    trip,
+    persons,
+    currency,
+    minorUnits,
+    payerNodes,
+    isError: tripFailed,
+    error: tripError,
+    retry: retryTrip,
+    isRetrying: tripRetrying,
+  } = useActiveTrip();
   const { user } = useSession();
 
   // URL-driven tab (?tab=cat|ppl). Default 'cat'. Switching writes the param (deep-linkable).
@@ -153,17 +164,19 @@ export function ReportsPage() {
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
 
+  // EITHER the report or the trip context failing is a failed screen: every figure needs the
+  // trip's currency, and a missing currency used to pin the page to its skeleton forever (fix 1).
+  const failed = reportsQuery.isError || tripFailed;
+
   // The success render needs the trip currency for <Money>; the reports query can resolve before the
   // trip query, leaving currency "" (Intl would throw). Treat "loading OR no currency yet" as loading.
   const showLoading =
-    reportsQuery.isLoading ||
-    balancesQuery.isLoading ||
-    (!reportsQuery.isError && !currency);
+    !failed && (reportsQuery.isLoading || balancesQuery.isLoading || !currency);
 
   // Empty = the report has no category rows AND no payer rows (no active expenses at all).
   const isEmpty =
     !showLoading &&
-    !reportsQuery.isError &&
+    !failed &&
     (reports?.by_category.length ?? 0) === 0 &&
     (reports?.by_payer.length ?? 0) === 0;
 
@@ -184,11 +197,14 @@ export function ReportsPage() {
     >
       {showLoading ? (
         <ReportsSkeleton />
-      ) : reportsQuery.isError ? (
+      ) : failed ? (
         <ReportsError
-          error={reportsQuery.error}
-          onRetry={() => reportsQuery.refetch()}
-          retrying={reportsQuery.isFetching}
+          error={reportsQuery.isError ? reportsQuery.error : tripError}
+          onRetry={() => {
+            if (reportsQuery.isError) void reportsQuery.refetch();
+            if (tripFailed) retryTrip();
+          }}
+          retrying={reportsQuery.isFetching || tripRetrying}
           onToBalances={() => navigate(hrefFor("balances"))}
         />
       ) : isEmpty ? (
@@ -575,12 +591,11 @@ function ReportsError({
     );
   }
 
-  // 5xx / network → retryable, with a calm "К балансам" alternative (reports.md error state).
+  // 5xx / network → retryable in the shared wording (fix 1), with a calm «К балансам» alternative
+  // (reports.md error state) for the reader who came here only to check a number.
   return (
     <div className="page-narrow">
-      <ErrorState variant="retry" onRetry={onRetry} retrying={retrying}>
-        Не удалось собрать отчёт. Цифры могли не досчитаться — попробуйте обновить через минуту.
-      </ErrorState>
+      <ErrorState variant="retry" onRetry={onRetry} retrying={retrying} />
       <div className={styles.errorAlt}>
         <Button variant="secondary" onClick={onToBalances}>
           К балансам

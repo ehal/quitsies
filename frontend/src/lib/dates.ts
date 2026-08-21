@@ -1,0 +1,93 @@
+// dates.ts — DISPLAY-ONLY calendar-date formatting. No money, no timezone math, no Date arithmetic
+// beyond comparing two calendar days.
+//
+// The API speaks `YYYY-MM-DD` (Expense.date / Settlement.date are plain calendar days, not
+// instants). The UI used to render those strings verbatim, so a Russian-language screen showed
+// «2026-06-11» in every history day header and again in every row's meta line. This module turns a
+// calendar day into the way a person says it:
+//
+//   today          → «Сегодня»
+//   yesterday      → «Вчера»
+//   same year      → «11 июня»
+//   another year   → «11 июня 2025 г.»
+//
+// WHY THE STRING IS PARSED BY HAND rather than fed to `new Date(iso)`: `new Date("2026-06-11")`
+// parses as UTC MIDNIGHT, so anywhere west of Greenwich it renders as the 10th. A trip ledger that
+// silently shifts a dinner to the previous day is exactly the kind of quiet wrongness this project
+// does not ship. Splitting the string and building a LOCAL date keeps the calendar day intact
+// whatever the phone's timezone.
+
+/** The parts of a calendar day. */
+interface DayParts {
+  year: number;
+  month: number; // 1-12
+  day: number; // 1-31
+}
+
+/**
+ * Parse a `YYYY-MM-DD` calendar day (a full ISO timestamp is tolerated by taking its date part).
+ * Returns null for anything that is not a well-formed date, so callers can fall back to the raw
+ * string instead of rendering «NaN».
+ */
+function parseDay(value: string): DayParts | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  // Reject a day that does not exist in that month (e.g. 2026-02-30): building the local date and
+  // reading it back catches the JS Date rollover.
+  const probe = new Date(year, month - 1, day);
+  if (probe.getFullYear() !== year || probe.getMonth() !== month - 1 || probe.getDate() !== day) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+/** Whole days between two LOCAL calendar days (positive = `a` is later than `b`). */
+function daysBetween(a: DayParts, b: DayParts): number {
+  // Date.UTC on the calendar parts sidesteps DST: both ends are the same nominal hour, so the
+  // difference is always a whole number of days.
+  const msPerDay = 86_400_000;
+  const left = Date.UTC(a.year, a.month - 1, a.day);
+  const right = Date.UTC(b.year, b.month - 1, b.day);
+  return Math.round((left - right) / msPerDay);
+}
+
+/** Cache the two formatters — constructing an Intl.DateTimeFormat per row is measurably slow. */
+const withoutYear = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" });
+const withYear = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
+/**
+ * Human label for a calendar day: «Сегодня» / «Вчера» / «11 июня» / «11 июня 2025 г.».
+ *
+ * @param value a `YYYY-MM-DD` day (or an ISO timestamp — the date part is used)
+ * @param now   the reference instant, injectable so the behaviour is testable without faking the
+ *              system clock. Defaults to the real now.
+ *
+ * An unparseable value is returned unchanged: showing the raw server string is honest, showing
+ * «Invalid Date» is not.
+ */
+export function formatDayLabel(value: string, now: Date = new Date()): string {
+  const day = parseDay(value);
+  if (!day) return value;
+
+  const today: DayParts = {
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+  };
+  const delta = daysBetween(day, today);
+  if (delta === 0) return "Сегодня";
+  if (delta === -1) return "Вчера";
+
+  const date = new Date(day.year, day.month - 1, day.day);
+  return day.year === today.year ? withoutYear.format(date) : withYear.format(date);
+}
+
+export default formatDayLabel;

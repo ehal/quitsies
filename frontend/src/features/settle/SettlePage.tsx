@@ -173,18 +173,18 @@ export function SettlePage() {
         <h2 className={styles.sheetTitle} id="settleTitle">
           Записать оплату
         </h2>
-        <p className={styles.sheetExplain}>
-          Деньги уже переведены вне приложения. Мы только фиксируем факт в реестре — это не перевод и
-          не списание.
-        </p>
       </div>
 
       <form className={styles.sheetBody} onSubmit={handleSubmit(submit)} noValidate>
-        {/* "claim, not a transfer" reassurance band */}
+        {/* "claim, not a transfer" reassurance band — the ONE place the sheet explains itself.
+            A subtitle above said the same thing in different words («это не перевод и не
+            списание») directly before this band said it again; two explanations of one fact,
+            back to back, read as the interface not trusting itself (fix 7). */}
         <div className={styles.ledgerNote}>
           <Icon name="check-circle" size={17} />
           <span>
-            Это запись в реестре долгов, а не платёж. Деньги внутри приложения не двигаются.
+            Деньги уже переведены вне приложения. Это запись в реестре долгов, а не платёж — внутри
+            приложения деньги не двигаются.
           </span>
         </div>
 

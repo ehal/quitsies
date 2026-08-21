@@ -6,6 +6,9 @@
 export { Icon } from "./Icon";
 export type { IconName } from "./Icon";
 
+export { CategoryIcon, categoryGlyph } from "./CategoryIcon";
+export type { CategoryIconProps } from "./CategoryIcon";
+
 // ── Leaf primitives ─────────────────────────────────────────────────────────
 export { Money } from "./Money";
 export type { MoneyProps, MoneyKind } from "./Money";
@@ -59,7 +62,7 @@ export type { EmptyStateProps } from "./EmptyState";
 export { Banner } from "./Banner";
 export type { BannerProps, BannerKind } from "./Banner";
 
-export { ErrorState } from "./ErrorState";
+export { ErrorState, ERROR_RETRY, ERROR_FORBIDDEN } from "./ErrorState";
 export type { ErrorStateProps, ErrorStateVariant } from "./ErrorState";
 
 export { SessionExpiredCard } from "./SessionExpiredCard";

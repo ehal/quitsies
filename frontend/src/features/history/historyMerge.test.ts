@@ -31,6 +31,7 @@ function expense(id: number, date: string, over: Partial<ExpenseReadT> = {}): Ex
     date,
     total: "10.00",
     status: "active",
+    payers: [],
     created_by: 42,
     created_at: `${date}T12:00:00Z`,
     ...over,

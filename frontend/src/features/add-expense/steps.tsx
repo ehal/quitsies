@@ -12,7 +12,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { Avatar, Icon, Segmented } from "../../components";
+import { Avatar, CategoryIcon, Icon, Segmented } from "../../components";
 import type { CategoryT } from "../../api/dto";
 import type { TallyResult } from "./tally";
 import type {
@@ -59,36 +59,10 @@ export function StepCard({ step, question, hint, done, hidden, children }: StepC
 // --------------------------------------------------------------------------- //
 // CategoryGrid — `.cat-grid` of `.cat` aria-pressed buttons + the «Своя» manage link. Single-select //
 // over the TRIP'S OWN category list (UX-10), keyed by real server id; the selected category's       //
-// `supports_alcohol` is what drives the branch reveal. The glyphs are screen-local inline SVGs.     //
+// `supports_alcohol` is what drives the branch reveal. The glyphs come from components/CategoryIcon //
+// — ONE set shared with the history feed, so a taverna dinner is drawn the same way wherever it     //
+// appears (see that file for why a category name may drive decoration but never behaviour).         //
 // --------------------------------------------------------------------------- //
-
-// Decoration ONLY. Nothing behavioural is ever derived from a category's NAME — that is precisely
-// the closed-vocabulary coupling UX-10 removed — but a grid of identical squares is hard to scan on
-// a phone, so a few common trip categories get a recognisable glyph and everything else gets a
-// neutral tag. A wrong guess costs nothing: it is a picture next to a label the user wrote.
-const NEUTRAL_GLYPH: ReactNode = (
-  <path d="M4 4h7l9 9-7 7-9-9V4zM8.5 8.5h.01" />
-);
-const GLYPH_BY_KEYWORD: Array<[RegExp, ReactNode]> = [
-  [
-    /еда|food|ресторан|таверн|кафе|обед|ужин|завтрак|бар/i,
-    <path d="M3 2v7a3 3 0 0 0 3 3v10M6 2v6M9 2v6M9 2v7a3 3 0 0 1-3 3M17 2c-1.5 0-3 2-3 6 0 3 1 4 3 4v10" />,
-  ],
-  [/магазин|store|продукт|market|супермаркет/i, <path d="M5 8h14l-1 12H6zM8 8V6a4 4 0 0 1 8 0v2" />],
-  [/экскурс|excursion|тур|поход|музе/i, <path d="M3 17l4-9 5 2 4-6 5 4M3 17v3h18" />],
-  [/паром|ferry|лодк|катер|яхт|boat/i, <path d="M3 17l2-6h14l2 6M6 11V7h12v4M4 21c2 0 2-1.5 4-1.5S10 21 12 21s2-1.5 4-1.5S18 21 20 21" />],
-  [/такси|taxi|транспорт|автобус|метро|поезд|bus|train/i, <path d="M5 17h14M6 17v2H4v-2M20 19h-2v-2M4 17l1.5-6h13L20 17M8 11V7h8v4M7.5 14h.01M16.5 14h.01" />],
-  [/жиль|отел|hotel|апарт|кварт|villa|вилл|дом/i, <path d="M4 11l8-6 8 6M6 10v10h12V10M10 20v-6h4v6" />],
-  [/аренд|rental|машин|авто|car|скутер|байк/i, <path d="M5 16h14M6 16v2H4v-2M20 18h-2v-2M4 16l2-6h12l2 6M7.5 13h.01M16.5 13h.01" />],
-];
-
-/** Pick a decorative glyph for a category name (see the note above — presentation only). */
-function glyphFor(name: string): ReactNode {
-  for (const [pattern, glyph] of GLYPH_BY_KEYWORD) {
-    if (pattern.test(name)) return glyph;
-  }
-  return NEUTRAL_GLYPH;
-}
 
 export interface CategoryGridProps {
   /** The trip's SELECTABLE categories (the caller filters out tombstones). */
@@ -111,9 +85,7 @@ export function CategoryGrid({ categories, value, onChange, manageHref }: Catego
           aria-pressed={value === cat.id}
           onClick={() => onChange(cat)}
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true">
-            {glyphFor(cat.name)}
-          </svg>
+          <CategoryIcon name={cat.name} />
           <span className="cat-name">{cat.name}</span>
         </button>
       ))}

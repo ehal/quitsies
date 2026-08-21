@@ -7,8 +7,14 @@
 // performs ZERO money arithmetic (no reduce/+ over server amounts — the no-client-math rule, CLAUDE.md
 // / T-05-28). A €0.00 value renders as a calm row, never an error.
 //
+// A SECTION WITH NOTHING IN IT IS NOT RENDERED (Ф0 fix 5). «Кто пил · 0» over an empty box — the
+// reading every alcohol-free bill produced — is the interface reporting the absence of data instead
+// of staying quiet; the same went for «Кто ел»/«Кто платил» on a €0.00 comped row and for the
+// food/alcohol split when the response carries no components. The rule lives in ./sections
+// (`shouldShowSection`) so every section asks it the same way and it is testable on its own.
+//
 // Graceful degradation (FOLLOW-UP-1): the live backend currently returns only the bare expense row on
-// GET-detail, so a section whose data is absent/empty renders an empty/skeleton placeholder for that
+// GET-detail, so a MONEY section whose rows are absent renders a skeleton placeholder for that
 // section — it is NEVER fabricated. The breakdown shape is the real `BreakdownT` (api/dto.ts); the
 // optional input-rows / food-alcohol components are an additive superset the backend may expose later
 // (the engine computes them; they are not serialized yet), typed here as optional so TS stays clean
@@ -16,6 +22,7 @@
 
 import { Avatar, Money, Skeleton } from "../../components";
 import type { BreakdownT, PersonT } from "../../api/dto";
+import { shouldShowSection } from "./sections";
 
 /** A single amount row keyed by a person/payer id (the server string lives in `amount`). */
 interface AmountRow {
@@ -64,7 +71,7 @@ function nameResolver(persons: { id: number; display_name: string }[]): (id: num
 
 /** True when a breakdown list has at least one row (else its section renders the empty placeholder). */
 function hasRows<T>(rows: readonly T[] | undefined): rows is T[] {
-  return Array.isArray(rows) && rows.length > 0;
+  return shouldShowSection(rows);
 }
 
 export function SharesTable({ breakdown, persons, currency, minorUnits }: SharesTableProps) {
@@ -75,22 +82,28 @@ export function SharesTable({ breakdown, persons, currency, minorUnits }: Shares
   const perPayerCharge = breakdown.per_payer_charge;
   const perPayerBalance = breakdown.per_payer_balance;
 
-  // The additive input rows / components — present ONLY when the full-shape response carries them.
-  const ate = breakdown.ate;
-  const drank = breakdown.drank;
-  const paid = breakdown.paid;
+  // The additive input rows / components — present ONLY when the full-shape response carries them,
+  // and rendered ONLY when they actually name somebody (fix 5).
+  const ate = breakdown.ate ?? [];
+  const drank = breakdown.drank ?? [];
+  const paid = breakdown.paid ?? [];
+  const showAte = shouldShowSection(ate);
+  const showDrank = shouldShowSection(drank);
+  const showPaid = shouldShowSection(paid);
   const hasComponents =
     typeof breakdown.food_component === "string" || typeof breakdown.alcohol_component === "string";
 
   return (
     <div className="shares-math stack-3">
-      {/* ── состав счёта: food / alcohol components (server strings; present only when exposed) ── */}
-      <section>
-        <div className="section-label">
-          <h3 className="t-heading">Состав счёта</h3>
-          <span className="t-caption">еда + алкоголь</span>
-        </div>
-        {hasComponents ? (
+      {/* ── состав счёта: food / alcohol components (server strings; present only when exposed).
+             When the response carries no components at all the section is OMITTED rather than
+             standing there apologising for their absence (fix 5). ── */}
+      {hasComponents ? (
+        <section>
+          <div className="section-label">
+            <h3 className="t-heading">Состав счёта</h3>
+            <span className="t-caption">еда + алкоголь</span>
+          </div>
           <div className="card card-pad split-key">
             {typeof breakdown.food_component === "string" ? (
               <span className="k">
@@ -111,18 +124,17 @@ export function SharesTable({ breakdown, persons, currency, minorUnits }: Shares
               </span>
             ) : null}
           </div>
-        ) : (
-          // The live backend does not yet serialize the food/alcohol split — show a calm placeholder.
-          <EmptySection note="Состав по еде и алкоголю появится, когда сервер начнёт его отдавать." />
-        )}
-      </section>
+        </section>
+      ) : null}
 
-      {/* ── who ate / who drank / who paid: the input rows (present only when exposed) ──────────── */}
-      {(ate || drank || hasRows(paid)) && (
+      {/* ── who ate / who drank / who paid: the input rows, each shown ONLY when it has members.
+             A bill with no alcohol used to render «Кто пил» with a counter reading 0 over an empty
+             box; a section with nothing in it now does not exist (fix 5). ────────────────────── */}
+      {(showAte || showDrank || showPaid) && (
         <section className="layers-grid">
-          {ate ? <LayerAvatars title="Кто ел" ids={ate} nameOf={nameOf} /> : null}
-          {drank ? <LayerAvatars title="Кто пил" ids={drank} nameOf={nameOf} /> : null}
-          {hasRows(paid) ? (
+          {showAte ? <LayerAvatars title="Кто ел" ids={ate} nameOf={nameOf} /> : null}
+          {showDrank ? <LayerAvatars title="Кто пил" ids={drank} nameOf={nameOf} /> : null}
+          {showPaid ? (
             <div>
               <div className="layer-head">
                 <h3 className="t-heading">Кто платил</h3>
@@ -266,17 +278,12 @@ function LayerAvatars({
   );
 }
 
-/** A calm empty placeholder for a section the live (bare-row) backend has not populated yet. */
-function EmptySection({ rows, note }: { rows?: number; note?: string }) {
+/** A calm placeholder for a MONEY section the live (bare-row) backend has not populated yet. The
+ *  member sections do not use it — a section with no members is not rendered at all (fix 5). */
+function EmptySection({ rows }: { rows: number }) {
   return (
     <div className="card" style={{ overflow: "hidden" }}>
-      {typeof rows === "number" ? (
-        <Skeleton variant="balance-row" rows={rows} />
-      ) : (
-        <div className="card-pad t-caption" style={{ color: "var(--fg-subtle)" }}>
-          {note ?? "Данные появятся, когда сервер начнёт их отдавать."}
-        </div>
-      )}
+      <Skeleton variant="balance-row" rows={rows} />
     </div>
   );
 }

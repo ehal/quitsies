@@ -6,7 +6,7 @@
 //   1. loading        → Skeleton (aria-busy, NO numbers, shimmer-only)
 //   2. empty          → EmptyState (a warm INVITATION, not an error — no alert role)
 //   3. all-settled    → AllSettled («Никто никому не должен»; a celebrated success, NOT empty/error)
-//   4. error · 5xx    → ErrorState variant="retry" (role="alert" + «Попробовать снова»)
+//   4. error · 5xx    → ErrorState variant="retry" (role="alert" + «Повторить»)
 //   5. error · 403    → ErrorState variant="forbidden" (role="alert" + «К списку поездок», NO retry)
 //   6. session · 401  → SessionExpiredCard («Время сессии вышло» + «Войти снова», NOT a red banner)
 //
@@ -60,11 +60,16 @@ describe("cross-cutting states — each reading is visually + behaviorally disti
     expect(screen.queryByText("Расходов пока нет")).not.toBeInTheDocument();
   });
 
-  it("4. error · 5xx: retryable ErrorState is an alert offering «Попробовать снова»", () => {
-    render(<ErrorState variant="retry" onRetry={() => {}}>Не удалось загрузить.</ErrorState>);
+  it("4. error · 5xx: retryable ErrorState is a full state, not a strip above an empty page", () => {
+    render(<ErrorState variant="retry" onRetry={() => {}} />);
     const alert = screen.getByRole("alert");
-    expect(within(alert).getByText("Что-то пошло не так")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Попробовать снова" })).toBeInTheDocument();
+    // Heading + body + the one action that can fix it — the same geometry as the empty state, so a
+    // failed load occupies the space the answer would have instead of leaving the screen blank.
+    expect(within(alert).getByRole("heading", { name: "Не получилось загрузить" })).toBeInTheDocument();
+    expect(
+      within(alert).getByText("Проверьте соединение и попробуйте ещё раз"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument();
     // A 5xx error is the ONLY retryable one — it must NOT offer the 403 back-link.
     expect(screen.queryByRole("button", { name: "К списку поездок" })).not.toBeInTheDocument();
   });
@@ -75,7 +80,7 @@ describe("cross-cutting states — each reading is visually + behaviorally disti
     expect(within(alert).getByText("У вас нет доступа к этой поездке")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "К списку поездок" })).toBeInTheDocument();
     // 403 is NOT retryable (retrying a forbidden trip just 403s again).
-    expect(screen.queryByRole("button", { name: "Попробовать снова" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
   });
 
   it("6. session · 401: SessionExpiredCard is a calm re-auth nudge (NOT a red error banner)", () => {
@@ -89,7 +94,7 @@ describe("cross-cutting states — each reading is visually + behaviorally disti
     // The session-expired reading is explicitly NOT a red error banner (no alert role) and NOT a
     // retryable/403 error.
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Попробовать снова" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "К списку поездок" })).not.toBeInTheDocument();
   });
 
@@ -98,7 +103,7 @@ describe("cross-cutting states — each reading is visually + behaviorally disti
     const headlines = [
       "Расходов пока нет", // empty
       "Никто никому не должен", // all-settled
-      "Что-то пошло не так", // 5xx
+      "Не получилось загрузить", // 5xx
       "У вас нет доступа к этой поездке", // 403
       "Время сессии вышло", // 401
     ];

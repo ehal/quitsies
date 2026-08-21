@@ -23,6 +23,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { getExpense, restoreExpense } from "../../api/expenses";
 import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
+import { formatDayLabel } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
@@ -70,6 +71,19 @@ function tripHrefFor(tripId: number) {
 /** A calm Money kind for the header total — settled (grey) at €0.00, else the neutral base. */
 function headerTotalIsZero(total: string): boolean {
   return /^\+?-?0(\.0+)?$/.test(total.trim());
+}
+
+/**
+ * The card's heading: the bill's own name when it has one, else the day it was logged.
+ *
+ * It used to be the CATEGORY — the same word the tag directly above already showed, so an unnamed
+ * food bill read «Еда» over «Еда» (fix 6). Worse, a NAMED bill's title was dropped here entirely:
+ * the card threw away the one label the user typed. Naming the day instead keeps the heading
+ * saying something the rest of the header does not.
+ */
+function expenseHeading(title: string, date: string): string {
+  const named = title.trim();
+  return named || `Расход ${formatDayLabel(date).toLocaleLowerCase("ru-RU")}`;
 }
 
 export function ExpenseDetailPage() {
@@ -252,12 +266,19 @@ function DetailBody({
           </Banner>
         ) : null}
 
-        {/* total / header card */}
+        {/* total / header card. The heading is the bill's OWN name; an unnamed bill is titled by
+            its day («Расход 2 мая») rather than by its category, which the tag beside it already
+            says — «Еда» over «Еда» was the card telling you the same thing twice (fix 6). The date
+            reads the way a person says it, here as in the history feed (fix 3). */}
         <section className="card card-pad">
           <div className={`detail-head ${isDisabled ? "disabled" : ""}`}>
             <div className="cluster">
               <Tag>{categoryName}</Tag>
-              <span className="meta-line">{expense.date}</span>
+              {/* An unnamed bill is titled by its day, so repeating the day here would just move
+                  the duplication from the category to the date. Shown once, either way. */}
+              {expense.title.trim() ? (
+                <span className="meta-line">{formatDayLabel(expense.date)}</span>
+              ) : null}
               {isDisabled ? (
                 <Status kind="settled">скрыт</Status>
               ) : (
@@ -267,7 +288,7 @@ function DetailBody({
               )}
             </div>
             <div className="total">
-              <h2 className="ttl">{categoryName}</h2>
+              <h2 className="ttl">{expenseHeading(expense.title, expense.date)}</h2>
               <Money
                 value={expense.total}
                 currency={currency}

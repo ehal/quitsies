@@ -72,6 +72,15 @@ const CATEGORY_REMOVED_REASON = "категория убрана в настро
 
 const NETWORK_ERROR = "Сервер не ответил. Попробуйте ещё раз.";
 
+// Ф0 fix 9: these three buttons used to sit DISABLED until their field had text in it, which on
+// the cream surface renders as a washed-out control that reads broken rather than waiting — and
+// says nothing about what it is waiting for. The server can do all three at any time, so the
+// buttons are live at any time; an empty field answers with a calm field error instead. Disabled
+// now means one thing only: a request is in flight.
+const BLANK_TRIP_NAME = "Введите новое название поездки.";
+const BLANK_PERSON_NAME = "Введите имя участника.";
+const BLANK_CATEGORY_NAME = "Введите название категории.";
+
 /** Plain-Russian text for the domain codes these three surfaces can actually raise. */
 const DOMAIN_MESSAGES: Record<string, string> = {
   OVERLAY_INVALID:
@@ -120,6 +129,9 @@ export function TripSettingsPage() {
 
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Per-field messages for the empty-input case (fix 9), keyed by control: 'trip',
+  // 'new-person', 'new-category', `person-${id}`, `category-${id}`.
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   // Draft state for the two "add" forms and for whichever row is being renamed. Only ONE row is
   // editable at a time: two half-finished renames on one screen is a way to lose the other.
@@ -147,6 +159,31 @@ export function TripSettingsPage() {
   // Only a self-settling person may be named as someone else's payer — the overlay is
   // single-level, and offering a dependent here would just produce an OVERLAY_INVALID round-trip.
   const payerOptions = persons.filter((p) => p.settled_by === null);
+
+  /** Clear one field's message — called as the user types, so the error never outlives it. */
+  function clearFieldError(key: string) {
+    setFieldErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  /**
+   * Trimmed text, or null after recording `message` under `key`. The caller submits only on a
+   * non-null result, so a blank field is answered on the field itself rather than by a control
+   * that refuses to look pressable.
+   */
+  function requireText(key: string, value: string, message: string): string | null {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+      setFieldErrors((prev) => ({ ...prev, [key]: message }));
+      return null;
+    }
+    clearFieldError(key);
+    return trimmed;
+  }
 
   function handleError(e: unknown) {
     const ui = toUiError(e);
@@ -353,6 +390,7 @@ export function TripSettingsPage() {
               htmlFor="s-trip-name"
               label="Название"
               hint={`Валюта поездки — ${currency || "…"}. Её нельзя изменить: все записанные суммы уже посчитаны в ней.`}
+              error={fieldErrors.trip}
             >
               <Input
                 id="s-trip-name"
@@ -360,15 +398,22 @@ export function TripSettingsPage() {
                 maxLength={200}
                 placeholder={trip?.name ?? ""}
                 value={tripName}
-                onChange={(e) => setTripName(e.target.value)}
+                invalid={fieldErrors.trip != null}
+                onChange={(e) => {
+                  clearFieldError("trip");
+                  setTripName(e.target.value);
+                }}
               />
             </Field>
             <div className={styles.actions}>
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={busy || tripName.trim().length === 0}
-                onClick={() => rename.mutate(tripName.trim())}
+                disabled={busy}
+                onClick={() => {
+                  const name = requireText("trip", tripName, BLANK_TRIP_NAME);
+                  if (name) rename.mutate(name);
+                }}
               >
                 Переименовать
               </Button>
@@ -397,13 +442,21 @@ export function TripSettingsPage() {
             <Row key={p.id}>
               {editingPersonId === p.id ? (
                 <div className={styles.editRow}>
-                  <Field htmlFor={`s-person-${p.id}`} label="Имя">
+                  <Field
+                    htmlFor={`s-person-${p.id}`}
+                    label="Имя"
+                    error={fieldErrors[`person-${p.id}`]}
+                  >
                     <Input
                       id={`s-person-${p.id}`}
                       type="text"
                       maxLength={120}
                       value={editingPersonName}
-                      onChange={(e) => setEditingPersonName(e.target.value)}
+                      invalid={fieldErrors[`person-${p.id}`] != null}
+                      onChange={(e) => {
+                        clearFieldError(`person-${p.id}`);
+                        setEditingPersonName(e.target.value);
+                      }}
                     />
                   </Field>
                   <Field htmlFor={`s-person-payer-${p.id}`} label="Оплата через">
@@ -432,14 +485,17 @@ export function TripSettingsPage() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      disabled={busy || editingPersonName.trim().length === 0}
-                      onClick={() =>
-                        editPerson.mutate({
-                          id: p.id,
-                          display_name: editingPersonName.trim(),
-                          closeEditor: true,
-                        })
-                      }
+                      disabled={busy}
+                      onClick={() => {
+                        const name = requireText(
+                          `person-${p.id}`,
+                          editingPersonName,
+                          BLANK_PERSON_NAME,
+                        );
+                        if (name) {
+                          editPerson.mutate({ id: p.id, display_name: name, closeEditor: true });
+                        }
+                      }}
                     >
                       Сохранить имя
                     </Button>
@@ -482,14 +538,18 @@ export function TripSettingsPage() {
         <Card className={styles.addCard}>
           <div className="card-pad">
             <div className="t-kicker">Добавить участника</div>
-            <Field htmlFor="s-new-person" label="Имя">
+            <Field htmlFor="s-new-person" label="Имя" error={fieldErrors["new-person"]}>
               <Input
                 id="s-new-person"
                 type="text"
                 maxLength={120}
                 placeholder="напр. Костя"
                 value={newPersonName}
-                onChange={(e) => setNewPersonName(e.target.value)}
+                invalid={fieldErrors["new-person"] != null}
+                onChange={(e) => {
+                  clearFieldError("new-person");
+                  setNewPersonName(e.target.value);
+                }}
               />
             </Field>
             <Field
@@ -514,8 +574,12 @@ export function TripSettingsPage() {
               <Button
                 size="sm"
                 variant="primary"
-                disabled={busy || newPersonName.trim().length === 0}
-                onClick={() => addPerson.mutate()}
+                disabled={busy}
+                onClick={() => {
+                  if (requireText("new-person", newPersonName, BLANK_PERSON_NAME)) {
+                    addPerson.mutate();
+                  }
+                }}
               >
                 Добавить участника
               </Button>
@@ -555,13 +619,21 @@ export function TripSettingsPage() {
               <Row key={c.id}>
                 {editingCategoryId === c.id ? (
                   <div className={styles.editRow}>
-                    <Field htmlFor={`s-cat-${c.id}`} label="Название">
+                    <Field
+                      htmlFor={`s-cat-${c.id}`}
+                      label="Название"
+                      error={fieldErrors[`category-${c.id}`]}
+                    >
                       <Input
                         id={`s-cat-${c.id}`}
                         type="text"
                         maxLength={80}
                         value={editingCategoryName}
-                        onChange={(e) => setEditingCategoryName(e.target.value)}
+                        invalid={fieldErrors[`category-${c.id}`] != null}
+                        onChange={(e) => {
+                          clearFieldError(`category-${c.id}`);
+                          setEditingCategoryName(e.target.value);
+                        }}
                       />
                     </Field>
                     <label className={styles.check} htmlFor={`s-cat-alc-${c.id}`}>
@@ -580,14 +652,17 @@ export function TripSettingsPage() {
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={busy || editingCategoryName.trim().length === 0}
-                        onClick={() =>
-                          editCategory.mutate({
-                            id: c.id,
-                            name: editingCategoryName.trim(),
-                            closeEditor: true,
-                          })
-                        }
+                        disabled={busy}
+                        onClick={() => {
+                          const name = requireText(
+                            `category-${c.id}`,
+                            editingCategoryName,
+                            BLANK_CATEGORY_NAME,
+                          );
+                          if (name) {
+                            editCategory.mutate({ id: c.id, name, closeEditor: true });
+                          }
+                        }}
                       >
                         Сохранить название
                       </Button>
@@ -642,14 +717,18 @@ export function TripSettingsPage() {
         <Card className={styles.addCard}>
           <div className="card-pad">
             <div className="t-kicker">Добавить категорию</div>
-            <Field htmlFor="s-new-cat" label="Название">
+            <Field htmlFor="s-new-cat" label="Название" error={fieldErrors["new-category"]}>
               <Input
                 id="s-new-cat"
                 type="text"
                 maxLength={80}
                 placeholder="напр. Паром"
                 value={newCategoryName}
-                onChange={(e) => setNewCategoryName(e.target.value)}
+                invalid={fieldErrors["new-category"] != null}
+                onChange={(e) => {
+                  clearFieldError("new-category");
+                  setNewCategoryName(e.target.value);
+                }}
               />
             </Field>
             <label className={styles.check} htmlFor="s-new-cat-alc">
@@ -665,8 +744,12 @@ export function TripSettingsPage() {
               <Button
                 size="sm"
                 variant="primary"
-                disabled={busy || newCategoryName.trim().length === 0}
-                onClick={() => addCategory.mutate()}
+                disabled={busy}
+                onClick={() => {
+                  if (requireText("new-category", newCategoryName, BLANK_CATEGORY_NAME)) {
+                    addCategory.mutate();
+                  }
+                }}
               >
                 Добавить категорию
               </Button>

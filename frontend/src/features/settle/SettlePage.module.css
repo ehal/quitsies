@@ -20,15 +20,6 @@
   font-weight: 700;
   letter-spacing: -0.02em;
 }
-.sheetExplain {
-  color: var(--fg-muted);
-  font-size: 14px;
-  line-height: 1.45;
-  margin-top: 6px;
-  max-width: 36ch;
-  margin-inline: auto;
-}
-
 /* ---- sheet body ---- */
 .sheetBody {
   padding: 0 var(--sp-5) max(var(--sp-5), env(safe-area-inset-bottom));

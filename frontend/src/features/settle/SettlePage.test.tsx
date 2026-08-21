@@ -160,3 +160,19 @@ describe("SettlePage — submit", () => {
     expect(calls).toBe(0);
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Ф0 fix 7 — the sheet explains itself ONCE                                     //
+// --------------------------------------------------------------------------- //
+describe("SettlePage — the explanation", () => {
+  it("says «это запись, а не перевод» once, not twice in two different sentences", () => {
+    const { container } = renderSettle();
+
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    // The one surviving explanation is the ledger note.
+    expect(text).toContain("Это запись в реестре долгов, а не платёж");
+    // The subtitle that said the same thing in other words is gone — one fact, one sentence.
+    expect(text).not.toContain("это не перевод и не списание");
+    expect(text.match(/не перевод|а не платёж/g) ?? []).toHaveLength(1);
+  });
+});

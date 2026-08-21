@@ -117,16 +117,18 @@ export const balancesAllSettled: BalancesT = {
 
 // --------------------------------------------------------------------------- //
 // History — a flat Paginated(ExpenseRead) feed (active rows + one disabled row). ExpenseRead =
-// {id,trip,category,date,total,status,created_by,created_at}. total is a STRING. NO server
-// day-grouping / payer label / participant count / alcohol amount on a list row.
+// {id,trip,category,title,date,total,status,payers,created_by,created_at}. total is a STRING.
+// `payers` (UX-11) is the row's list of payer PERSON IDS — the catamaran is deliberately a SPLIT
+// bill (two payers) and the comped Free-walking-tour has none, so both meta readings are
+// exercised. Still NO server day-grouping / participant count / alcohol amount on a list row.
 // --------------------------------------------------------------------------- //
 export const expenseRows: ExpenseReadT[] = [
-  { id: EXPENSE_IDS.catamaran, trip: TRIP_ID, title: "", category: CATEGORY_IDS.excursion, date: "2026-05-03", total: "240.00", status: "active", created_by: 42, created_at: "2026-05-03T18:00:00Z" },
-  { id: EXPENSE_IDS.taverna, trip: TRIP_ID, title: "Ужин в таверне", category: CATEGORY_IDS.food, date: "2026-05-02", total: "186.40", status: "active", created_by: 42, created_at: "2026-05-02T20:15:00Z" },
-  { id: EXPENSE_IDS.market, trip: TRIP_ID, title: "", category: CATEGORY_IDS.store, date: "2026-05-01", total: "23.80", status: "active", created_by: 42, created_at: "2026-05-01T11:30:00Z" },
-  { id: EXPENSE_IDS.freeTour, trip: TRIP_ID, title: "", category: CATEGORY_IDS.excursion, date: "2026-05-01", total: "0.00", status: "active", created_by: 42, created_at: "2026-05-01T09:30:00Z" },
+  { id: EXPENSE_IDS.catamaran, trip: TRIP_ID, title: "", category: CATEGORY_IDS.excursion, date: "2026-05-03", total: "240.00", status: "active", payers: [PERSON_IDS.zhenya, PERSON_IDS.tolya], created_by: 42, created_at: "2026-05-03T18:00:00Z" },
+  { id: EXPENSE_IDS.taverna, trip: TRIP_ID, title: "Ужин в таверне", category: CATEGORY_IDS.food, date: "2026-05-02", total: "186.40", status: "active", payers: [PERSON_IDS.zhenya], created_by: 42, created_at: "2026-05-02T20:15:00Z" },
+  { id: EXPENSE_IDS.market, trip: TRIP_ID, title: "", category: CATEGORY_IDS.store, date: "2026-05-01", total: "23.80", status: "active", payers: [PERSON_IDS.tolya], created_by: 42, created_at: "2026-05-01T11:30:00Z" },
+  { id: EXPENSE_IDS.freeTour, trip: TRIP_ID, title: "", category: CATEGORY_IDS.excursion, date: "2026-05-01", total: "0.00", status: "active", payers: [], created_by: 42, created_at: "2026-05-01T09:30:00Z" },
   // A soft-deleted row — rendered struck-through with a Restore control.
-  { id: EXPENSE_IDS.disabledSnacks, trip: TRIP_ID, title: "", category: CATEGORY_IDS.store, date: "2026-05-01", total: "12.00", status: "disabled", created_by: 42, created_at: "2026-05-01T16:00:00Z" },
+  { id: EXPENSE_IDS.disabledSnacks, trip: TRIP_ID, title: "", category: CATEGORY_IDS.store, date: "2026-05-01", total: "12.00", status: "disabled", payers: [PERSON_IDS.timofey], created_by: 42, created_at: "2026-05-01T16:00:00Z" },
 ];
 
 /** A cursor page of the history feed (next === null => last page). */

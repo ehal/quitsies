@@ -34,6 +34,7 @@ import { DeleteSettlementSheet } from "./DeleteSettlementSheet";
 import { listSettlements } from "../../api/settlements";
 import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
+import { formatDayLabel } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
@@ -118,7 +119,17 @@ function categoryResolver(categories: CategoryT[] | undefined): (categoryId: num
 export function HistoryPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { tripId, trip, persons, currency, minorUnits } = useActiveTrip();
+  const {
+    tripId,
+    trip,
+    persons,
+    currency,
+    minorUnits,
+    isError: tripFailed,
+    error: tripError,
+    retry: retryTrip,
+    isRetrying: tripRetrying,
+  } = useActiveTrip();
   const { user } = useSession();
 
   const [toast, setToast] = useState<string | null>(null);
@@ -207,12 +218,16 @@ export function HistoryPage() {
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
 
+  // EITHER the feed or the trip context failing is a failed screen: row totals need the trip's
+  // currency, and a missing currency used to pin the page to its skeleton forever (fix 1).
+  const failed = historyQuery.isError || tripFailed;
+
   // The success render needs the trip currency for <Money>; the history query can resolve before the
   // trip query, leaving currency "" (Intl would throw). Treat "loading OR no currency yet" as loading.
   const showLoading =
-    historyQuery.isLoading || settlementsQuery.isLoading || (!historyQuery.isError && !currency);
+    !failed && (historyQuery.isLoading || settlementsQuery.isLoading || !currency);
 
-  const isEmpty = !showLoading && !historyQuery.isError && groups.length === 0;
+  const isEmpty = !showLoading && !failed && groups.length === 0;
 
   return (
     <AppShell
@@ -236,7 +251,7 @@ export function HistoryPage() {
           transfer — the one thing that makes a debt look unpaid. Say it, and offer the retry;
           this is the same "a visible try again beats an invisible lie" rule the offline work
           established. Not a full-page error: the expenses that DID load are still worth seeing. */}
-      {!showLoading && settlementsQuery.isError ? (
+      {!showLoading && !failed && settlementsQuery.isError ? (
         <Banner
           kind="error"
           title="Переводы не загрузились"
@@ -258,11 +273,14 @@ export function HistoryPage() {
 
       {showLoading ? (
         <LedgerSkeleton />
-      ) : historyQuery.isError ? (
+      ) : failed ? (
         <HistoryError
-          error={historyQuery.error}
-          onRetry={() => historyQuery.refetch()}
-          retrying={historyQuery.isFetching}
+          error={historyQuery.isError ? historyQuery.error : tripError}
+          onRetry={() => {
+            if (historyQuery.isError) void historyQuery.refetch();
+            if (tripFailed) retryTrip();
+          }}
+          retrying={historyQuery.isFetching || tripRetrying}
         />
       ) : isEmpty ? (
         <section data-state="empty" className={styles.stateCentered}>
@@ -351,9 +369,11 @@ function LedgerList({
       <div className="ledger">
         {groups.map((group) => (
           <section key={group.dayKey} className={styles.dayGroup}>
-            {/* Day header: the calendar date + a NON-money item count (NO money tally, FOLLOW-UP-4). */}
+            {/* Day header: the calendar date + a NON-money item count (NO money tally, FOLLOW-UP-4).
+                The date is the human reading — «Сегодня» / «Вчера» / «11 июня» — and it is the ONLY
+                place the date appears now: the rows below it dropped their repeat of it (fix 3). */}
             <div className="day-head">
-              <span className="day-n">{group.dayKey}</span>
+              <span className="day-n">{formatDayLabel(group.dayKey)}</span>
               <span className="day-dot" aria-hidden="true" />
               <span className="day-date">
                 {group.rows.length} {pluralOps(group.rows.length)}
@@ -457,12 +477,10 @@ function HistoryError({
     );
   }
 
-  // 5xx / network → retryable.
+  // 5xx / network → retryable, in the shared wording (fix 1).
   return (
     <div className="page-narrow">
-      <ErrorState variant="retry" onRetry={onRetry} retrying={retrying}>
-        Не удалось загрузить историю.
-      </ErrorState>
+      <ErrorState variant="retry" onRetry={onRetry} retrying={retrying} />
     </div>
   );
 }

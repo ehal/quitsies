@@ -306,3 +306,71 @@ describe("TripSettingsPage — the trip itself", () => {
     expect(screen.queryByLabelText("Валюта")).toBeNull();
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Ф0 fix 9 — the three "add/rename" buttons are live, and say why when refused  //
+// --------------------------------------------------------------------------- //
+describe("TripSettingsPage — buttons that look pressable because they are", () => {
+  it("keeps «Переименовать», «Добавить участника» and «Добавить категорию» enabled on an empty form", async () => {
+    renderSettings();
+    await waitForRoster();
+
+    for (const name of ["Переименовать", "Добавить участника", "Добавить категорию"]) {
+      expect(screen.getByRole("button", { name })).toBeEnabled();
+    }
+  });
+
+  it("answers an empty name on the field instead of by refusing to look pressable", async () => {
+    let posted = 0;
+    server.use(
+      http.post("*/api/persons/", () => {
+        posted += 1;
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderSettings();
+    await waitForRoster();
+
+    await user.click(screen.getByRole("button", { name: "Добавить участника" }));
+
+    expect(await screen.findByText("Введите имя участника.")).toBeInTheDocument();
+    // Nothing left the client — the guard moved, it did not disappear.
+    expect(posted).toBe(0);
+
+    // …and typing clears the message, so it never outlives the problem.
+    await user.type(screen.getByLabelText("Имя", { selector: "#s-new-person" }), "Костя");
+    expect(screen.queryByText("Введите имя участника.")).toBeNull();
+  });
+
+  it("still submits normally once the field has a name", async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post("*/api/persons/", async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json(
+          {
+            id: 999,
+            trip: greek.TRIP_ID,
+            display_name: "Костя",
+            user: null,
+            settled_by: null,
+            status: "active",
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderSettings();
+    await waitForRoster();
+
+    await user.type(screen.getByLabelText("Имя", { selector: "#s-new-person" }), "Костя");
+    await user.click(screen.getByRole("button", { name: "Добавить участника" }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ display_name: "Костя" });
+  });
+});
