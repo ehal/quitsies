@@ -127,7 +127,11 @@ export function BalanceAnswerCard({
         </div>
 
         <div className="card bal-payers">
-          <div className="payer-net">
+          {/* --cols drives the grid: as many columns as there are wallets, capped at three. */}
+          <div
+            className="payer-net"
+            style={{ "--cols": Math.min(perPayer.length, 3) } as React.CSSProperties}
+          >
             {perPayer.map((p) => {
               const kind = signKind(p.balance);
               return (

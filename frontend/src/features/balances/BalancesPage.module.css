@@ -56,11 +56,18 @@
 :global(.bal-payers) {
   overflow: hidden;
 }
+/* The column count follows the DATA (--cols, set inline from the wallet count and capped at 3):
+   a trip with two wallets was rendering into three columns and leaving one empty. The separators
+   are grid GAPS showing the card's border colour through, rather than per-cell borders — that way
+   a fourth wallet wrapping onto a second row gets correct lines in both directions for free. */
 :global(.payer-net) {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border);
 }
 :global(.payer-net) :global(.pn) {
+  background: var(--surface);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -68,9 +75,6 @@
   padding: var(--sp-4) 6px;
   text-align: center;
   min-width: 0;
-}
-:global(.payer-net) :global(.pn) + :global(.pn) {
-  border-left: 1px solid var(--border);
 }
 :global(.payer-net) :global(.pn) :global(.pn-name) {
   font-size: 13px;
@@ -90,16 +94,10 @@
 :global(.payer-net) :global(.pn) :global(.amt-word) {
   margin-top: -4px;
 }
-/* A wallet grid wider than three (a big group) wraps instead of shrinking each cell to nothing. */
+/* Below 360px three cells would be 100px each — two rows of two reads better than that. */
 @media (max-width: 359px) {
   :global(.payer-net) {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  :global(.payer-net) :global(.pn):nth-child(2n + 1) {
-    border-left: 0;
-  }
-  :global(.payer-net) :global(.pn):nth-child(n + 3) {
-    border-top: 1px solid var(--border);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

@@ -35,6 +35,7 @@ import {
   Banner,
   Button,
   CategoryIcon,
+  ErrorState,
   Money,
   Skeleton,
   Toast,
@@ -506,19 +507,14 @@ function DetailError({
     );
   }
 
+  // 5xx / network → the SAME full-height retryable state the other three screens use. A thin red
+  // strip above an empty page was the Ф0 finding: a failed load has to occupy the space the answer
+  // would have, or it reads as "there is nothing here".
   return (
     <div className="page-narrow">
-      <Banner
-        kind="error"
-        title="Что-то пошло не так"
-        action={
-          <Button as="button" variant="secondary" size="sm" onClick={onRetry} disabled={retrying}>
-            {retrying ? "Повторяем…" : "Попробовать снова"}
-          </Button>
-        }
-      >
+      <ErrorState variant="retry" onRetry={onRetry} retrying={retrying}>
         Не удалось загрузить разбор расхода.
-      </Banner>
+      </ErrorState>
     </div>
   );
 }

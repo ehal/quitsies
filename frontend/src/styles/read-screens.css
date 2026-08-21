@@ -26,6 +26,11 @@
 .avatar-pair .avatar + .avatar {
   margin-left: -7px;
 }
+/* At 30px the payer's 3.5px ring lands on the neighbour's second initial at -7px — «Же» read
+   as «Ж|». Measured, not guessed, exactly as .settled-chips was. */
+.avatar-pair .avatar.sm + .avatar {
+  margin-left: -5px;
+}
 .avatar-pair .avatar:not(.payer) {
   box-shadow: 0 0 0 2px var(--surface);
 }
@@ -146,9 +151,12 @@
 /* ---- section heading + counter (used by all four screens) ---------------- */
 .sec-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: var(--sp-3);
+  /* «Между плательщиками» + «доли пар — одной строкой» does not fit a 390px line, and forcing it
+     made both halves wrap into each other. Let the caption drop to its own right-aligned line. */
+  flex-wrap: wrap;
+  gap: 2px var(--sp-3);
   margin: var(--sp-6) 0 var(--sp-3);
 }
 .sec-head:first-child {
@@ -162,6 +170,16 @@
 .sec-head .sec-count {
   font-size: 14px;
   color: var(--fg-muted);
+  margin-left: auto;
+}
+
+/* ---- a signed amount reads as one number, not three ---------------------- */
+.money.credit .cur,
+.money.credit .minor,
+.money.debit .cur,
+.money.debit .minor {
+  color: inherit;
+  opacity: 0.72;
 }
 
 /* ---- the status word under an amount («ПОЛУЧАЕТ» / «ОТДАЁТ») -------------- */

@@ -96,8 +96,13 @@
 :global(.split-story) > :global(.story-line) + :global(.story-line) {
   border-top: 1px solid var(--border);
 }
-:global(.split-story) :global(.money) {
+/* Inside a sentence an amount is a word, not a figure in a column: it takes the sentence's size
+   and colour, pennies included, instead of splitting «€100.00» into three greys. */
+:global(.split-story) :global(.money),
+:global(.split-story) :global(.money) :global(.cur),
+:global(.split-story) :global(.money) :global(.minor) {
   font-size: inherit;
+  color: inherit;
 }
 /* The swatch ties a sentence to the layer it describes. Shape, not just colour: the personal and
    alcohol swatches are outlined so the three are distinguishable without hue. */
@@ -121,7 +126,9 @@
 }
 
 /* The closing equation. It reads as a trust line, so it takes the .reconcile mint treatment. */
-:global(.split-sum) {
+/* It carries BOTH .reconcile and .split-sum; naming both keeps the layout independent of which
+   stylesheet the bundler happens to emit first. */
+:global(.reconcile.split-sum) {
   margin-top: var(--sp-3);
   display: flex;
   flex-wrap: wrap;
@@ -129,18 +136,18 @@
   gap: 6px;
   font-size: 13px;
 }
-:global(.split-sum) :global(.sum-eq) {
+:global(.reconcile.split-sum) :global(.sum-eq) {
   font-variant-numeric: tabular-nums;
 }
-:global(.split-sum) :global(.money) {
+:global(.reconcile.split-sum) :global(.money) {
   font-size: inherit;
   color: inherit;
 }
-:global(.split-sum) :global(.money) :global(.cur),
-:global(.split-sum) :global(.money) :global(.minor) {
+:global(.reconcile.split-sum) :global(.money) :global(.cur),
+:global(.reconcile.split-sum) :global(.money) :global(.minor) {
   color: inherit;
 }
-:global(.split-sum) :global(.sum-note) {
+:global(.reconcile.split-sum) :global(.sum-note) {
   opacity: 0.8;
 }
 
@@ -163,8 +170,11 @@
   color: var(--fg-subtle);
   padding-bottom: var(--sp-2);
 }
-:global(.shares) thead th.num,
-:global(.shares) td.num {
+/* The .num column has to be :global() too: a bare `.num` inside a CSS module is SCOPED, so this
+   rule compiled to `th.<hash>_num` and never matched the plain class the JSX emits — the «Доля»
+   column has been left-aligned since it was written, quietly, because nothing rendered wrong. */
+:global(.shares) thead th:global(.num),
+:global(.shares) td:global(.num) {
   text-align: right;
 }
 :global(.shares) tbody tr + tr td {
