@@ -102,7 +102,61 @@ equals «Кто участвует?» (the common case) and reveal it on demand.
 
 ---
 
-## 3. Product / backend follow-ups (not trip-blocking)
+## 3. Open registration has no email verification — close it before the app is public
+
+**State today, verified in the code:** `ACCOUNT_EMAIL_VERIFICATION = "none"`
+(`backend/config/settings/base.py`). Anyone who reaches `/register` gets an account immediately,
+with an address nobody proved they own. The only brake is the DRF throttle
+`"register": "20/hour"` per IP.
+
+For the trip itself this is fine — the URL is not published and an account with no invitation sees
+nothing. It stops being fine the moment the address is shared anywhere: junk accounts accumulate in
+the ledger database, addresses that belong to other people get bound to accounts, and there is no
+way to reach a user (no password reset that means anything) because no address is confirmed.
+
+**The dependency that makes this more than a one-line change:** production has **no e-mail sender
+at all**. `backend/config/settings/prod.py` sets no `EMAIL_BACKEND`, `EMAIL_HOST` or
+`DEFAULT_FROM_EMAIL`, so Django falls back to SMTP on `localhost:25`, which does not exist in the
+`web` container. Flipping the allauth setting today would not add a confirmation step — it would
+**break registration outright**, because the confirmation mail can never be sent. Dev is unaffected
+(`EMAIL_BACKEND = console` in `settings/dev.py`).
+
+### Two ways to close it — pick one
+
+**Option A — invitation-only (no e-mail infrastructure needed).**
+Disable self-service registration and make `/invite/:token` the only way an account comes into
+existence. This matches what the product actually is: a private ledger for a group that already
+knows each other. It removes the spam vector completely, costs no third-party dependency, and is
+the smaller change. Sketch:
+
+- remove/guard the `register` endpoint (dj-rest-auth `RegisterView`) behind a valid invitation
+  token, so an account can only be created while redeeming one;
+- the register tab in `AuthPage.tsx` goes away, or explains that you need an invitation link.
+
+**Option B — real e-mail verification (needed anyway if the app goes public).**
+In this order, or it breaks:
+
+1. Add a transactional sender (Resend / Postmark / SES / Mailgun — all have a free tier at this
+   volume) and wire `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
+   `EMAIL_PORT`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` into `settings/prod.py` from `.env`.
+   Add SPF/DKIM records on `REDACTED-PROD-DOMAIN` or the mail lands in spam and the whole thing is theatre.
+2. Verify a send actually works from the container **before** touching allauth.
+3. Then set `ACCOUNT_EMAIL_VERIFICATION = "mandatory"` and confirm the login path still behaves
+   for an unverified account (allauth blocks login until confirmation — check the SPA surfaces that
+   as a readable state, not a bare 400).
+4. Tighten `"register"` from `20/hour` while you are there; with verification in place the rate can
+   be much lower.
+
+**Recommendation:** Option A now — it is smaller, needs nothing external, and fits a private trip
+ledger. Option B when the app is genuinely public, at which point verification, password reset and
+invitation delivery all want the same sender anyway.
+
+**Do not do either before the trip.** Both touch the authentication path, five of the six people
+have not signed in yet, and a registration flow that breaks abroad has no workaround.
+
+---
+
+## 4. Product / backend follow-ups (not trip-blocking)
 
 - **Alcohol line names are not stored.** The input was removed because `AlcoholLine` is
   `kind/unit_price/qty` with no name column. If line names are wanted («Ouzo, графин»), it is an
@@ -122,7 +176,7 @@ equals «Кто участвует?» (the common case) and reveal it on demand.
 
 ---
 
-## 4. Done — do not redo
+## 5. Done — do not redo
 
 - Server, domain, TLS for three hostnames, one origin with apex/www redirecting into it.
 - HSTS raised to a year (`31536000`) after real browser use — this is a one-way door, already
