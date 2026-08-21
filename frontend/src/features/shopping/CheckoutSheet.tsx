@@ -23,7 +23,7 @@ import { checkoutList } from "../../api/shopping";
 import { queryKeys } from "../../api/queryKeys";
 import type { ListItemT, PersonT, ShoppingListDetailT } from "../../api/dto";
 import { toUiError } from "../../lib/errors";
-import { itemsWord, naCollective } from "../../lib/plural";
+import { itemsWord, naCollective, pluralRu } from "../../lib/plural";
 import { Banner, Button, Chip, Icon, Money, Sheet } from "../../components";
 import { dot, toMinorUnits } from "./minorUnits";
 
@@ -366,8 +366,14 @@ export function CheckoutSheet({
           <div className="checkout-note">
             <Icon name="arrow" size={15} />
             <span>
-              {leftoverCount} {leftoverCount === 1 ? "некупленный пункт переедет" : "некупленных пунктов переедут"} в
-              новый список «{list.name} · {todayShort()}», этот уйдёт в архив
+              {leftoverCount}{" "}
+              {pluralRu(
+                leftoverCount,
+                "некупленный пункт переедет",
+                "некупленных пункта переедут",
+                "некупленных пунктов переедут",
+              )}{" "}
+              в новый список «{list.name} · {todayShort()}», этот уйдёт в архив
             </span>
           </div>
         ) : (

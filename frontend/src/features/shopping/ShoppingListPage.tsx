@@ -214,12 +214,11 @@ export function ShoppingListPage() {
   return (
     <AppShell
       active="shopping"
-      title={list?.name ?? "Список"}
-      subtitle={
-        list
-          ? `${basketRows.length} из ${rows.length} в корзине`
-          : undefined
-      }
+      // The page-head names the SCREEN, not the thing on it — «История», «Расход», «Отчёты».
+      // Naming the list here too would print «Супермаркет» twice on desktop, once in the head and
+      // once in the header line below it — the rule the expense card had to be taught.
+      title="Список покупок"
+      subtitle="Отмечайте купленное — остальные видят это сразу"
       tripName={trip?.name}
       currency={currency || undefined}
       tripMeta={
@@ -379,9 +378,9 @@ export function ShoppingListPage() {
                 listName={list.name}
                 listIsAlcohol={list.is_alcohol}
                 disabled={add.isPending}
-                onAdd={async (drafts) => {
-                  await add.mutateAsync(drafts);
-                }}
+                // `mutateAsync` REJECTS on failure, and QuickAdd needs that: it keeps what was
+                // typed instead of clearing a textarea whose contents never reached the server.
+                onAdd={(drafts) => add.mutateAsync(drafts).then(() => undefined)}
               />
               <Button
                 variant="secondary"

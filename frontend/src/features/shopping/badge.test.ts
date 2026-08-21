@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { badgeLabel, openItemsTotal } from "./badge";
+import { openItemsTotal } from "./badge";
 
 describe("openItemsTotal", () => {
   it("sums the unbought rows across every active list", () => {
@@ -31,21 +31,5 @@ describe("openItemsTotal", () => {
   it("is zero for an empty trip and for a fully-shopped one", () => {
     expect(openItemsTotal([])).toBe(0);
     expect(openItemsTotal([{ state: "active", open_count: 0 }])).toBe(0);
-  });
-});
-
-describe("badgeLabel", () => {
-  it("renders nothing at zero — a badge saying «0» is a dot that means nothing", () => {
-    expect(badgeLabel(0)).toBeNull();
-    expect(badgeLabel(-1)).toBeNull();
-  });
-
-  it("renders the count up to 99", () => {
-    expect(badgeLabel(1)).toBe("1");
-    expect(badgeLabel(99)).toBe("99");
-  });
-
-  it("caps beyond 99 so the pill cannot grow past its cell", () => {
-    expect(badgeLabel(100)).toBe("99+");
   });
 });

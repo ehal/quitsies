@@ -59,6 +59,11 @@ export function QuickAdd({ listName, listIsAlcohol, onAdd, disabled = false }: Q
       setText("");
       setFlagged(new Set());
       setDismissed(new Set());
+    } catch {
+      // The caller has already surfaced the failure. What matters here is that the textarea is
+      // NOT cleared: eight lines typed in a shop are gone for good if this clears on a request
+      // that never landed. (Swallowed rather than rethrown so the tap does not also raise an
+      // unhandled rejection.)
     } finally {
       setBusy(false);
     }

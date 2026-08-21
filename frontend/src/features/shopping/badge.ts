@@ -10,6 +10,10 @@
 //     it must fall as things go into the basket and reach zero when the trip is done shopping.
 //
 // This is a COUNT of list rows, never money. Nothing here adds an amount.
+//
+// How the number is DRAWN (nothing at zero, capped at «99+») lives in AppShell's NavBadge, not
+// here: components must not import from features, so a rendering helper in this file could only
+// ever be a second copy of a rule AppShell already has to enforce.
 
 /** The fields of a list card the badge reads (the API card carries more; this is all it needs). */
 export interface BadgeCountable {
@@ -23,15 +27,4 @@ export function openItemsTotal(lists: readonly BadgeCountable[]): number {
     (total, list) => (list.state === "active" ? total + list.open_count : total),
     0,
   );
-}
-
-/**
- * What the badge RENDERS: nothing at zero, the number up to 99, «99+» beyond.
- *
- * Zero is `null` rather than «0» because a badge exists to say "there is something here"; a badge
- * reading zero is a permanent dot that means "nothing", which is worse than no badge.
- */
-export function badgeLabel(count: number): string | null {
-  if (count <= 0) return null;
-  return count > 99 ? "99+" : String(count);
 }

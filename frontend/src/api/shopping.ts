@@ -4,13 +4,15 @@
 //   GET    /api/shopping/lists/?trip=:id     -> ShoppingList[]        (a plain array, not paged)
 //   POST   /api/shopping/lists/              -> ShoppingList          {trip,name,is_alcohol}
 //   GET    /api/shopping/lists/:id/          -> ShoppingListDetail    (ETag; see readList below)
-//   PATCH  /api/shopping/lists/:id/          -> ShoppingListDetail
-//   DELETE /api/shopping/lists/:id/          -> 204                   body {reason} (required)
 //   POST   /api/shopping/lists/:id/items/    -> ListItem[]            {items:[{title,qty_text,…}]}
 //   POST   /api/shopping/lists/:id/presence/ -> {present:[person_id]} (heartbeat)
 //   POST   /api/shopping/lists/:id/checkout/ -> CheckoutResult        (one transaction)
-//   PATCH  /api/shopping/items/:id/          -> ListItem              tick / text
-//   DELETE /api/shopping/items/:id/          -> 204                   body {reason} (required)
+//   PATCH  /api/shopping/items/:id/          -> ListItem              the tick
+//
+// The server ALSO exposes rename/soft-delete for both a list and a row (PATCH/DELETE on
+// `lists/:id/` and `items/:id/`). No ФЕ screen offers those yet — the brief's Л1/Л2 have no
+// affordance for them — so there is deliberately no wrapper here rather than four exports nothing
+// calls. Add them back with the screen that needs them.
 //
 // THE 304 CACHE (the 2-second poll). The list screen re-reads one list every 2s so other people's
 // ticks appear within the window the brief asks for. The server answers with a strong ETag, so
@@ -50,20 +52,6 @@ export async function createShoppingList(payload: {
   return ShoppingLists.element.parse(res.data);
 }
 
-/** PATCH /api/shopping/lists/:id/ — rename / flip the «алкоголь по умолчанию» default. */
-export async function updateShoppingList(
-  listId: number,
-  patch: { name?: string; is_alcohol?: boolean },
-): Promise<ShoppingListDetailT> {
-  const res = await api.patch(`/shopping/lists/${listId}/`, patch);
-  return ShoppingListDetail.parse(res.data);
-}
-
-/** DELETE /api/shopping/lists/:id/ — the audited SOFT-delete; `reason` is required server-side. */
-export async function deleteShoppingList(listId: number, reason: string): Promise<void> {
-  await api.delete(`/shopping/lists/${listId}/`, { data: { reason } });
-}
-
 // --------------------------------------------------------------------------- //
 // The polled read.
 // --------------------------------------------------------------------------- //
@@ -93,7 +81,14 @@ export async function readList(listId: number): Promise<ShoppingListDetailT> {
     // surface "the list failed to load" every two seconds precisely when nothing is wrong.
     validateStatus: (status) => (status >= 200 && status < 300) || status === 304,
   });
-  if (res.status === 304 && cached) return cached.payload;
+  if (res.status === 304) {
+    if (cached) return cached.payload;
+    // A 304 we never asked for (only a cached entry sends If-None-Match). There is no body to
+    // parse and nothing stored to serve, so say that plainly — letting it fall through would
+    // surface as a zod error about a missing `id`, which describes nothing that happened.
+    listCache.delete(listId);
+    throw new Error("shopping list returned 304 with no cached copy to serve");
+  }
 
   const payload = ShoppingListDetail.parse(res.data);
   const etag = res.headers?.etag ?? (res.headers as Record<string, string>)?.ETag;
@@ -136,20 +131,6 @@ export async function setItemChecked(
     state_at: at,
   });
   return ListItem.parse(res.data);
-}
-
-/** PATCH /api/shopping/items/:id/ — edit the row itself (name, quantity, alcohol flag). */
-export async function updateItem(
-  itemId: number,
-  patch: { title?: string; qty_text?: string; is_alcohol?: boolean },
-): Promise<ListItemT> {
-  const res = await api.patch(`/shopping/items/${itemId}/`, patch);
-  return ListItem.parse(res.data);
-}
-
-/** DELETE /api/shopping/items/:id/ — audited soft-delete; `reason` is required server-side. */
-export async function deleteItem(itemId: number, reason: string): Promise<void> {
-  await api.delete(`/shopping/items/${itemId}/`, { data: { reason } });
 }
 
 // --------------------------------------------------------------------------- //

@@ -325,6 +325,23 @@ describe("ShoppingListPage — quick add", () => {
     expect(within(screen.getByLabelText("Что добавится")).queryByText("алко")).toBeNull();
   });
 
+  it("keeps what was typed when the add fails", async () => {
+    server.use(
+      http.post("*/api/shopping/lists/:id/items/", () => new HttpResponse(null, { status: 500 })),
+    );
+    const user = userEvent.setup();
+    renderList();
+
+    const box = await screen.findByLabelText(/Добавить в/);
+    await user.type(box, "молоко ×2{enter}помидоры 1 кг");
+    await user.click(screen.getByRole("button", { name: "Добавить 2 пункта" }));
+
+    // Eight lines typed in a shop are gone for good if a failed request clears the box.
+    expect(await screen.findByText(/Сервер не ответил/)).toBeInTheDocument();
+    expect(box).toHaveValue("молоко ×2\nпомидоры 1 кг");
+    expect(screen.getByRole("button", { name: "Добавить 2 пункта" })).toBeEnabled();
+  });
+
   it("asks nothing on an «алкоголь» list — everything there is alcohol already", async () => {
     const user = userEvent.setup();
     renderList(greek.SHOPPING_LIST_IDS.wine);
@@ -409,6 +426,20 @@ describe("ShoppingListPage — checkout", () => {
     await openCheckout();
     expect(screen.getByText(/5 некупленных пунктов переедут/)).toBeInTheDocument();
     expect(screen.getByText(/этот уйдёт в архив/)).toBeInTheDocument();
+  });
+
+  it("counts the carry-over in Russian, not in template Russian", async () => {
+    const user = await openCheckout();
+    await user.click(screen.getByRole("button", { name: /Купленное/ }));
+    const sheet = screen.getByRole("dialog", { name: "Мы на кассе" });
+
+    // 5 → 6 → 7 leftovers as rows are dropped at the till; 2–4 takes «пункта», not «пунктов»,
+    // and 1 takes the singular verb.
+    for (const title of ["Хлеб", "Фета", "Сыр фета"]) {
+      const row = within(sheet).queryByRole("checkbox", { name: new RegExp(title) });
+      if (row) await user.click(row);
+    }
+    expect(await screen.findByText(/некупленных пунктов переедут/)).toBeInTheDocument();
   });
 
   it("lets you drop a row at the till, and the sentence updates", async () => {

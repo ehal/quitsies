@@ -152,9 +152,13 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
         shopping_list = self.get_object()
         payload = serialize_list_detail(shopping_list, viewer=request.user)
         etag = _etag_for(payload)
+        # PRIVATE: the payload is per-viewer (presence excludes you), so it must never be reused
+        # for another reader. `no-cache` is the conditional-GET contract, not "do not store" — the
+        # client MAY keep it, it just has to revalidate, which is exactly what the poll does.
+        headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
         if request.headers.get("If-None-Match") == etag:
-            return Response(status=http_status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag})
-        return Response(payload, headers={"ETag": etag})
+            return Response(status=http_status.HTTP_304_NOT_MODIFIED, headers=headers)
+        return Response(payload, headers=headers)
 
     def partial_update(self, request, *args, **kwargs):
         shopping_list = self.get_object()
