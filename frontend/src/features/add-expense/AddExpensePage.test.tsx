@@ -188,7 +188,10 @@ describe("AddExpensePage — the trip's own category list (UX-10)", () => {
     const tiles = within(categoryRegion())
       .getAllByRole("button")
       .map((b) => b.textContent);
-    expect(tiles).toEqual(["Еда", "Магазин", "Экскурсии", "Паром"]);
+    // Ф6 added «Жильё» as a fourth DEFAULT category (kind: "stay"), so the picker is five tiles
+    // wide here: the four active seeds plus the trip's own «Паром». The removed «Такси» is still
+    // filtered out, which is what this assertion has always been about.
+    expect(tiles).toEqual(["Еда", "Магазин", "Экскурсии", "Паром", "Жильё"]);
   });
 
   it("does NOT offer a REMOVED category, even though the list returns it", async () => {

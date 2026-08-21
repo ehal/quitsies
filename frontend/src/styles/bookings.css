@@ -1,0 +1,345 @@
+/* ============================================================
+   bookings.css — the component vocabulary Ф6 introduced: the booking panel, the stay panel
+   (address / listing / deposit), the discussion thread with its pinned reminder, and the
+   cancel sheet's outcome explainer.
+
+   Its own file for the same reason read-screens.css is: those are the four READ screens' shared
+   surface, this is the booking surface, and neither belongs inside design-system.css (a verbatim
+   port of design/design-system.css, treated as such).
+
+   Loaded AFTER tokens.css + design-system.css + read-screens.css (main.tsx), so it composes with
+   `.card`, `.money`, `.avatar`, `.status`, `.input` and friends.
+
+   NO literal colours and NO literal spacing steps — every value is a token. That is what makes
+   the dark theme free: the tokens flip, these rules do not. The only literals are geometry the
+   token scale has no word for (the progress bar's 8px height, the 40px send button that has to
+   match an input's height, the pill radius), each explained where it sits.
+   ============================================================ */
+
+/* ── booking panel: what is paid out of what it costs ──────────────────────── */
+.booking-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.booking-amounts {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* «из €240.00» — the price the deposit is a part of. Deliberately quieter than the paid figure
+   beside it: the loud number is the money that actually moved. */
+.booking-of {
+  color: var(--fg-muted);
+  font-size: 15px;
+}
+
+/* The bar restates the two amounts as a shape. 8px is the smallest height at which the rounded
+   ends still read as a bar rather than a hairline. */
+.booking-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+.booking-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  /* The width animates so a settlement reads as progress rather than as a jump-cut. */
+  transition: width 240ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .booking-bar-fill {
+    transition: none;
+  }
+}
+
+.booking-payments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.booking-payment {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  font-size: 14px;
+}
+.bp-who {
+  font-weight: 700;
+}
+.bp-meta {
+  color: var(--fg-muted);
+}
+
+/* The deadline line carries the accent, because it is the only thing on the panel with a date
+   attached to it — «остаток до 25.08» is the sentence people act on. */
+.booking-due {
+  margin: 0;
+  font-size: 14px;
+  color: var(--accent);
+}
+
+/* «Сейчас в балансах …» / «После полной оплаты …» — the comparison that IS the phase. */
+.booking-split {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.booking-split-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  font-size: 14px;
+}
+.booking-split-row + .booking-split-row {
+  border-top: 1px solid var(--border);
+}
+/* The projection is the quieter of the two: it describes money nobody has spent. */
+.booking-split-row.muted {
+  color: var(--fg-muted);
+}
+
+/* ── stay panel: the address, the listing, the deposit ─────────────────────── */
+.stay-panel {
+  overflow: hidden;
+}
+.stay-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  font-size: 14px;
+  flex-wrap: wrap;
+}
+.stay-row + .stay-row {
+  border-top: 1px solid var(--border);
+}
+.stay-ico {
+  color: var(--fg-subtle);
+  flex: none;
+}
+.stay-text {
+  flex: 1;
+  min-width: 0;
+  /* A pasted address or link must wrap rather than push the «Маршрут» button off a phone. */
+  overflow-wrap: anywhere;
+}
+.stay-link {
+  flex: 1;
+  min-width: 0;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.stay-holder,
+.stay-note {
+  color: var(--fg-subtle);
+  font-size: 13px;
+}
+/* «не делится · вернут при выезде» sits right of the amount, so the €200 is never mistaken for a
+   share. On a narrow screen it wraps under it rather than squeezing the button. */
+.stay-deposit .stay-note {
+  margin-left: auto;
+}
+
+/* ── discussion thread ─────────────────────────────────────────────────────── */
+.thread-panel {
+  overflow: hidden;
+}
+.thread-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+}
+
+/* The pin: a warm plate above the thread. It uses the debit (amber) pair rather than the accent,
+   because the accent already means "the primary action" everywhere else on this card and a pin is
+   a notice, not a button. */
+.thread-pin {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--debit-weak);
+  color: var(--debit);
+}
+.thread-pin-ico {
+  flex: none;
+  margin-top: 2px;
+}
+.thread-pin-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.thread-body {
+  list-style: none;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.thread-empty {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+
+.thread-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.thread-bubble {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--surface-sunken);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-3);
+  /* A pasted URL or a long word must wrap inside the bubble, not widen the card. */
+  overflow-wrap: anywhere;
+}
+.thread-meta {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--fg-muted);
+}
+.thread-text {
+  font-size: 14px;
+}
+
+/* The pin control is a quiet affordance until the row is hovered or it is focused — a bell on
+   every bubble at full strength would compete with the messages themselves. It stays fully opaque
+   on focus so keyboard users are never chasing an invisible target. */
+.thread-pin-btn {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg-subtle);
+  padding: var(--sp-1);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 120ms ease-out;
+}
+.thread-msg:hover .thread-pin-btn,
+.thread-pin-btn:focus-visible {
+  opacity: 1;
+}
+
+.thread-compose {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+.thread-compose .input {
+  flex: 1;
+  min-width: 0;
+}
+/* 40px matches the input's own height, so the round send button and the field sit on one line. */
+.thread-send {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.thread-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── cancel sheet: the consequence of whichever outcome is selected ─────────── */
+.cancel-outcome {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+/* A refund is the calm outcome (everyone gets their share back); a burn is the one that costs
+   money, so it carries the danger tint. Colour is never the ONLY signal — the block spells the
+   consequence out in words, which is the whole reason it exists. */
+.cancel-outcome.refunded {
+  background: var(--surface-sunken);
+  color: var(--fg-muted);
+}
+.cancel-outcome.burned {
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+
+/* ── add-expense: the booking / stay sections of the form ──────────────────── */
+/* The prepayment block is framed in the accent, matching Э1/Ж1: it is the one part of the form
+   that changes what the sum above it MEANS, and an unframed group of fields did not say that. */
+.booking-fields {
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.booking-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  background: var(--credit-weak);
+  color: var(--credit);
+  font-size: 13px;
+}
+.booking-hint.warn {
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+/* «6 ночей · выходит €120.00/ночь» — a derived orientation figure, styled as the hint it is. */
+.stay-nights {
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+.stay-nights b {
+  color: var(--fg);
+}
+/* The deposit line: a checkbox, its label, and the amount field on one row that wraps on a phone. */
+.deposit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.deposit-row .input {
+  flex: 1;
+  min-width: 120px;
+}

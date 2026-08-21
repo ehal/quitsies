@@ -7,6 +7,8 @@
 //   ['balances', id]                — GET /trips/:id/balances/
 //   ['history', id]                 — GET /expenses/?trip=:id (cursor/infinite)
 //   ['reports', id]                 — GET /trips/:id/reports/
+//   ['reminders', id]               — GET /trips/:id/reminders/ (Ф6)
+//   ['messages', tripId, expenseId] — GET /expenses/:id/messages/ (Ф6)
 //   ['expense', tripId, expenseId]  — one expense detail ({expense,breakdown,balances})
 //   ['receipt', receiptId]          — one receipt
 //   ['me']                          — GET /auth/user/ (auth bootstrap)
@@ -23,6 +25,13 @@ export const queryKeys = {
   balances: (tripId: number) => ["balances", tripId] as const,
   history: (tripId: number) => ["history", tripId] as const,
   reports: (tripId: number) => ["reports", tripId] as const,
+  // Ф6 — GET /trips/:id/reminders/ (booking remainders + due pins). A SEPARATE key from
+  // `balances`, matching the separate endpoint: a settle invalidates both, but a failed reminders
+  // fetch must not evict the balances the screen is actually built on.
+  reminders: (tripId: number) => ["reminders", tripId] as const,
+  // Ф6 — GET /expenses/:id/messages/ (the card's discussion thread). Keyed by tripId as well as
+  // expenseId so it evicts with the rest of a trip's cache, exactly like `expense`.
+  messages: (tripId: number, expenseId: number) => ["messages", tripId, expenseId] as const,
   expense: (tripId: number, expenseId: number) => ["expense", tripId, expenseId] as const,
   receipt: (receiptId: number) => ["receipt", receiptId] as const,
   me: () => ["me"] as const,

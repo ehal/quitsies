@@ -19,8 +19,10 @@ import type {
   BalancesT,
   CategoryT,
   ExpenseDetailT,
+  ExpenseMessageT,
   ExpenseReadT,
   PersonT,
+  RemindersT,
   ReportsT,
   ReceiptReadT,
   SettlementT,
@@ -51,6 +53,9 @@ export const CATEGORY_IDS = {
   // UX-10 — a REMOVED category. The list still returns it (an expense filed under it must keep
   // rendering its name), so every picker has to filter it out for itself.
   removedTaxi: 5,
+  // Ф6 — the fourth default. `kind: "stay"`, which is what reveals the dates/address/deposit
+  // fields in the form and the stay panel on the card.
+  housing: 6,
 } as const;
 
 export const EXPENSE_IDS = {
@@ -59,6 +64,9 @@ export const EXPENSE_IDS = {
   catamaran: 102, // Excursion, Day 3, €240.00
   freeTour: 103, // Excursion, Day 1, €0.00 (comped)
   disabledSnacks: 104, // soft-deleted row (status: disabled)
+  // Ф6 — the villa: €720 booked with a €216 deposit, 6 nights, an address, a listing and a €200
+  // refundable deposit. The catamaran (102) doubles as the booking case: €240 held with €50.
+  villa: 105,
 } as const;
 
 export const SETTLEMENT_ID = 200;
@@ -224,6 +232,264 @@ export const tavernaDetail: ExpenseDetailT = {
 };
 
 // --------------------------------------------------------------------------- //
+// Ф6 — THE BOOKING (Э1-Э4). The catamaran, re-told the way a prepaid booking actually is: a €240
+// excursion held with a €50 deposit. The EXPENSE total is €50, because that is the money that has
+// moved and the only thing balances are allowed to divide; the €240 lives in `booking.full_price`
+// and every reading derived from it (remaining, projected_per_head) is a server string.
+//
+// Note that `breakdown` splits FIFTY euros over six people (8.34 ×2 + 8.33 ×4 — largest-remainder,
+// summing to exactly 50.00), and `booking.projected_per_head` states the €40.00 the same six would
+// carry once it is fully paid. Those two numbers being different IS the phase.
+// --------------------------------------------------------------------------- //
+export const catamaranBookingDetail: ExpenseDetailT = {
+  expense: {
+    id: EXPENSE_IDS.catamaran,
+    trip: TRIP_ID,
+    category: CATEGORY_IDS.excursion,
+    title: "Катамаран",
+    date: "2026-05-03",
+    total: "50.00",
+    status: "active",
+  },
+  breakdown: {
+    per_individual: [
+      { person: PERSON_IDS.zhenya, amount: "8.34" },
+      { person: PERSON_IDS.galya, amount: "8.34" },
+      { person: PERSON_IDS.tolya, amount: "8.33" },
+      { person: PERSON_IDS.vika, amount: "8.33" },
+      { person: PERSON_IDS.timofey, amount: "8.33" },
+      { person: PERSON_IDS.yulya, amount: "8.33" },
+    ],
+    per_payer_charge: [
+      { payer: PERSON_IDS.zhenya, amount: "16.68" },
+      { payer: PERSON_IDS.tolya, amount: "16.66" },
+      { payer: PERSON_IDS.timofey, amount: "16.66" },
+    ],
+    // Женя fronted the whole €50 deposit and is charged €16.68 of it => +33.32.
+    per_payer_balance: [
+      { payer: PERSON_IDS.zhenya, amount: "33.32" },
+      { payer: PERSON_IDS.tolya, amount: "-16.66" },
+      { payer: PERSON_IDS.timofey, amount: "-16.66" },
+    ],
+    food_component: "50.00",
+    alcohol_component: "0.00",
+    // 50.00 over six is 8.34 ×2 + 8.33 ×4, so the nominal nobody exceeds is 8.34.
+    food_per_eater: "8.34",
+    alcohol_per_drinker: null,
+    per_payer_paid: [{ payer: PERSON_IDS.zhenya, amount: "50.00" }],
+  },
+  participations: [
+    { person: PERSON_IDS.zhenya, ate: true, drank: false },
+    { person: PERSON_IDS.galya, ate: true, drank: false },
+    { person: PERSON_IDS.tolya, ate: true, drank: false },
+    { person: PERSON_IDS.vika, ate: true, drank: false },
+    { person: PERSON_IDS.timofey, ate: true, drank: false },
+    { person: PERSON_IDS.yulya, ate: true, drank: false },
+  ],
+  payments: [{ payer: PERSON_IDS.zhenya, amount: "50.00", paid_on: "2026-05-03" }],
+  alcohol_lines: [],
+  receipt: null,
+  booking: {
+    status: "booked",
+    cancel_outcome: null,
+    full_price: "240.00",
+    paid: "50.00",
+    remaining: "190.00",
+    due_date: "2026-05-07",
+    days_left: 4,
+    projected_per_head: "40.00",
+    check_in: null,
+    check_out: null,
+    nights: null,
+    per_night: null,
+    address: "",
+    listing_url: "",
+    deposit: null,
+  },
+  balances,
+};
+
+// --------------------------------------------------------------------------- //
+// Ф6 — THE STAY (Ж1/Ж2). €720 villa, €216 down, 6 nights (20.08 → 26.08 = €120.00/night), an
+// address with a route, a listing link, and a €200 refundable deposit that is NOT in the split —
+// note it appears nowhere in `breakdown` and nowhere in `expense.total`.
+// --------------------------------------------------------------------------- //
+export const villaStayDetail: ExpenseDetailT = {
+  expense: {
+    id: EXPENSE_IDS.villa,
+    trip: TRIP_ID,
+    category: CATEGORY_IDS.housing,
+    title: "Вилла в Ханье",
+    date: "2026-05-01",
+    total: "216.00",
+    status: "active",
+  },
+  breakdown: {
+    per_individual: [
+      { person: PERSON_IDS.zhenya, amount: "36.00" },
+      { person: PERSON_IDS.galya, amount: "36.00" },
+      { person: PERSON_IDS.tolya, amount: "36.00" },
+      { person: PERSON_IDS.vika, amount: "36.00" },
+      { person: PERSON_IDS.timofey, amount: "36.00" },
+      { person: PERSON_IDS.yulya, amount: "36.00" },
+    ],
+    per_payer_charge: [
+      { payer: PERSON_IDS.zhenya, amount: "72.00" },
+      { payer: PERSON_IDS.tolya, amount: "72.00" },
+      { payer: PERSON_IDS.timofey, amount: "72.00" },
+    ],
+    // Толя fronted the €216 deposit and is charged €72 of it => +144.00.
+    per_payer_balance: [
+      { payer: PERSON_IDS.tolya, amount: "144.00" },
+      { payer: PERSON_IDS.zhenya, amount: "-72.00" },
+      { payer: PERSON_IDS.timofey, amount: "-72.00" },
+    ],
+    food_component: "216.00",
+    alcohol_component: "0.00",
+    food_per_eater: "36.00",
+    alcohol_per_drinker: null,
+    per_payer_paid: [{ payer: PERSON_IDS.tolya, amount: "216.00" }],
+  },
+  participations: [
+    { person: PERSON_IDS.zhenya, ate: true, drank: false },
+    { person: PERSON_IDS.galya, ate: true, drank: false },
+    { person: PERSON_IDS.tolya, ate: true, drank: false },
+    { person: PERSON_IDS.vika, ate: true, drank: false },
+    { person: PERSON_IDS.timofey, ate: true, drank: false },
+    { person: PERSON_IDS.yulya, ate: true, drank: false },
+  ],
+  payments: [{ payer: PERSON_IDS.tolya, amount: "216.00", paid_on: "2026-05-01" }],
+  alcohol_lines: [],
+  receipt: null,
+  booking: {
+    status: "booked",
+    cancel_outcome: null,
+    full_price: "720.00",
+    paid: "216.00",
+    remaining: "504.00",
+    due_date: "2026-08-20",
+    days_left: 11,
+    projected_per_head: "120.00",
+    check_in: "2026-08-20",
+    check_out: "2026-08-26",
+    nights: 6,
+    per_night: "120.00",
+    address: "Chania, Theotokopoulou 43",
+    listing_url: "booking.com/villa-chania-old-town",
+    deposit: { amount: "200.00", holder: PERSON_IDS.tolya, returned_at: null },
+  },
+  balances,
+};
+
+// --------------------------------------------------------------------------- //
+// Ф6 — the villa's discussion thread (Ж2): two messages plus one PINNED reminder. The pin is the
+// first row and carries `pin_at`; exactly one message per expense may.
+// --------------------------------------------------------------------------- //
+export const villaMessages: ExpenseMessageT[] = [
+  {
+    id: 601,
+    expense: EXPENSE_IDS.villa,
+    author: 42,
+    author_person: PERSON_IDS.zhenya,
+    author_name: "Женя",
+    text: "Выезд до 15:00, ключи — в бокс у двери",
+    created_at: "2026-08-21T09:10:00Z",
+    pin_at: "2026-08-26T09:00:00Z",
+    pinned_by: 42,
+    status: "active",
+  },
+  {
+    id: 602,
+    expense: EXPENSE_IDS.villa,
+    author: 43,
+    author_person: PERSON_IDS.yulya,
+    author_name: "Юля",
+    text: "Нашла паркинг за углом — €8 в сутки, точку кинула в карту",
+    created_at: "2026-08-21T14:02:00Z",
+    pin_at: null,
+    pinned_by: null,
+    status: "active",
+  },
+  {
+    id: 603,
+    expense: EXPENSE_IDS.villa,
+    author: 44,
+    author_person: PERSON_IDS.tolya,
+    author_name: "Толя",
+    text: "Отдал хозяину залог наличкой при заселении",
+    created_at: "2026-08-21T16:40:00Z",
+    pin_at: null,
+    pinned_by: null,
+    status: "active",
+  },
+];
+
+// --------------------------------------------------------------------------- //
+// Ф6 — GET /trips/:id/reminders/ (Э3). ONE open booking, so the balances screen renders the FULL
+// banner; `remindersTwoBookings` below is the collapsed «2 брони ждут остатка — €694.00» case.
+// `outstanding_total` is stated verbatim rather than derived, for the same reason the screen never
+// derives it: the client does not add money up.
+// --------------------------------------------------------------------------- //
+export const reminders: RemindersT = {
+  bookings: [
+    {
+      expense: EXPENSE_IDS.catamaran,
+      title: "Катамаран",
+      category_name: "Экскурсии",
+      full_price: "240.00",
+      paid: "50.00",
+      remaining: "190.00",
+      due_date: "2026-05-07",
+      days_left: 4,
+    },
+  ],
+  outstanding_total: "190.00",
+  pins: [],
+};
+
+/**
+ * The DEFAULT MSW response: nothing outstanding.
+ *
+ * Deliberately the default rather than `reminders` below, because a booking banner is an EXCEPTION
+ * on the balances screen — most trips at most moments have none — and making the exception the
+ * default would put an amber banner (and two more money values) on top of every unrelated balances
+ * test. Tests about the banner opt in with `server.use`.
+ */
+export const remindersNone: RemindersT = {
+  bookings: [],
+  outstanding_total: "0.00",
+  pins: [],
+};
+
+/** Two open bookings + a due pin — the collapsed banner plus a reminder banner. */
+export const remindersTwoBookings: RemindersT = {
+  bookings: [
+    ...reminders.bookings,
+    {
+      expense: EXPENSE_IDS.villa,
+      title: "Вилла в Ханье",
+      category_name: "Жильё",
+      full_price: "720.00",
+      paid: "216.00",
+      remaining: "504.00",
+      due_date: "2026-08-20",
+      days_left: -1,
+    },
+  ],
+  outstanding_total: "694.00",
+  pins: [
+    {
+      expense: EXPENSE_IDS.villa,
+      expense_title: "Вилла в Ханье",
+      message: 601,
+      text: "Выезд до 15:00, ключи — в бокс у двери",
+      pinned_by: "Женя",
+      pin_at: "2026-08-26T09:00:00Z",
+    },
+  ],
+};
+
+// --------------------------------------------------------------------------- //
 // Reports — compute_trip_reports {grand_total, expense_count, by_category:[{category,name,total,
 // count,alcohol_total}], by_payer:[{payer,total}]}. Includes a €0.00 category (the comped Free
 // walking tour) to exercise the calm `.zero` row.
@@ -267,11 +533,14 @@ export const reports: ReportsT = {
 // proven to filter tombstones out of a choice while still resolving their name in history).
 // --------------------------------------------------------------------------- //
 export const categories: CategoryT[] = [
-  { id: CATEGORY_IDS.food, name: "Еда", supports_alcohol: true, status: "active" },
-  { id: CATEGORY_IDS.store, name: "Магазин", supports_alcohol: false, status: "active" },
-  { id: CATEGORY_IDS.excursion, name: "Экскурсии", supports_alcohol: false, status: "active" },
-  { id: CATEGORY_IDS.ferry, name: "Паром", supports_alcohol: false, status: "active" },
-  { id: CATEGORY_IDS.removedTaxi, name: "Такси", supports_alcohol: false, status: "disabled" },
+  { id: CATEGORY_IDS.food, name: "Еда", supports_alcohol: true, kind: "plain", status: "active" },
+  { id: CATEGORY_IDS.store, name: "Магазин", supports_alcohol: false, kind: "plain", status: "active" },
+  // Ф6 — «Экскурсии» takes the prepayment pattern, «Жильё» takes that plus a roof. Everything else
+  // stays "plain", so the picker is exercised against all three entry shapes at once.
+  { id: CATEGORY_IDS.excursion, name: "Экскурсии", supports_alcohol: false, kind: "booking", status: "active" },
+  { id: CATEGORY_IDS.ferry, name: "Паром", supports_alcohol: false, kind: "plain", status: "active" },
+  { id: CATEGORY_IDS.removedTaxi, name: "Такси", supports_alcohol: false, kind: "plain", status: "disabled" },
+  { id: CATEGORY_IDS.housing, name: "Жильё", supports_alcohol: false, kind: "stay", status: "active" },
 ];
 
 // --------------------------------------------------------------------------- //

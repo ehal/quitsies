@@ -9,6 +9,9 @@ import "./styles/tokens.css";
 import "./styles/design-system.css";
 // The read screens' own component vocabulary (Ф3) — composes with the two above, adds no tokens.
 import "./styles/read-screens.css";
+// The booking surface (Ф6) — booking/stay panels, the discussion thread, the cancel explainer.
+// Loaded last so it can lean on everything above it; adds no tokens of its own.
+import "./styles/bookings.css";
 
 import { router } from "./app/routes";
 import { SessionProvider } from "./app/SessionProvider";
