@@ -6,11 +6,18 @@ test matrix (example-based tests + Hypothesis property tests). Every case below 
 mandatory or recommended assertion.
 **Reconciled:** 2026-05-30 — draft catalog merged with 7 adversarial lens-critic verdicts,
 all arithmetic re-verified in integer minor units.
+**Extended:** 2026-08-21 (Ф2) — **personal line items** («отдельные блюда»: one participant's own
+dish on a shared bill, charged wholly to them). The bill now partitions into THREE layers instead
+of two, so **INV-1 and INV-2 are restated below** and **INV-9** is new; the cluster is catalogued
+as **CC-73..CC-78** in §3.8. Nothing in CC-01..CC-72 changed value: an expense with no dishes
+resolves a personal component of 0 and re-splits byte-identically.
 
 > **How to read a case.** Each case has a stable ID, a scenario, a worked example in
 > integer **minor units** (cents for EUR), the EXACT expected result including which person
 > receives each leftover cent, the invariants it exercises, and a one-line implementation/test
 > hint. IDs are stable: corrected draft cases keep their `CC-NN` id; net-new cases use `CC-41+`.
+> A `b`/`c` suffix (CC-47b, CC-76b) is a sibling case that belongs beside its parent rather than
+> at the end of the numbering.
 
 ---
 
@@ -20,14 +27,15 @@ all arithmetic re-verified in integer minor units.
 
 | ID | Name | Statement |
 |----|------|-----------|
-| **INV-1** | shares sum to total | For one expense, `sum(per-individual share) == expense.total` exactly, in integer minor units. No cent lost or created. |
-| **INV-2** | sub-split conservation | `food_component + alcohol_component == bill_total`, AND within each component the per-person shares sum to that component exactly. Holds across multiple alcohol lines aggregated. |
+| **INV-1** | shares sum to total | For one expense, `sum(per-individual share) == expense.total` exactly, in integer minor units. No cent lost or created, and no share is ever negative. **Restated for Ф2:** a participant who neither ate nor drank is charged **exactly the sum of their own personal items** — 0 when they own none. The old wording ("a non-consumer gets 0") is now the *special case*, not the invariant; stating it this way is strictly stronger, because conservation alone can be satisfied by quietly smearing a dish across the eaters. |
+| **INV-2** | sub-split conservation | `food_component + alcohol_component + personal_component == bill_total` — **the bill partitions into three layers since Ф2** — AND within each component the per-person shares sum to that component exactly. The two SHARED components are allocated INDEPENDENTLY through `apply_rounding`; the personal component is a plain per-owner integer sum that never enters the allocator. Holds across multiple alcohol lines aggregated into one component, and across multiple dishes summed per owner. |
 | **INV-3** | payments balance the bill | `sum(payment amounts) == expense.total` exactly. Under- AND over-payment are invalid input, **rejected**, never silently absorbed. Each payment amount must individually be `> 0`. |
 | **INV-4** | global zero-sum | Across the trip, `sum(all payer balances) == 0` after every create, edit, and soft-delete. Money is conserved. |
 | **INV-5** | pairwise antisymmetry | `net(A→B) == −net(B→A)`; exactly one signed number per unordered payer pair. Pairwise NET (opposing direct obligations cancel), never gross opposing edges. |
 | **INV-6** | determinism | Identical input set → identical balances AND identical penny assignment, regardless of input order, process, or machine. Recompute is idempotent. |
 | **INV-7** | recompute == incremental | Balance from full recompute over the immutable **active** ledger equals the running/incremental balance. Recompute-from-active is the single source of truth; any cache is derived. |
 | **INV-8** | soft-delete neutrality | A soft-deleted expense contributes exactly 0 to all balances, yet remains fully visible in history/audit (struck-through, with deleter actor + required reason) and is fully reversible. No hard deletes. |
+| **INV-9** | personal items land whole | A personal line item is charged **wholly and exactly** to its owner: for every participant, `share − food_share − alcohol_share == Σ(their own items)`, exact `==`. A dish never passes through `apply_rounding`, so it can neither be diluted across the eaters nor move a cent between layers; and it rolls up **whole** onto the owner's `settled_by` payer node, because roll-up is plain integer addition over already-final individual shares. Ф2. |
 
 ### 1.2 Money type
 
@@ -85,6 +93,15 @@ Expense category = Food/restaurant?
 drinkers = `count(drank=true)`. A person may be neither (present, consumed nothing → share 0),
 either, or both.
 
+**Personal line items (Ф2) are a third, orthogonal layer.** Clearing someone's `ate` used to mean
+"they consumed nothing" — but the real taverna case is "she did not share the table's food, she
+had her own dish". So a personal item names an owner and an amount, is subtracted from the bill
+**before** the shared food is derived (`food = total − alcohol − personal`), and is charged to its
+owner in full. It is deliberately NOT gated on the food/non-food category: a dish on a store bill
+is unusual but is still money on that bill, and silently dropping it would make the amount vanish
+from the split with no exception raised. Several dishes for one person simply sum. The dish never
+touches the allocator (§1.3) — see INV-9 and §3.8.
+
 ### 1.5 Roll-up rule (participation vs settlement are distinct)
 
 - **Participation is per-individual** (`ate?`/`drank?` per expense). Each *participating
@@ -94,6 +111,11 @@ either, or both.
   (payers who actually owe / are owed).
 - **Penny assignment happens at the individual level BEFORE roll-up.** A couple/family node is
   the SUM of its members' (already-rounded) individual shares.
+- **A personal item rolls up whole** (Ф2). It is folded into its owner's individual share before
+  roll-up, and roll-up is plain integer addition, so the dish arrives at `settled_by(owner)` with
+  no re-rounding and no cent theft — which is exactly why `rollup.py` needed no change to support
+  the feature. In the flagship "one spouse pays for the pair" case, Юля's €24.40 dish lands
+  entirely on Тимофей's node (INV-9, CC-73).
 - Payer need not participate; a participant's payer need not participate. A 0-share dependent
   contributes 0 to its payer node.
 - **Overlay is snapshotted per expense at creation.** Later trip-config changes never rewrite
@@ -124,6 +146,28 @@ either, or both.
   drinker. A **zero** component over an empty set is permitted (no divide-by-zero). The
   participant guard is applied **per component**, not to the whole expense.
 - `total ≥ 0` (negative totals / refunds rejected in v1 — see CC-46).
+- **Personal line items (Ф2)**, evaluated in this order and **before** the participant guards:
+  - each `amount_minor > 0` (`PERSONAL_ITEM_NOT_POSITIVE`, CC-73b). A 0 row is meaningless; a
+    negative one is a hidden credit that would push the shared-food component *above* the bill.
+  - the owner must have a `Participation` row on the same expense
+    (`PERSONAL_ITEM_UNKNOWN_PERSON`, CC-73c) — **the load-bearing guard of the whole feature.**
+    The split builds its output by iterating participation rows, so an orphan dish's money never
+    enters the result: INV-1 breaks *silently*, with no cent visibly missing anywhere. It is an
+    explicit `raise`, never an `assert` (`python -O` strips asserts).
+  - `alcohol_component + personal_component ≤ total` (`PERSONAL_EXCEEDS_TOTAL`, CC-76b), so
+    shared food stays ≥ 0. Equality is allowed (a bill of nothing but dishes and drinks);
+    `total + 1` is the first rejected value. This is kept **separate** from
+    `ALCOHOL_EXCEEDS_TOTAL` so a dish-driven overflow reports a dish-accurate code instead of
+    blaming the drinks; an alcohol-only overflow still reports the alcohol code even when the
+    bill also carries dishes.
+  - **Guard order is load-bearing.** The personal bound runs *after* the alcohol bound and
+    *before* the per-component participant guards: a dishes-only bill then has `food == 0` by the
+    time `FOOD_REQUIRES_EATER` is evaluated, so it is correctly accepted with an empty eater set
+    (CC-76). Running it later would let food go negative and trip `NEGATIVE_TOTAL` deep inside
+    the allocator, with a message naming neither dishes nor drinks. One knock-on: an expense
+    carrying a dish and **no participation rows at all** now reports
+    `PERSONAL_ITEM_UNKNOWN_PERSON` rather than CC-34's `NO_PARTICIPANTS` — both reject, and the
+    dish code names the actual defect.
 
 ---
 
@@ -999,6 +1043,139 @@ CC-34, CC-35, CC-36, CC-38.
 - **Test hint:** Pin the decision so a future refund feature is a named design task, not a silent
   flooring bug.
 
+### 3.8 Personal line items — own dish on a shared bill (Ф2)
+
+The third money layer. Everything in this cluster turns on one rule: **a dish is exact.** It is
+subtracted from the bill before the shared food is derived, added to its owner's share as a plain
+integer, and **never routed through `apply_rounding`** — because co-rounding a dish together with
+the shared-food component would reintroduce precisely the double-rounding trap CC-43 / CC-48 exist
+to close. Operationally that means the shared food rounds *identically* whether or not a dish is
+present on the bill (CC-78).
+
+#### CC-73 — Dish owner did not eat: pays exactly their dish (NEW — the flagship Ф2 case)
+- **Scenario:** Six at a taverna. One person does not share the table's food but orders her own
+  dish; two of the others drink. This is the bill the brief names.
+- **Worked example:** Bill `18640`, Food. Persons 1..6. Eaters 1,2,3,4,5; drinkers 1,3; person 6
+  (Юля) `ate=false, drank=false` and owns ONE personal item `2440`. Alcohol by-item `5400 × 1`.
+  Payment: person 1 pays `18640`. Resolve: alcohol `5400`, personal `2440`, shared food
+  `18640 − 5400 − 2440 = 10800`. Food `10800/5 = 2160` each (exact); alcohol `5400/2 = 2700` each
+  (exact).
+- **Expected:** 1 `4860`, 2 `2160`, 3 `4860`, 4 `2160`, 5 `2160`, 6 `2440` (sum `18640`). The dish
+  owner pays the dish and **not one cent of the shared food**. With the couples overlay, Юля's
+  `2440` rolls up whole onto Тимофей's payer node.
+- **Invariants:** INV-1, INV-2, INV-9.
+- **Test hint:** This is the acceptance arithmetic `108.00/5 + 24.40 + 54.00/2 == 186.40`. Pair it
+  with the dish-free regression — ANY expense carrying `personal_items=()` must resolve a personal
+  component of 0 and split byte-identically to its pre-Ф2 result, which is what keeps every one of
+  CC-01..CC-72 valid unchanged.
+
+#### CC-73b — Dish amount not strictly positive (reject) (NEW)
+- **Scenario:** A dish row carrying `0` or a negative amount.
+- **Worked example:** Bill `10000`, eaters 1,2, one personal item on person 2 with
+  `amount_minor ∈ {0, −1, −2440}`.
+- **Expected:** **REJECT:** `PERSONAL_ITEM_NOT_POSITIVE` — `'each personal item amount must be
+  > 0'`. Not persisted. A `0` row is meaningless; the NEGATIVE one is the dangerous shape —
+  `food = total − alcohol − (−x)` would push the shared-food component **above** the bill total
+  and hand the eaters a share of money nobody spent (the CR-03 negative-alcohol-line shape, one
+  layer up).
+- **Invariants:** INV-1, INV-2.
+- **Test hint:** Parametrize `{0, −1}` at minimum; the boundary is *strictly* positive, so `0`
+  must reject and `1` must pass.
+
+#### CC-73c — Dish owner has no participation row (reject) (NEW — highest-value guard)
+- **Scenario:** A personal item names someone who is not on the expense at all.
+- **Worked example:** Bill `18640`, participation rows for persons 1..5 only, one personal item
+  for person `6` of `2440`.
+- **Expected:** **REJECT:** `PERSONAL_ITEM_UNKNOWN_PERSON`. Not persisted. **Why this is the
+  most important rejection in the feature:** the split builds its result dict by iterating the
+  participation rows, so an orphan dish is never written into the output — the `2440` simply does
+  not exist, `sum(shares)` comes out `2440` short of the bill, and **no exception is raised
+  anywhere.** INV-1 breaks silently, with real money unaccounted for on a real restaurant bill.
+- **Invariants:** INV-1, INV-9.
+- **Test hint:** Assert BOTH halves — the rejection, *and* that the identical numbers reconcile
+  the moment person 6 gains a (`ate=false`) participation row — so the test proves the guard is
+  rejecting a genuinely broken input rather than merely being conservative. The check must be an
+  explicit `raise`, never an `assert`: `python -O` strips asserts and would disable it in an
+  optimized deployment (the WR-01 precedent). Guard it on the client side too, and still keep it
+  here — the server is the one that must not be fooled.
+
+#### CC-74 — Dish owner also drank (layers are independent) (NEW)
+- **Scenario:** The person with her own dish also had a drink. The three layers must not interact.
+- **Worked example:** CC-73's bill, but drinkers are 1 and 6; eaters 1..5; person 6 still
+  `ate=false` and owns the `2440` dish. Food `10800/5 = 2160`; alcohol `5400/2 = 2700` (ids 1, 6).
+- **Expected:** 1 `4860`, 2 `2160`, 3 `2160`, 4 `2160`, 5 `2160`, 6 `5140` (sum `18640`), where
+  `5140 == 2440 + 2700` exactly. The dish changes nothing about the alcohol allocation.
+- **Invariants:** INV-1, INV-2, INV-9.
+- **Test hint:** Assert the decomposition (`2440 + 2700`), not just the total — that is what pins
+  independence rather than a coincidence of arithmetic.
+
+#### CC-75 — Several dishes for one person SUM exactly (NEW)
+- **Scenario:** «Ещё блюдо» — the UI allows any number of dishes per person; they sum, with no
+  re-rounding.
+- **Worked example:** Bill `10000`, no alcohol. Eaters 1,2; person 3 `ate=false` and owns TWO
+  items `1234` and `767` (Σ `2001`). Shared food `10000 − 2001 = 7999` over two eaters:
+  `7999/2 = 3999.5`; floors `3999` each (sum 7998); remainder 1; tied → id ASC → person 1.
+- **Expected:** 1 `4000`, 2 `3999`, 3 `2001` (sum `10000`). Person 3's share is `1234 + 767`
+  exactly.
+- **Invariants:** INV-1, INV-2, INV-9.
+- **Test hint:** The deliberately odd `7999` is the point: had the dishes been folded into the
+  food component and co-rounded, every number here would differ. This fixture is the padlock on
+  the double-rounding trap.
+
+#### CC-76 — Dishes-only bill: food 0 over an empty eater set is ACCEPTED (NEW)
+- **Scenario:** Everyone ordered separately; nothing was shared. Food is 0 and nobody ate.
+- **Worked example:** Bill `2440`, Food category. Two participation rows, both
+  `ate=false, drank=false`; person 1 owns a `2440` dish; person 2 pays `2440`.
+- **Expected:** 1 `2440`, 2 `0` (sum `2440`). **No rejection** — `FOOD_REQUIRES_EATER` fires only
+  on `food > 0`, exactly as CC-40 permits alcohol-only bills with no eaters.
+- **Invariants:** INV-1, INV-2.
+- **Test hint:** This is what pins the **guard order**. The personal bound must run before the
+  per-component participant guards, so food is already 0 when `FOOD_REQUIRES_EATER` is evaluated.
+  Reorder them and this bill is rejected — or worse, food goes negative and the failure surfaces
+  as `NEGATIVE_TOTAL` from inside the allocator.
+
+#### CC-76b — `alcohol + personal == total` accepted; `+1` is the first rejection (NEW)
+- **Scenario:** The non-shared layers exactly consume the bill; then one cent more.
+- **Worked example (accept):** Bill `5000`. Drinkers 1,2; person 3 `ate=false` owns a `3000`
+  dish; alcohol by-item `2000 × 1`. Shared food `5000 − 2000 − 3000 = 0` over an empty eater set.
+  → 1 `1000`, 2 `1000`, 3 `3000` (sum `5000`).
+- **Worked example (reject):** the same bill with the dish at `3001` → `2000 + 3001 > 5000`.
+- **Expected:** **REJECT:** `PERSONAL_EXCEEDS_TOTAL` — `'alcohol (2000) + personal items (3001)
+  cannot exceed bill total (5000)'`. Mirrors the CC-10 / CC-11 alcohol boundary one layer up:
+  equality allowed, `total + 1` is the first rejected value. Dishes alone above the bill (no
+  alcohol at all) reject with the same code; alcohol alone above the bill still reports
+  `ALCOHOL_EXCEEDS_TOTAL` even when the expense also carries dishes.
+- **Invariants:** INV-1, INV-2.
+- **Test hint:** Also pins CC-55 meeting Ф2 — a `0.00` bill carrying a `1`-cent dish is
+  `PERSONAL_EXCEEDS_TOTAL`, **not** the accepted comped-bill no-op. CC-55 stays a no-op only
+  while there is genuinely no money on the bill.
+
+#### CC-77 — Non-food category still honours dishes (NEW — decision D2)
+- **Scenario:** A store/excursion bill with a personal item. The alcohol path is skipped for such
+  categories (CC-39); the dish path must NOT be.
+- **Worked example:** Bill `5000`, `is_food=false`. Eaters 1,2; person 3 owns a `500` dish. An
+  alcohol line is present but resolves to `0` because the category cannot carry drinks. Shared
+  food `5000 − 0 − 500 = 4500` over two → `2250` each.
+- **Expected:** 1 `2250`, 2 `2250`, 3 `500` (sum `5000`). The v2 UI will not offer dishes on store
+  categories, but the engine must not depend on the UI's manners.
+- **Invariants:** INV-1, INV-2, INV-9.
+- **Test hint:** The failure mode is silence: gating dishes on `is_food` the way alcohol is gated
+  would make `500` vanish from the returned dict and no guard would notice. The two item-level
+  guards (CC-73b / CC-73c) must run on non-food categories too.
+
+#### CC-78 — A dish never passes through `apply_rounding` (NEW)
+- **Scenario:** The shared food must round exactly as it would if the dish did not exist.
+- **Worked example:** Bill `1500`, Food. Person `5` owns a `500` dish and `ate=false` — she holds
+  the **lowest id on the bill**. Eaters are 10, 20, 30. Shared food `1000/3 = 333.33…`; floors
+  `333` (sum 999); remainder 1; tied → lowest-id **eater** → person 10. Compare against the same
+  expense with the dish removed and the total at `1000`.
+- **Expected:** 5 `500`, 10 `334`, 20 `333`, 30 `333` (sum `1500`); the dish-free baseline is
+  5 `0`, 10 `334`, 20 `333`, 30 `333`. The eaters' shares are **byte-identical** across the two.
+- **Invariants:** INV-1, INV-2, INV-6, INV-9.
+- **Test hint:** The dish owner is deliberately the lowest id on the expense, so an implementation
+  that swept dishes into the food allocation would hand *her* the leftover cent and the diff would
+  be visible in one number. "The dish never enters the allocator" means exactly this equality.
+
 ---
 
 ## 4. Mandatory Regression Fixtures (seed the test suite)
@@ -1048,12 +1225,28 @@ These MUST become automated tests before any UI. Example-based unless marked (pr
   **CC-67** (un-cancel pair), **CC-68** (un-delete reversibility), **CC-69** (multi-payer delete),
   **CC-70** (participant-set edit), **CC-71** (INV-4 in deleted state + idempotent re-disable).
 
+**Personal line items (Ф2):**
+- **CC-73** (the flagship reconciliation), **CC-74** (independent layers), **CC-75** (dishes sum),
+  **CC-76** (dishes-only bill accepted — guard order), **CC-77** (honoured on a non-food category),
+  **CC-78** (shared food rounds identically with and without the dish).
+- **Validation rejects:** **CC-73b** (amount ≤ 0), **CC-73c** (orphan owner — the silent-INV-1
+  hole), **CC-76b** (`alcohol + personal > total`, and the `== total` boundary that is accepted).
+- **The dish-free regression:** an expense with no personal items must re-split byte-identically
+  to its pre-Ф2 result. Cheap to write, and it is the guard that lets CC-01..CC-72 stay valid.
+
 **Cross-cutting property tests (Hypothesis):**
 - INV-1: `sum(split_expense(e)) == e.total` for random valid expenses.
-- INV-4: `sum(net_balances)`-equivalent `== 0` after random create/delete sequences.
-- INV-6: shuffle participants/payments/expense order → identical balances AND penny assignment.
+- INV-4: `sum(net_balances)`-equivalent `== 0` after random create/delete sequences — including
+  over a ledger where **every** expense carries a dish, which is what proves the roll-up and
+  netting modules needed no change.
+- INV-6: shuffle participants/payments/**personal items**/expense order → identical balances AND
+  penny assignment.
 - INV-7: incremental running balance == fresh recompute over the active set.
-- No negative shares; excluded participants get exactly 0; `food + alcohol == total`.
+- INV-9: `share − food_share − alcohol_share == Σ(own dishes)` per person, exact — over a strategy
+  that ALWAYS emits at least one dish, so the property cannot pass vacuously; and the same
+  identity re-checked through `compute_expense_breakdown` on the owner's settling payer node.
+- No negative shares; a non-consumer gets exactly their own dishes (0 when they own none);
+  `food + alcohol + personal == total`.
 
 **Most dangerous / highest-leverage for implementation:**
 1. **CC-44** — remainder-DESC vs id-ASC. The single subtlest tie-break bug; a wrong sort key
@@ -1072,6 +1265,13 @@ These MUST become automated tests before any UI. Example-based unless marked (pr
    set-membership change, and a previously netted pair re-opens when a leg is deleted.
 8. **CC-19** — a dependent's share rolls to an absent payer; "only charge participants" drops it.
 9. **CC-38** — money serialized as strings; a correct engine still leaks float at the API edge.
+10. **CC-73c** — the orphan dish owner. The only failure in this whole catalog that loses money
+    with **no exception and no visibly missing cent**: the amount never enters the output dict at
+    all. Every other rejection here is loud. Guard it in the engine with an explicit `raise`, and
+    guard it again in the client payload — but never *instead of* the engine.
+11. **CC-78 / CC-75** — a dish must never be co-rounded with the shared food. It is the CC-43 /
+    CC-48 double-rounding trap wearing a new hat, and it reads as "correct" right up until two
+    people compare their halves of a bill that does not divide evenly.
 
 ---
 
