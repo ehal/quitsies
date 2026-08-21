@@ -1,11 +1,13 @@
-// AllSettled.tsx — the celebrated "everyone is square" state for BalancesPage, rendered when the
-// server returns `edges: []` (no one owes anyone). This is a SUCCESS reading, NOT an empty state and
-// NOT an error: a calm teal check seal + «Никто никому не должен» + «Все балансы сведены к нулю» +
-// the overlapping payer avatars (design/balances.html L264-282, "ALL-SETTLED").
+// AllSettled.tsx — the «Все в расчёте» reading: the trip has spending, and nobody owes anybody.
 //
-// The celebrated seal is an inline line-SVG (UI-SPEC: no emoji anywhere — the Copywriting Contract's
-// "Все в расчёте 🎉" is explicitly replaced by a calm check seal). The avatars are the trip's payer
-// nodes (the 3 people who actually owe/are owed); names come from the caller (ActiveTrip persons).
+// This is a SUCCESS, and it is neither empty nor an error — that distinction is the whole point of
+// the states contract. An empty screen means "we have nothing"; this screen means "we have
+// everything, and it came out level". So it keeps the calm teal check seal and says so in words.
+//
+// In Ф3 it moved DOWN a level: it used to replace the entire balances screen, which hid the wallet
+// positions and the personal total at exactly the moment they are most reassuring to see. Now the
+// hero and the «Плательщики» card stay on screen and this fills the «Кто кому должен» section —
+// the one part that genuinely has nothing in it.
 
 import { Card } from "../../components";
 
@@ -30,7 +32,7 @@ function initialsOf(name: string): string {
 
 export function AllSettled({ payers }: AllSettledProps) {
   return (
-    <Card className="settled-card" style={{ maxWidth: 520, marginInline: "auto" }}>
+    <Card className="settled-card">
       <div className="settled-hero">
         {/* Calm teal check seal — decorative line-SVG, never an emoji (UI-SPEC). */}
         <svg
@@ -56,8 +58,8 @@ export function AllSettled({ payers }: AllSettledProps) {
             strokeLinecap="round"
           />
         </svg>
-        <h2>Никто никому не должен</h2>
-        <p>Все балансы сведены к нулю.</p>
+        <h2>Все в расчёте</h2>
+        <p>Никто никому не должен — все балансы сведены к нулю.</p>
         {payers.length > 0 ? (
           <div className="settled-chips" aria-label="Участники, рассчитавшиеся между собой">
             {payers.map((p) => (

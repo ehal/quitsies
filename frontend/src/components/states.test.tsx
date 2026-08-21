@@ -5,7 +5,7 @@
 //
 //   1. loading        → Skeleton (aria-busy, NO numbers, shimmer-only)
 //   2. empty          → EmptyState (a warm INVITATION, not an error — no alert role)
-//   3. all-settled    → AllSettled («Никто никому не должен»; a celebrated success, NOT empty/error)
+//   3. all-settled    → AllSettled («Все в расчёте»; a celebrated success, NOT empty/error)
 //   4. error · 5xx    → ErrorState variant="retry" (role="alert" + «Повторить»)
 //   5. error · 403    → ErrorState variant="forbidden" (role="alert" + «К списку поездок», NO retry)
 //   6. session · 401  → SessionExpiredCard («Время сессии вышло» + «Войти снова», NOT a red banner)
@@ -28,7 +28,7 @@ describe("cross-cutting states — each reading is visually + behaviorally disti
     expect((container.textContent || "").match(/\d/)).toBeNull();
     // It is NOT an alert and NOT the empty/all-settled copy.
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByText("Никто никому не должен")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Все в расчёте" })).not.toBeInTheDocument();
   });
 
   it("2. empty: EmptyState is a warm invitation (heading + body), NOT an alert", () => {
@@ -41,7 +41,7 @@ describe("cross-cutting states — each reading is visually + behaviorally disti
     expect(screen.getByRole("button", { name: "Добавить расход" })).toBeInTheDocument();
     // Distinct from error (no alert) and from all-settled.
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByText("Никто никому не должен")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Все в расчёте" })).not.toBeInTheDocument();
   });
 
   it("3. all-settled: AllSettled is the celebrated resolved reading (NOT empty, NOT error)", () => {
@@ -53,8 +53,10 @@ describe("cross-cutting states — each reading is visually + behaviorally disti
         ]}
       />,
     );
-    expect(screen.getByRole("heading", { name: "Никто никому не должен" })).toBeInTheDocument();
-    expect(screen.getByText("Все балансы сведены к нулю.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Все в расчёте" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Никто никому не должен — все балансы сведены к нулю."),
+    ).toBeInTheDocument();
     // NOT an error and NOT the empty copy.
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText("Расходов пока нет")).not.toBeInTheDocument();
@@ -102,7 +104,7 @@ describe("cross-cutting states — each reading is visually + behaviorally disti
     // A guard that the canonical headline copy is unique per reading.
     const headlines = [
       "Расходов пока нет", // empty
-      "Никто никому не должен", // all-settled
+      "Все в расчёте", // all-settled
       "Не получилось загрузить", // 5xx
       "У вас нет доступа к этой поездке", // 403
       "Время сессии вышло", // 401

@@ -1,0 +1,75 @@
+// AvatarPair.test.tsx — the payer duet and the sentence under it.
+//
+// The sentence is the interesting half. Russian needs the accusative here («за себя и Галю»), and a
+// display name is arbitrary user input — so the rule inflects only what it can inflect honestly and
+// leaves everything else alone. That restraint is the test: a mangled name is worse than an
+// ungrammatical one, which is the same lesson «должен Аня» taught the debt row.
+
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import { AvatarPair, headCount, settlesForLabel } from "./AvatarPair";
+
+describe("settlesForLabel", () => {
+  it("says «за себя» when nobody settles through this wallet", () => {
+    expect(settlesForLabel([])).toBe("за себя");
+  });
+
+  it("inflects a feminine -я / -а name into the accusative", () => {
+    expect(settlesForLabel(["Галя"])).toBe("за себя и Галю");
+    expect(settlesForLabel(["Вика"])).toBe("за себя и Вику");
+    expect(settlesForLabel(["Юля"])).toBe("за себя и Юлю");
+  });
+
+  it("lists several dependents with a comma and a final «и»", () => {
+    expect(settlesForLabel(["Галя", "Вика"])).toBe("за себя, Галю и Вику");
+    expect(settlesForLabel(["Галя", "Вика", "Юля"])).toBe("за себя, Галю, Вику и Юлю");
+  });
+
+  it("leaves a name it cannot inflect honestly in the nominative", () => {
+    // No rule turns «Тимофей» or a transliterated «Alex» into an accusative that is right more
+    // often than it is wrong, so it is not guessed at.
+    expect(settlesForLabel(["Тимофей"])).toBe("за себя и Тимофей");
+    expect(settlesForLabel(["Alex"])).toBe("за себя и Alex");
+  });
+});
+
+describe("headCount", () => {
+  it("agrees the noun with the number", () => {
+    expect(headCount(1)).toBe("1 человек");
+    expect(headCount(2)).toBe("2 человека");
+    expect(headCount(6)).toBe("6 человек");
+  });
+});
+
+describe("AvatarPair", () => {
+  it("names everyone in the stack once, as a single labelled image", () => {
+    render(<AvatarPair payerName="Женя" dependentNames={["Галя"]} />);
+    expect(screen.getByRole("img", { name: "Женя, Галя" })).toBeInTheDocument();
+  });
+
+  it("marks the wallet owner with the payer ring and puts them first", () => {
+    const { container } = render(<AvatarPair payerName="Женя" dependentNames={["Галя"]} />);
+    const discs = container.querySelectorAll(".avatar");
+    expect(discs.length).toBe(2);
+    expect(discs[0].className).toContain("payer");
+    expect(discs[1].className).not.toContain("payer");
+  });
+
+  it("collapses a crowded wallet into a «+N» counter rather than shrinking the row", () => {
+    const { container } = render(
+      <AvatarPair payerName="Женя" dependentNames={["Галя", "Вика", "Юля", "Ася"]} />,
+    );
+    // payer + 2 dependents + the counter
+    expect(container.querySelectorAll(".avatar").length).toBe(4);
+    expect(container.querySelector(".avatar-more")?.textContent).toBe("+2");
+    // The accessible name still names everybody — the collapse is visual only.
+    expect(screen.getByRole("img", { name: "Женя, Галя, Вика, Юля, Ася" })).toBeInTheDocument();
+  });
+
+  it("draws a lone self-settling payer as one ringed disc", () => {
+    const { container } = render(<AvatarPair payerName="Толя" />);
+    expect(container.querySelectorAll(".avatar").length).toBe(1);
+    expect(container.querySelector(".avatar-more")).toBeNull();
+  });
+});

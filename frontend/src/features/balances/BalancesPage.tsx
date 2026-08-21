@@ -1,21 +1,26 @@
-// BalancesPage.tsx — the GOLD-standard home (route /trips/:tripId/balances, also the /trips/:tripId
-// redirect target). It answers the product's core question — "who owes whom, and how much" — with the
-// viewer's signed net (hero), every payer node's signed net, and the netted DIRECTED pairwise edges
-// (debtor → creditor). Each edge offers a one-tap shortcut into settle-up. (design/balances.html GOLD)
+// BalancesPage.tsx — the home screen (route /trips/:tripId/balances, also the /trips/:tripId
+// redirect target). It answers the product's core question — "who owes whom, and how much" — with
+// the viewer's signed net (hero), every wallet's position, and the netted DIRECTED transfers
+// (debtor → creditor), each one tap from being recorded as paid. (R05)
 //
 // NO client money math (CLAUDE.md / UI-SPEC §Hard Interaction Contracts). Every amount is a server
-// STRING from GET /trips/:id/balances/ (`per_payer[].balance`, `edges[].amount`) rendered via <Money>;
-// the SPA never sums, nets, or simplifies. The viewer's hero net is READ from the `per_payer` row that
-// matches the viewer's payer node — never recomputed. Names/initials come from the ActiveTrip persons
-// (not on the balances payload). The `.demo-band` state switcher in the mockup is review-only — dropped.
+// STRING from GET /trips/:id/balances/ (`per_payer[].balance`, `edges[].amount`) rendered via
+// <Money>; the SPA never sums, nets, or simplifies. The viewer's hero net is READ from the
+// `per_payer` row matching their payer node — never recomputed. Names come from the ActiveTrip
+// persons (they are not on the balances payload).
 //
-// Render lifecycle is a pure function of the ['balances', tripId] query (shared error/state pattern):
-//   isLoading              → a balances-shaped Skeleton (sk-hero + payer-net + sk-row edges)
-//   isError                → branch on the mapped UiError: 403 → no-access (К списку поездок, no retry);
-//                            5xx/network → retryable; 401 → the axios interceptor refresh-redirects to
-//                            /login globally (we render a calm session line as a non-flashing fallback)
-//   success && edges == [] → the CELEBRATED AllSettled (distinct from loading/empty/error)
-//   success && edges       → the .dash-2col of BalanceAnswerCard + the directed DebtEdge list
+// The render is a pure function of ONE reading (lib/screenState), so two states can never be on
+// screen at once:
+//   loading → the balances-shaped skeleton, held back 150ms so a warm cache never flashes grey
+//   error   → 403 no-access (no retry) / 401 session line / 5xx retryable — never a blank page,
+//             because a blank balances screen reads as «долгов нет», the one lie this app cannot tell
+//   empty   → nothing has been recorded yet: an invitation to add the first expense
+//   data    → the hero + wallets, and either the transfer list or «Все в расчёте»
+//
+// "Empty" and "all settled" are DIFFERENT readings and come from different facts: an empty
+// `per_payer` means the ledger has nothing in it, while a populated `per_payer` with no `edges`
+// means everything nets out. Collapsing them would tell a group with unpaid debts that they have
+// none, the first time the server hiccups.
 
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -23,14 +28,27 @@ import { useNavigate } from "react-router-dom";
 import { getBalances } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
-import { participantsWord } from "../../lib/plural";
+import { participantsWord, transfersWord } from "../../lib/plural";
+import { screenState } from "../../lib/screenState";
+import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
-import { AppShell, Banner, Button, DebtEdge, ErrorState, Skeleton } from "../../components";
-import type { PersonT } from "../../api/dto";
+import {
+  AppShell,
+  Banner,
+  Button,
+  EmptyArt,
+  EmptyState,
+  EMPTY_NO_BALANCES,
+  ErrorState,
+  Icon,
+  Skeleton,
+} from "../../components";
+import type { BalancesT, PersonT } from "../../api/dto";
 import { AllSettled } from "./AllSettled";
 import { BalanceAnswerCard } from "./BalanceAnswerCard";
 import type { PayerNet } from "./BalanceAnswerCard";
+import { TransferRow } from "./TransferRow";
 import styles from "./BalancesPage.module.css";
 
 const TRIPS_ROUTE = "/trips";
@@ -53,6 +71,11 @@ function tripHrefFor(tripId: number) {
 function nameResolver(persons: PersonT[]): (id: number) => string {
   const byId = new Map(persons.map((p) => [p.id, p.display_name]));
   return (id: number) => byId.get(id) ?? `#${id}`;
+}
+
+/** The names of everyone who settles through `payerId`, in trip order (presentation only). */
+function dependentsOf(persons: PersonT[], payerId: number): string[] {
+  return persons.filter((p) => p.settled_by === payerId).map((p) => p.display_name);
 }
 
 /**
@@ -94,13 +117,16 @@ export function BalancesPage() {
   const hrefFor = tripHrefFor(tripId);
 
   // EITHER query failing is a failed screen: the balances numbers are useless without the trip's
-  // currency, and a missing currency used to pin the page to its skeleton forever (fix 1).
-  const failed = query.isError || tripFailed;
-
-  // The success render needs the trip currency for <Money> formatting; the balances query can
-  // resolve BEFORE the trip query, leaving currency "" (Intl would throw "Invalid currency code").
-  // Treat "balances loading OR trip currency not yet available" as the single loading reading.
-  const showLoading = !failed && (query.isLoading || !currency);
+  // currency, and a missing currency used to pin the page to its skeleton forever.
+  const state = screenState({
+    isError: query.isError || tripFailed,
+    isLoading: query.isLoading,
+    // <Money> formats through Intl, which THROWS on an empty currency code — so "resolved but
+    // currency-less" is still loading.
+    ready: Boolean(currency),
+    isEmpty: (query.data?.per_payer.length ?? 0) === 0,
+  });
+  const showSkeleton = useDelayedFlag(state === "loading");
 
   return (
     <AppShell
@@ -115,11 +141,11 @@ export function BalancesPage() {
       hrefFor={hrefFor}
       settingsHref={`/trips/${tripId}/settings`}
     >
-      {/* MEMBER-02: the personal «Ваш баланс» hero is resolved as persons.find(p => p.user ===
-          userId), and guided setup creates every participant unlinked — so for a trip built in
-          the app the hero silently never renders and nobody can tell why. Say why, once, with the
-          fix one tap away. Suppressed while loading/erroring so it never competes with those. */}
-      {!showLoading && !failed && viewerPayerId(persons, user?.id) === null ? (
+      {/* MEMBER-02: the personal hero is resolved as persons.find(p => p.user === userId), and
+          guided setup creates every participant unlinked — so for a trip built in the app the hero
+          silently never renders and nobody can tell why. Say why, once, with the fix one tap away.
+          Suppressed while loading/erroring so it never competes with those readings. */}
+      {state !== "loading" && state !== "error" && viewerPayerId(persons, user?.id) === null ? (
         <Banner
           kind="info"
           title="Отметьте, кто вы"
@@ -133,9 +159,11 @@ export function BalancesPage() {
         </Banner>
       ) : null}
 
-      {showLoading ? (
-        <BalancesSkeleton />
-      ) : failed ? (
+      {state === "loading" ? (
+        showSkeleton ? (
+          <BalancesSkeleton />
+        ) : null
+      ) : state === "error" ? (
         <BalancesError
           error={query.isError ? query.error : tripError}
           onRetry={() => {
@@ -144,13 +172,29 @@ export function BalancesPage() {
           }}
           retrying={query.isFetching || tripRetrying}
         />
-      ) : query.data && query.data.edges.length === 0 ? (
-        // All-settled — a celebrated success, NOT empty and NOT error.
-        <AllSettled payers={payerNodes.map((p) => ({ id: p.id, name: p.display_name }))} />
+      ) : state === "empty" ? (
+        <section data-state="empty" className={styles.stateCentered}>
+          <EmptyState
+            title={EMPTY_NO_BALANCES.title}
+            art={
+              <EmptyArt>
+                <Icon name="balances" />
+              </EmptyArt>
+            }
+            action={
+              <Button variant="primary" onClick={() => navigate(hrefFor("add"))}>
+                <Icon name="add" size={18} /> {EMPTY_NO_BALANCES.cta}
+              </Button>
+            }
+          >
+            {EMPTY_NO_BALANCES.body}
+          </EmptyState>
+        </section>
       ) : query.data ? (
         <BalancesNormal
           balances={query.data}
           persons={persons}
+          payerNodes={payerNodes}
           currency={currency}
           minorUnits={minorUnits}
           viewerPayer={viewerPayerId(persons, user?.id)}
@@ -164,18 +208,20 @@ export function BalancesPage() {
 }
 
 // --------------------------------------------------------------------------- //
-// Normal — the answer card (.dash-2col) + the directed edge list.             //
+// Data — the hero + wallets, then the transfers (or «Все в расчёте»).          //
 // --------------------------------------------------------------------------- //
 function BalancesNormal({
   balances,
   persons,
+  payerNodes,
   currency,
   minorUnits,
   viewerPayer,
   onSettle,
 }: {
-  balances: { per_payer: { payer: number; balance: string }[]; edges: { debtor: number; creditor: number; amount: string }[] };
+  balances: BalancesT;
   persons: PersonT[];
+  payerNodes: PersonT[];
   currency: string;
   minorUnits: number;
   viewerPayer: number | null;
@@ -187,6 +233,7 @@ function BalancesNormal({
   const perPayer: PayerNet[] = balances.per_payer.map((row) => ({
     payer: row.payer,
     name: nameOf(row.payer),
+    dependents: dependentsOf(persons, row.payer),
     balance: row.balance,
     isViewer: viewerPayer != null && row.payer === viewerPayer,
   }));
@@ -198,69 +245,67 @@ function BalancesNormal({
 
   return (
     <div className={`dash-2col ${styles.home}`}>
-      <BalanceAnswerCard viewer={viewer} perPayer={perPayer} currency={currency} minorUnits={minorUnits} />
+      <BalanceAnswerCard
+        viewer={viewer}
+        perPayer={perPayer}
+        headcount={persons.length}
+        currency={currency}
+        minorUnits={minorUnits}
+      />
 
       <section>
-        <div className="section-label">
-          <h2 className="t-heading">Кто кому должен</h2>
-          <span className="t-caption">
-            {edgeCount} {pluralTransfers(edgeCount)}
-          </span>
+        <div className="sec-head">
+          <h2>Кто кому должен</h2>
+          {edgeCount > 0 ? (
+            <span className="sec-count">
+              {edgeCount} {transfersWord(edgeCount)}
+            </span>
+          ) : null}
         </div>
 
-        <div className="card edge-card">
-          {balances.edges.map((edge, i) => (
-            <DebtEdge
-              key={`${edge.debtor}-${edge.creditor}-${i}`}
-              debtorName={nameOf(edge.debtor)}
-              creditorName={nameOf(edge.creditor)}
-              amount={edge.amount}
-              currency={currency}
-              minorUnits={minorUnits}
-              onSettle={() => onSettle(edge.debtor, edge.creditor, edge.amount)}
-            />
-          ))}
-        </div>
+        {edgeCount === 0 ? (
+          // Populated positions with no transfers = everything nets out. A celebrated reading, and
+          // deliberately NOT the empty state above (which means "nothing recorded yet").
+          <AllSettled payers={payerNodes.map((p) => ({ id: p.id, name: p.display_name }))} />
+        ) : (
+          <>
+            <div className="card list-card transfer-card">
+              {balances.edges.map((edge, i) => (
+                <TransferRow
+                  key={`${edge.debtor}-${edge.creditor}-${i}`}
+                  debtorName={nameOf(edge.debtor)}
+                  creditorName={nameOf(edge.creditor)}
+                  amount={edge.amount}
+                  currency={currency}
+                  minorUnits={minorUnits}
+                  onSettle={() => onSettle(edge.debtor, edge.creditor, edge.amount)}
+                />
+              ))}
+            </div>
+            {/* Said once under the list, instead of three buttons each repeating it. */}
+            <p className={styles.transferHint}>Тап по строке — записать оплату</p>
+          </>
+        )}
       </section>
     </div>
   );
 }
 
-/** Russian plural for "перевод" (1 перевод / 2-4 перевода / 5+ переводов). Display-only. */
-function pluralTransfers(n: number): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return "перевод";
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "перевода";
-  return "переводов";
-}
-
 // --------------------------------------------------------------------------- //
-// Loading — a balances-shaped skeleton (same layout, greyed; not empty/error). //
+// Loading — the screen's own geometry, greyed. Not empty, not error.          //
 // --------------------------------------------------------------------------- //
 function BalancesSkeleton() {
   return (
-    <div className="dash-2col" aria-busy="true">
+    <div className="dash-2col" data-state="loading">
       <div className="card bal-answer">
-        <div className="sk-hero">
-          <Skeleton width={96} height={11} />
-          <Skeleton width={200} height={46} radius={12} />
-          <Skeleton width={120} height={13} />
-        </div>
-        <div className="payer-net">
-          {[0, 1, 2].map((i) => (
-            <div className="pn" key={i}>
-              <Skeleton width={38} height={38} radius="50%" />
-              <Skeleton width={44} height={12} />
-              <Skeleton width={56} height={14} />
-            </div>
-          ))}
-        </div>
+        <Skeleton variant="answer-card" />
       </div>
       <section>
-        <Skeleton width={160} height={18} className="section-label" />
-        <div className="card">
-          <Skeleton variant="balance-row" rows={3} />
+        <div className="sec-head">
+          <Skeleton width={160} height={18} />
+        </div>
+        <div className="card list-card">
+          <Skeleton variant="balance-row" rows={1} />
         </div>
       </section>
     </div>
@@ -299,11 +344,13 @@ function BalancesError({
     );
   }
 
-  // 5xx / network → retryable. The copy is the shared ErrorState default: one wording across
-  // balances, history and reports, so a failed load reads the same wherever it happens (fix 1).
+  // 5xx / network → retryable. The body says the one thing a reader of THIS screen needs to hear:
+  // a failed load is not «долгов нет», and nothing they entered is gone.
   return (
     <div className="page-narrow">
-      <ErrorState variant="retry" onRetry={onRetry} retrying={retrying} />
+      <ErrorState variant="retry" onRetry={onRetry} retrying={retrying}>
+        Данные не пришли — это не значит, что долгов нет. Введённое раньше цело.
+      </ErrorState>
     </div>
   );
 }

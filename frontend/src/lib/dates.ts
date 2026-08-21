@@ -90,4 +90,31 @@ export function formatDayLabel(value: string, now: Date = new Date()): string {
   return day.year === today.year ? withoutYear.format(date) : withYear.format(date);
 }
 
+/** The weekday formatter for the history day header («четверг»). Cached like the two above. */
+const weekdayOnly = new Intl.DateTimeFormat("ru-RU", { weekday: "long" });
+
+/**
+ * The HISTORY DAY HEADER label: «Сегодня» / «Вчера» / «11 июня, четверг» / «11 июня 2025 г., среда».
+ *
+ * The feed's headers do one job the row meta lines cannot: locate you in the trip. «11 июня» alone
+ * is a date; «11 июня, четверг» is a day you remember — which taverna, which boat. Today and
+ * yesterday keep their word form, because appending a weekday to «Сегодня» tells you nothing you
+ * did not already know.
+ *
+ * Shares {@link formatDayLabel}'s parsing (local calendar day, never `new Date(iso)`), so a header
+ * cannot drift to the previous day west of Greenwich. An unparseable value comes back unchanged.
+ *
+ * @param value a `YYYY-MM-DD` day (or an ISO timestamp — the date part is used)
+ * @param now   the reference instant, injectable for tests
+ */
+export function formatDayHeading(value: string, now: Date = new Date()): string {
+  const label = formatDayLabel(value, now);
+  if (label === "Сегодня" || label === "Вчера" || label === value) return label;
+
+  const day = parseDay(value);
+  if (!day) return label;
+  const date = new Date(day.year, day.month - 1, day.day);
+  return `${label}, ${weekdayOnly.format(date)}`;
+}
+
 export default formatDayLabel;

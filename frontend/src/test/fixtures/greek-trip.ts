@@ -196,6 +196,10 @@ export const tavernaDetail: ExpenseDetailT = {
     // NEW (Plan 06-02): the food/alcohol split as decimal STRINGS (food = total − alcohol).
     food_component: "132.40",
     alcohol_component: "54.00",
+    // The per-head display nominals (Ф3): 132.40 over six eaters distributes to 22.07 ×4 +
+    // 22.06 ×2, so the nominal is the 22.07 nobody exceeds; 54.00 over four drinkers is 13.50.
+    food_per_eater: "22.07",
+    alcohol_per_drinker: "13.50",
   },
   // Who ate / drank — echoed from the stored Participation rows (all 6 ate; 4 drank, not Галя/Вика).
   participations: [
@@ -216,16 +220,23 @@ export const tavernaDetail: ExpenseDetailT = {
 };
 
 // --------------------------------------------------------------------------- //
-// Reports — compute_trip_reports {by_category:[{category,name,total}], by_payer:[{payer,total}]}.
-// Includes a €0.00 category (the comped Free walking tour) to exercise the calm `.zero` row.
+// Reports — compute_trip_reports {grand_total, expense_count, by_category:[{category,name,total,
+// count,alcohol_total}], by_payer:[{payer,total}]}. Includes a €0.00 category (the comped Free
+// walking tour) to exercise the calm `.zero` row.
+//
+// grand_total is the SERVER's sum (186.40 + 23.80 + 240.00 + 0.00 = 450.20) — the fixture states
+// it verbatim rather than deriving it, for the same reason the screen does not: the client never
+// adds money up.
 // --------------------------------------------------------------------------- //
 export const reports: ReportsT = {
+  grand_total: "450.20",
+  expense_count: 4,
   by_category: [
-    { category: CATEGORY_IDS.food, name: "Еда", total: "186.40" },
-    { category: CATEGORY_IDS.store, name: "Магазин", total: "23.80" },
-    { category: CATEGORY_IDS.excursion, name: "Экскурсии", total: "240.00" },
+    { category: CATEGORY_IDS.food, name: "Еда", total: "186.40", count: 2, alcohol_total: "54.00" },
+    { category: CATEGORY_IDS.store, name: "Магазин", total: "23.80", count: 1, alcohol_total: "0.00" },
+    { category: CATEGORY_IDS.excursion, name: "Экскурсии", total: "240.00", count: 1, alcohol_total: "0.00" },
     // €0.00 comped category — must render as a calm .zero row, not an error.
-    { category: 4, name: "Прочее", total: "0.00" },
+    { category: 4, name: "Прочее", total: "0.00", count: 1, alcohol_total: "0.00" },
   ],
   by_payer: [
     { payer: PERSON_IDS.zhenya, total: "210.20" },

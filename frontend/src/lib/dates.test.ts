@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { formatDayLabel } from "./dates";
+import { formatDayHeading, formatDayLabel } from "./dates";
 
 /** A fixed reference "now": Thursday 11 June 2026, mid-afternoon local time. */
 const NOW = new Date(2026, 5, 11, 15, 30);
@@ -57,5 +57,33 @@ describe("formatDayLabel", () => {
     expect(formatDayLabel("", NOW)).toBe("");
     expect(formatDayLabel("не дата", NOW)).toBe("не дата");
     expect(formatDayLabel("2026-02-30", NOW)).toBe("2026-02-30");
+  });
+});
+
+describe("formatDayHeading — the history day header", () => {
+  const NOW = new Date(2026, 5, 11); // 11 June 2026, a Thursday
+
+  it("keeps «Сегодня» / «Вчера» wordy — a weekday adds nothing you did not know", () => {
+    expect(formatDayHeading("2026-06-11", NOW)).toBe("Сегодня");
+    expect(formatDayHeading("2026-06-10", NOW)).toBe("Вчера");
+  });
+
+  it("names the weekday for any earlier day — a date you can place in the trip", () => {
+    expect(formatDayHeading("2026-06-09", NOW)).toBe("9 июня, вторник");
+    expect(formatDayHeading("2026-06-06", NOW)).toBe("6 июня, суббота");
+  });
+
+  it("keeps the year for another year, weekday last", () => {
+    expect(formatDayHeading("2025-06-11", NOW)).toBe("11 июня 2025 г., среда");
+  });
+
+  it("returns an unparseable value unchanged, exactly as formatDayLabel does", () => {
+    expect(formatDayHeading("не дата", NOW)).toBe("не дата");
+  });
+
+  it("reads the LOCAL calendar day — a header must not slip to the previous day", () => {
+    // The same trap formatDayLabel avoids: `new Date("2026-06-09")` is UTC midnight, which is the
+    // 8th anywhere west of Greenwich. The heading must still say the 9th.
+    expect(formatDayHeading("2026-06-09", NOW).startsWith("9 июня")).toBe(true);
   });
 });

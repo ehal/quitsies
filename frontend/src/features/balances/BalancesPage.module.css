@@ -1,28 +1,40 @@
-/* BalancesPage.module.css — screen-local LAYOUT for the gold-standard balances home. Ported from
-   design/balances.html's <style> block (the answer card + edge list + all-settled + skeleton
-   blocks), MINUS the .demo-band review state-switcher (review-only meta chrome — balances.md
-   "Gotchas: drop the .demo-band").
+/* BalancesPage.module.css — screen-local LAYOUT for the balances home (R05).
 
-   These selectors are :global() because the markup classes are emitted by SHARED primitives
-   (DebtEdge → .edge-row/.edge-top/.pair/.edge-amt/.edge-bottom/.edge-claim; Avatar → .avatar;
-   Money → .money; Card → .card) and by BalanceAnswerCard/AllSettled (.bal-answer/.answer-grid/
-   .hero/.payer-net/.net-foot/.settled-hero/.settled-art/.settled-chips). A CSS-module local class
-   would not reach them. NO token redefinition and NO design-system class override — only the
-   screen-local layout vocabulary the design-system.css does not already carry. */
+   These selectors are :global() because the markup classes are emitted by SHARED components
+   (BalanceAnswerCard → .bal-answer/.hero/.payer-net/.net-foot; TransferRow → .transfer-row;
+   AllSettled → .settled-hero/.settled-art/.settled-chips; Avatar → .avatar; Money → .money;
+   Card → .card). A CSS-module local class would not reach them.
 
-/* Local anchor (PROD-BUILD FIX): this module is otherwise ALL :global() and was imported purely for
-   its side effect, so the production bundler (Rollup) tree-shook it out — the balances answer card
-   and edge list lost their layout in the BUILT app (dev/HMR masked it). A default-imported, USED
-   local class keeps the module (and every :global rule below) in the prod CSS bundle. Layout-neutral. */
+   NO token redefinition and NO literal colour: every value is a token, which is what makes the
+   dark theme come for free. */
+
+/* Local anchor (PROD-BUILD FIX): this module is otherwise ALL :global() and was imported purely
+   for its side effect, so the production bundler (Rollup) tree-shook it out — the balances answer
+   card and edge list lost their layout in the BUILT app (dev/HMR masked it). A default-imported,
+   USED local class keeps the module (and every :global rule below) in the prod CSS bundle. */
 .home { width: 100%; }
 
-/* --- the answer card (net position + per-payer) --- */
+/* The centred single-state block (empty / error) — same geometry as the answer it replaces. */
+.stateCentered {
+  max-width: 560px;
+  margin-inline: auto;
+}
+
+/* The one-line instruction under the transfer list — said once, not once per row. */
+.transferHint {
+  margin-top: var(--sp-2);
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--fg-subtle);
+}
+
+/* --- the personal hero card --- */
 :global(.bal-answer) {
   overflow: hidden;
 }
 :global(.bal-answer) :global(.hero) {
   text-align: center;
-  padding: var(--sp-8) var(--sp-4) var(--sp-6);
+  padding: var(--sp-6) var(--sp-4) var(--sp-5);
 }
 :global(.hero) :global(.hero-kicker) {
   margin-bottom: var(--sp-3);
@@ -31,6 +43,7 @@
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
+  font-size: 44px;
 }
 :global(.hero) :global(.hero-label) {
   margin-top: var(--sp-3);
@@ -38,39 +51,60 @@
   font-size: 15px;
   font-weight: 600;
 }
-:global(.hero) :global(.hero-sub) {
-  margin-top: var(--sp-1);
-  font-size: 13px;
-  color: var(--fg-subtle);
-}
 
+/* --- the wallets card: one column per payer --- */
+:global(.bal-payers) {
+  overflow: hidden;
+}
 :global(.payer-net) {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  border-top: 1px solid var(--border);
 }
 :global(.payer-net) :global(.pn) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-5) var(--sp-2);
+  gap: 6px;
+  padding: var(--sp-4) 6px;
   text-align: center;
+  min-width: 0;
 }
 :global(.payer-net) :global(.pn) + :global(.pn) {
   border-left: 1px solid var(--border);
 }
 :global(.payer-net) :global(.pn) :global(.pn-name) {
   font-size: 13px;
-  color: var(--fg-muted);
   font-weight: 600;
 }
+/* The «за себя и Галю» line rides tight under the name — they are one label in two registers. */
+:global(.payer-net) :global(.pn) :global(.pn-for) {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--fg-subtle);
+  margin-top: -4px;
+}
 :global(.payer-net) :global(.pn) :global(.money) {
-  font-size: 15px;
+  font-size: 14px;
+  margin-top: 2px;
+}
+:global(.payer-net) :global(.pn) :global(.amt-word) {
+  margin-top: -4px;
+}
+/* A wallet grid wider than three (a big group) wraps instead of shrinking each cell to nothing. */
+@media (max-width: 359px) {
+  :global(.payer-net) {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  :global(.payer-net) :global(.pn):nth-child(2n + 1) {
+    border-left: 0;
+  }
+  :global(.payer-net) :global(.pn):nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
 }
 
-/* the reconcile foot — the Reconcile primitive renders `.reconcile`; balances adds .net-foot to it */
-:global(.bal-answer) :global(.net-foot) {
+/* the mint foot — the Reconcile primitive renders `.reconcile`; balances adds .net-foot to it */
+:global(.bal-payers) :global(.net-foot) {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -78,82 +112,97 @@
   padding: var(--sp-3) var(--sp-4);
   font-size: 12px;
   font-weight: 600;
-  color: var(--credit);
-  background: var(--credit-weak);
   border-top: 1px solid var(--border);
   border-radius: 0;
 }
-:global(.bal-answer) :global(.net-foot) svg {
-  width: 14px;
-  height: 14px;
-}
 
-/* --- edge list --- */
-:global(.edge-card) :global(.edge-row) {
-  padding: var(--sp-4);
-}
-:global(.edge-card) :global(.edge-row) + :global(.edge-row) {
-  border-top: 1px solid var(--border);
-}
-:global(.edge-top) {
+/* --- transfer rows: one line, the whole row is the action --- */
+:global(.transfer-row) {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
+  width: 100%;
+  min-height: 60px;
+  padding: var(--sp-3) var(--sp-4);
+  /* a <button> resets: this must look like a row, not a control */
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
 }
-:global(.edge-top) :global(.pair) {
-  display: flex;
+:global(.transfer-row):hover {
+  background: var(--surface-sunken);
+}
+:global(.transfer-row):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+:global(.transfer-row) :global(.pair) {
+  display: inline-flex;
   align-items: center;
-  gap: var(--sp-2);
+  flex: none;
 }
-:global(.edge-top) :global(.pair) svg {
-  width: 18px;
-  height: 18px;
+:global(.transfer-row) :global(.pair) :global(.avatar) {
+  width: 32px;
+  height: 32px;
+  font-size: 11px;
+}
+:global(.transfer-row) :global(.pair-arrow) {
   color: var(--accent);
-  flex-shrink: 0;
+  margin: 0 3px;
+  flex: none;
 }
-:global(.edge-top) :global(.edge-amt) {
-  margin-left: auto;
-}
-:global(.edge-top) :global(.edge-amt) :global(.money) {
-  font-size: 18px;
-}
-:global(.edge-bottom) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  margin-top: var(--sp-3);
-}
-:global(.edge-bottom) :global(.edge-claim) {
+:global(.transfer-row) :global(.tr-claim) {
+  flex: 1;
+  min-width: 0;
   font-size: 14px;
   color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-:global(.edge-bottom) :global(.edge-claim) b {
+:global(.transfer-row) :global(.tr-claim) b {
   color: var(--fg);
   font-weight: 700;
 }
+:global(.transfer-row) :global(.tr-amt) {
+  font-size: 20px;
+  font-weight: 700;
+  flex: none;
+}
+:global(.transfer-row) :global(.tr-chev) {
+  display: grid;
+  place-items: center;
+  color: var(--fg-subtle);
+  flex: none;
+}
 
-/* --- all-settled celebrated state --- */
+/* --- «Все в расчёте» — the section-level settled reading --- */
 :global(.settled-hero) {
   text-align: center;
-  padding: var(--sp-12) var(--sp-6) var(--sp-8);
+  padding: var(--sp-8) var(--sp-6) var(--sp-6);
 }
 :global(.settled-hero) :global(.settled-art) {
-  margin: 0 auto var(--sp-6);
-  width: 128px;
-  height: 128px;
+  margin: 0 auto var(--sp-5);
+  width: 112px;
+  height: 112px;
   display: block;
 }
 :global(.settled-hero) h2 {
   font-family: var(--font-display);
-  font-size: 26px;
+  font-size: 22px;
   font-weight: 800;
   letter-spacing: -0.025em;
   margin-bottom: var(--sp-2);
 }
 :global(.settled-hero) p {
   color: var(--fg-muted);
-  max-width: 28ch;
+  max-width: 30ch;
   margin: 0 auto;
   font-size: 15px;
   line-height: 1.5;
@@ -162,10 +211,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-top: var(--sp-6);
+  margin-top: var(--sp-5);
 }
 /* -6px, not -10px: the avatars are 38px with a 3px ring, and at -10px that ring landed on the
-   tail of the previous avatar's SECOND initial -- «Бо» rendered as «Бс». Measured, not guessed. */
+   tail of the previous avatar's SECOND initial — «Бо» rendered as «Бс». Measured, not guessed. */
 :global(.settled-chips) :global(.avatar) {
   margin-left: -6px;
   box-shadow: 0 0 0 3px var(--surface);
@@ -174,85 +223,26 @@
   margin-left: 0;
 }
 
-/* --- skeletons --- */
-:global(.sk-hero) {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-8) var(--sp-4) var(--sp-6);
-}
-:global(.sk-row) {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-4);
-}
-:global(.sk-row) + :global(.sk-row) {
-  border-top: 1px solid var(--border);
-}
-
 /* ============ DESKTOP ============ */
 @media (min-width: 1024px) {
-  /* answer card becomes a horizontal panel: net number | per-payer */
-  :global(.bal-answer) {
+  :global(.bal-answer),
+  :global(.bal-payers) {
     border-radius: var(--r-lg);
-    box-shadow: var(--e1);
-  }
-  :global(.bal-answer) :global(.answer-grid) {
-    display: grid;
-    grid-template-columns: minmax(260px, 360px) 1fr;
-    align-items: stretch;
   }
   :global(.bal-answer) :global(.hero) {
-    text-align: left;
     padding: var(--sp-8);
-    border-right: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
   }
-  :global(.bal-answer) :global(.hero) :global(.money.lg) {
-    justify-content: flex-start;
-  }
-  :global(.bal-answer) :global(.hero) :global(.hero-kicker) {
-    margin-bottom: var(--sp-2);
-  }
-  :global(.payer-net) {
-    border-top: 0;
-    grid-template-columns: repeat(3, 1fr);
+  :global(.hero) :global(.money.lg) {
+    font-size: 52px;
   }
   :global(.payer-net) :global(.pn) {
-    justify-content: center;
     padding: var(--sp-6) var(--sp-3);
   }
-  :global(.bal-answer) :global(.net-foot) {
-    grid-column: 1 / -1;
-  }
-
-  /* edges as generous single-row cards */
-  :global(.edge-card) :global(.edge-row) {
-    display: flex;
-    align-items: center;
+  :global(.transfer-row) {
     gap: var(--sp-5);
-    padding: var(--sp-5) var(--sp-6);
+    padding: var(--sp-4) var(--sp-6);
   }
-  :global(.edge-top) {
-    gap: var(--sp-4);
-    flex: 0 0 auto;
-  }
-  :global(.edge-top) :global(.edge-amt) {
-    margin-left: var(--sp-4);
-  }
-  :global(.edge-bottom) {
-    margin-top: 0;
-    margin-left: auto;
-    gap: var(--sp-5);
-    flex: 1;
-    justify-content: flex-end;
-  }
-  :global(.edge-bottom) :global(.edge-claim) {
-    font-size: 15px;
-    flex: 1;
+  :global(.transfer-row) :global(.tr-amt) {
+    font-size: 22px;
   }
 }
