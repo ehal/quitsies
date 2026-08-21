@@ -206,6 +206,9 @@
 @media (min-width: 1024px) {
   .auth {
     grid-template-columns: 1.05fr 1fr;
+    /* Two COLUMNS now, so the single-column centring above would leave both panes as a band
+       floating in the middle of the viewport. Back to filling it. */
+    align-content: stretch;
   }
   .brand {
     text-align: left;

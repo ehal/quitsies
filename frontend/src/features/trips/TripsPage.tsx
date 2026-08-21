@@ -74,6 +74,14 @@ export function TripsPage() {
       active="trips"
       title="Мои поездки"
       subtitle="Все ваши поездки"
+      // Desktop only: the full-width button below is hidden at >=1024 (a full-width primary
+      // across a 1000px column is a wall), and until now nothing replaced it — the desktop trip
+      // list had no way to create a trip at all once it had one.
+      titleAction={
+        <Button variant="primary" onClick={goCreate}>
+          <Icon name="add" size={18} /> Создать поездку
+        </Button>
+      }
       accountName="Аккаунт"
       accountEmail={user?.email}
       onLogout={signOut.run}

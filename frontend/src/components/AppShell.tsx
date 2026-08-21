@@ -44,6 +44,11 @@ export interface AppShellProps {
   title?: ReactNode;
   /** Desktop page-head subtitle (`.ph-sub`). */
   subtitle?: ReactNode;
+  /**
+   * The screen's primary action, rendered at the right edge of the DESKTOP page-head.
+   * Mobile screens put the same action in the content column, where a thumb reaches it.
+   */
+  titleAction?: ReactNode;
   /** Active trip name (rail trip card + mobile header). */
   tripName?: string;
   /** Active trip currency code (rail trip card + mobile header `.trip-cur`). */
@@ -121,6 +126,7 @@ export function AppShell({
   variant = "default",
   title,
   subtitle,
+  titleAction,
   tripName,
   currency,
   tripMeta,
@@ -281,6 +287,7 @@ export function AppShell({
               {title != null ? <h1>{title}</h1> : null}
               {subtitle != null ? <div className="ph-sub">{subtitle}</div> : null}
             </div>
+            {titleAction}
           </div>
         ) : null}
         {children}
