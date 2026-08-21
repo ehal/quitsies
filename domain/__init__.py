@@ -8,7 +8,8 @@ The public API surface (built across Waves 0-4) is re-exported from here so the 
 Django service layer (Phase 2/3) imports a stable seam:
 
 * DTO contract: ``ParticipationInput``, ``AlcoholMode``, ``AlcoholLineInput``,
-  ``PaymentInput``, ``ExpenseInput``, ``PayerOverlay``, ``Edge``, ``ExpenseBreakdown``.
+  ``PaymentInput``, ``PersonalItemInput``, ``ExpenseInput``, ``PayerOverlay``, ``Edge``,
+  ``ExpenseBreakdown``.
 * Typed-error contract: ``DomainValidationError`` plus the stable guard codes.
 * Money primitives: ``apply_rounding``, ``to_minor``, ``from_minor``.
 * Engine: ``split_expense``, ``roll_up_to_payers``, ``compute_expense_breakdown``,
@@ -29,6 +30,9 @@ from domain.errors import (
     OVERLAY_DUPLICATE_PERSON,
     PAYMENT_AMOUNT_NOT_POSITIVE,
     PAYMENTS_SUM_MISMATCH,
+    PERSONAL_EXCEEDS_TOTAL,
+    PERSONAL_ITEM_NOT_POSITIVE,
+    PERSONAL_ITEM_UNKNOWN_PERSON,
     DomainValidationError,
 )
 from domain.money import apply_rounding, from_minor, to_minor
@@ -45,6 +49,7 @@ from domain.types import (
     ParticipationInput,
     PayerOverlay,
     PaymentInput,
+    PersonalItemInput,
 )
 
 __all__ = [
@@ -53,6 +58,7 @@ __all__ = [
     "AlcoholMode",
     "AlcoholLineInput",
     "PaymentInput",
+    "PersonalItemInput",
     "ExpenseInput",
     "PayerOverlay",
     "Edge",
@@ -70,11 +76,15 @@ __all__ = [
     "NO_PARTICIPANTS",
     "FOOD_REQUIRES_EATER",
     "IDEAL_SHARES_MISMATCH",
+    "PERSONAL_ITEM_NOT_POSITIVE",
+    "PERSONAL_ITEM_UNKNOWN_PERSON",
+    "PERSONAL_EXCEEDS_TOTAL",
     # Money primitives (Wave 1): the canonical allocator + scale-agnostic conversion
     "apply_rounding",
     "to_minor",
     "from_minor",
-    # Split (Wave 2): the food / alcohol sub-split with independent component rounding
+    # Split (Wave 2): the food / alcohol sub-split with independent component rounding,
+    # plus the exact, never-allocated personal-item layer (Ф2)
     "split_expense",
     # Roll-up (Wave 2): collapse already-rounded individual shares onto settled_by nodes
     "roll_up_to_payers",

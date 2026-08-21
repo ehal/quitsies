@@ -65,3 +65,21 @@ OVERLAY_DUPLICATE_PERSON = "OVERLAY_DUPLICATE_PERSON"
 #: the ideal shares sum into [total - n, total]; a caller that violates this would otherwise get a
 #: SILENT under/over-distribution (sum(result) != total_minor), breaking INV-1. MON-2.
 IDEAL_SHARES_MISMATCH = "IDEAL_SHARES_MISMATCH"
+
+#: a personal line item's amount is not strictly positive. A dish is an EXACT charge that never
+#: passes through the allocator, so a 0 amount is a meaningless row and a negative one is a hidden
+#: credit that would inflate the shared-food component above the bill. CC-73 / Ф2.
+PERSONAL_ITEM_NOT_POSITIVE = "PERSONAL_ITEM_NOT_POSITIVE"
+
+#: a personal line item names a person with NO ParticipationInput row on the expense.
+#: ``split_expense`` builds its output dict by iterating the participation rows ONLY, so an
+#: orphan item's money would silently vanish from the result — INV-1 broken with no exception
+#: raised and no cent visibly lost anywhere. This is the single most dangerous shape the
+#: personal-item feature introduces, so it is rejected loudly. CC-73 / Ф2.
+PERSONAL_ITEM_UNKNOWN_PERSON = "PERSONAL_ITEM_UNKNOWN_PERSON"
+
+#: resolved alcohol + personal components together exceed the bill total (shared food would go
+#: negative). Kept SEPARATE from ALCOHOL_EXCEEDS_TOTAL so a dish-driven overflow reports a
+#: dish-accurate code instead of blaming the alcohol lines. Equality (food == 0) is allowed —
+#: a bill that is nothing but dishes and drinks is legitimate. CC-76 / Ф2.
+PERSONAL_EXCEEDS_TOTAL = "PERSONAL_EXCEEDS_TOTAL"

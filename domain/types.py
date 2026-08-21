@@ -63,12 +63,41 @@ class PaymentInput:
 
 
 @dataclass(frozen=True, slots=True)
+class PersonalItemInput:
+    """One participant's own dish on a shared bill — charged WHOLLY to that person (Ф2).
+
+    The amount is part of the bill total (``total = food + alcohol + personal``) but is NOT
+    split: it is an EXACT integer that never passes through ``apply_rounding``. Co-rounding a
+    dish with the shared-food component would reintroduce exactly the double-rounding trap
+    (CC-43 / CC-48) the independent-component design exists to prevent.
+
+    ``person_id`` MUST have a ``ParticipationInput`` row on the same expense
+    (``PERSONAL_ITEM_UNKNOWN_PERSON``): ``split_expense`` builds its output keyed on the
+    participation rows only, so an orphan item's money would silently vanish from the result
+    and break INV-1 with no exception raised.
+
+    There is deliberately NO ``title`` here (D1): a title is display-only, never enters the
+    money path, and lives on the ORM row / serializer instead — keeping the DTO minimal and
+    its equality/hash purely arithmetic.
+    """
+
+    person_id: int
+    amount_minor: int
+
+
+@dataclass(frozen=True, slots=True)
 class ExpenseInput:
     """A single expense ready for the engine to split.
 
     ``is_food=False`` (Store / Excursion / rental) skips the alcohol path entirely:
     ``food = total`` split over selected participants (CC-39). Money is integer minor
     units of opaque scale (no hardcoded ÷100 — CC-29 / CC-54).
+
+    ``personal_items`` is the third money layer (Ф2): each dish is charged in full to its
+    owner and subtracted from the shared-food component. Unlike alcohol it is NOT gated on
+    ``is_food`` (D2) — a silent drop on a store category would make money vanish from
+    ``split_expense``'s output. The field is trailing-defaulted so every pre-Ф2 construction
+    site (all keyword-based) keeps working with an empty tuple.
     """
 
     total_minor: int
@@ -76,6 +105,7 @@ class ExpenseInput:
     participations: tuple[ParticipationInput, ...]
     alcohol_lines: tuple[AlcoholLineInput, ...]
     payments: tuple[PaymentInput, ...]
+    personal_items: tuple[PersonalItemInput, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,13 +173,19 @@ class ExpenseBreakdown:
     * ``per_payer_charge`` — each payer node's rolled-up charge (from ``roll_up_to_payers``).
     * ``per_payer_balance`` — each payer's signed balance ``Σ(paid) − charge`` for this
       expense; positive = is owed, negative = owes; ``Σ == 0`` (INV-4).
-    * ``food_component`` — the integer food side of the bill (``total − alcohol``, INV-2).
-    * ``alcohol_component`` — the integer alcohol side, aggregated BEFORE the split (CC-47c);
-      ``food_component + alcohol_component == total_minor`` exactly, by construction.
+    * ``food_component`` — the integer SHARED-food side of the bill
+      (``total − alcohol − personal``, INV-2).
+    * ``alcohol_component`` — the integer alcohol side, aggregated BEFORE the split (CC-47c).
+    * ``personal_component`` — the integer sum of the personal line items, charged whole to
+      their owners and never allocated (Ф2 / INV-9).
+
+    ``food_component + alcohol_component + personal_component == total_minor`` exactly, by
+    construction (INV-2).
     """
 
     per_individual: tuple[tuple[int, int], ...]
     per_payer_charge: tuple[tuple[int, int], ...]
     per_payer_balance: tuple[tuple[int, int], ...]
-    food_component: int = 0  # integer minor units; food = total − alcohol (INV-2)
+    food_component: int = 0  # shared food = total − alcohol − personal (INV-2)
     alcohol_component: int = 0  # integer minor units; aggregated BEFORE the split (CC-47c)
+    personal_component: int = 0  # Σ personal items; exact, never allocated (Ф2 / INV-9)

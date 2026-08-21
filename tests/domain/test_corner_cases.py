@@ -1,9 +1,32 @@
-"""The CALC-06 proof artifact — the ENTIRE CORNER-CASES.md catalog as parametrized tables.
+"""The CALC-06 proof artifact — the CC-01..CC-72 catalog of CORNER-CASES.md as parametrized tables.
 
-This single module is the user-facing contract: *"every fixture in CORNER-CASES.md passes."*
-It walks CC-01..CC-72 (including every rejection case from §4 "Mandatory Regression Fixtures")
-as rows in parametrized tables, asserting the EXACT per-person / per-payer integer minor-unit
-values, penny assignment (which id receives each leftover cent — INV-6), and rejection codes.
+This module is the user-facing contract: *"every fixture in CORNER-CASES.md passes."* It walks
+CC-01..CC-72 (including every rejection case from §4 "Mandatory Regression Fixtures") as rows in
+parametrized tables, asserting the EXACT per-person / per-payer integer minor-unit values, penny
+assignment (which id receives each leftover cent — INV-6), and rejection codes.
+
+WHERE THE Ф2 CASES LIVE — read this before concluding a case is unproven. The catalog grew on
+2026-08-21 with the personal-line-item cluster («отдельные блюда»): CC-73..CC-78 plus the siblings
+CC-73b, CC-73c and CC-76b, and INV-9. Those fixtures are real and green, but they are NOT in this
+module — they were written beside the function each one exercises, for failure locality:
+
+* ``tests/domain/test_split.py`` — CC-73 (``test_cc73_dish_owner_not_an_eater_pays_only_the_dish``,
+  the flagship ``108.00/5 + 24.40 + 54.00/2 == 186.40`` reconciliation), CC-74, CC-75, CC-76,
+  CC-76b's ACCEPTED ``alcohol + personal == total`` boundary, CC-77 and CC-78. These keep the
+  lowercase ``ccNN`` token in their function names, so ``pytest -k cc73`` still selects across the
+  whole suite exactly as the per-CC acceptance commands expect.
+* ``tests/domain/test_validation.py`` — the rejection guards, named by defect rather than by case
+  id (select them with ``pytest -k personal``): CC-73b ``PERSONAL_ITEM_NOT_POSITIVE``, CC-73c
+  ``PERSONAL_ITEM_UNKNOWN_PERSON`` (the orphan owner — the one failure in the whole catalog that
+  breaks INV-1 *silently*), CC-76b's rejected side ``PERSONAL_EXCEEDS_TOTAL`` with its
+  ``total + 1`` boundary, and the dish-free regression pinning a no-dish expense to its pre-Ф2
+  result — the fixture that lets every CC-01..CC-72 row below stay valid unchanged.
+* ``tests/domain/test_properties.py`` — INV-9 over generated inputs, through both ``split_expense``
+  and the payer roll-up.
+
+So the split is deliberate, but it makes any "the ENTIRE catalog lives here" claim a half-truth —
+which is why this docstring names the other three modules instead. ENGINE.md's CC-01..CC-78 /
+INV-1..INV-9 claim is honest; the proof for the tail simply lives one file over.
 
 Cases are grouped by the public function under test (the §3 categories), but they live in ONE
 cohesive catalog module (RESEARCH "Structure Rationale" — the catalog is the deliverable). Every

@@ -18,6 +18,9 @@ The highest-leverage fixtures here:
   never 3334/3334/3333). The only bug is DOUBLE-rounding the per-person sum.
 * **CC-47c** — multiple alcohol lines aggregate to ONE component BEFORE the single split;
   per-line rounding would drift.
+* **CC-73..CC-78** — personal line items (own dish on a shared bill, Ф2): charged WHOLE to
+  their owner, subtracted from the shared-food component, and NEVER routed through
+  ``apply_rounding`` — the shared food keeps rounding exactly as it did before the dish existed.
 """
 
 from __future__ import annotations
@@ -32,30 +35,35 @@ from domain.types import (
     ExpenseInput,
     ParticipationInput,
     PaymentInput,
+    PersonalItemInput,
 )
 
 D = Decimal
 P = ParticipationInput  # P(person_id, ate, drank)
 
 
-def _components(e: ExpenseInput) -> tuple[int, int]:
-    """Recompute (food, alcohol) the way the engine resolves them, for the INV-2 assertion.
+def _components(e: ExpenseInput) -> tuple[int, int, int]:
+    """Recompute (food, alcohol, personal) the way the engine resolves them, for INV-2.
 
     alcohol = 0 when not is_food; else Σ(line). A by-volume line resolves through the SAME
     production primitive the engine uses (``resolve_volume_line_minor`` — ROUND_HALF_UP), NOT a
     truncating ``int(price*qty)`` that silently diverged from the engine for the CC-45b
-    fractional-cent case (TESTS-QUALITY-4); a by-item line is ``price * int(qty)``; food = total -
-    alcohol.
+    fractional-cent case (TESTS-QUALITY-4); a by-item line is ``price * int(qty)``.
+
+    personal = Σ(personal item), summed here as plain integers and NOT gated on ``is_food``
+    (D2 — a dish on a store bill is honoured, never dropped). Shared food is what is left:
+    ``total - alcohol - personal`` (Ф2).
     """
+    personal = sum(item.amount_minor for item in e.personal_items)
     if not e.is_food:
-        return e.total_minor, 0
+        return e.total_minor - personal, 0, personal
     alcohol = 0
     for line in e.alcohol_lines:
         if line.mode is AlcoholMode.BY_VOLUME:
             alcohol += resolve_volume_line_minor(line.unit_price_minor, line.qty)
         else:
             alcohol += line.unit_price_minor * int(line.qty)
-    return e.total_minor - alcohol, alcohol
+    return e.total_minor - alcohol - personal, alcohol, personal
 
 
 def _assert_invariants(e: ExpenseInput, shares: dict[int, int]) -> None:
@@ -67,21 +75,31 @@ def _assert_invariants(e: ExpenseInput, shares: dict[int, int]) -> None:
     per-person grand total reconstructs from the two components.
     """
     assert sum(shares.values()) == e.total_minor  # INV-1
-    food, alcohol = _components(e)
-    assert food + alcohol == e.total_minor  # the components partition the bill
+    food, alcohol, personal = _components(e)
+    assert food + alcohol + personal == e.total_minor  # the layers partition the bill
     assert food >= 0
     assert alcohol >= 0
-    # Genuine INV-2: each component's shares sum to it exactly, independently.
+    assert personal >= 0
+    # Genuine INV-2: each SHARED component's shares sum to it exactly, independently.
     eaters = {p.person_id for p in e.participations if p.ate}
     drinkers = {p.person_id for p in e.participations if p.drank}
     food_shares = apply_rounding(_equal_weights(food, eaters), food)
     alcohol_shares = apply_rounding(_equal_weights(alcohol, drinkers), alcohol)
     assert sum(food_shares.values()) == food
     assert sum(alcohol_shares.values()) == alcohol
-    # The engine's per-person total is the independent sum of the two component shares (CC-43/CC-48).
+    # Personal items are EXACT per owner — summed, never routed through the allocator (INV-9).
+    personal_shares: dict[int, int] = {}
+    for item in e.personal_items:
+        personal_shares[item.person_id] = (
+            personal_shares.get(item.person_id, 0) + item.amount_minor
+        )
+    assert sum(personal_shares.values()) == personal
+    # The engine's per-person total is the independent sum of the three layers (CC-43/CC-48/Ф2).
     for p in e.participations:
-        assert shares[p.person_id] == food_shares.get(p.person_id, 0) + alcohol_shares.get(
-            p.person_id, 0
+        assert shares[p.person_id] == (
+            food_shares.get(p.person_id, 0)
+            + alcohol_shares.get(p.person_id, 0)
+            + personal_shares.get(p.person_id, 0)
         )
 
 
@@ -523,3 +541,218 @@ def test_cc60_overlay_crossing_alcohol_and_food_sets_per_individual() -> None:
     # food 4000/2 -> 2000 (Галя, Толя); alcohol 2000/2 -> 1000 (Женя, Толя)
     assert shares == {1: 1000, 2: 2000, 3: 3000}
     _assert_invariants(e, shares)
+
+
+# --------------------------------------------------------------------------- #
+# Personal line items (Ф2): the third money layer — exact, whole, never allocated
+# --------------------------------------------------------------------------- #
+
+PI = PersonalItemInput  # PI(person_id, amount_minor)
+
+
+def test_cc73_dish_owner_not_an_eater_pays_only_the_dish() -> None:
+    """CC-73: the flagship Ф2 bill — total 186.40 = food 108.00 + dish 24.40 + alcohol 54.00.
+
+    Юля (id 6) did not eat the shared food but had her own dish: she pays 2440 and nothing else.
+    The five eaters split 10800 -> 2160 each; the two drinkers split 5400 -> 2700 each. This is
+    the exact reconciliation the brief names (108/5 + 24.40 + 54/2 = 186.40).
+    """
+    e = ExpenseInput(
+        total_minor=18640,
+        is_food=True,
+        participations=(
+            P(1, True, True),  # eats + drinks
+            P(2, True, False),
+            P(3, True, True),  # eats + drinks
+            P(4, True, False),
+            P(5, True, False),
+            P(6, False, False),  # Юля: her own dish only
+        ),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=5400, qty=D("1")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=18640),),
+        personal_items=(PI(person_id=6, amount_minor=2440),),
+    )
+    shares = split_expense(e)
+    assert shares == {1: 4860, 2: 2160, 3: 4860, 4: 2160, 5: 2160, 6: 2440}
+    # The dish owner pays EXACTLY the dish — not a cent of the shared food.
+    assert shares[6] == 2440
+    _assert_invariants(e, shares)
+
+
+def test_cc74_dish_owner_also_drank() -> None:
+    """CC-74: the layers are independent — a dish owner who drank pays dish + alcohol share.
+
+    Same bill as CC-73, but Юля (id 6) drank: she owes 2440 (dish) + 2700 (alcohol) = 5140 and
+    still no shared food. Nothing about the dish changes the alcohol allocation.
+    """
+    e = ExpenseInput(
+        total_minor=18640,
+        is_food=True,
+        participations=(
+            P(1, True, True),
+            P(2, True, False),
+            P(3, True, False),
+            P(4, True, False),
+            P(5, True, False),
+            P(6, False, True),  # Юля: her own dish + a drink
+        ),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=5400, qty=D("1")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=18640),),
+        personal_items=(PI(person_id=6, amount_minor=2440),),
+    )
+    shares = split_expense(e)
+    # food 10800/5 -> 2160 each; alcohol 5400/2 -> 2700 each (ids 1 and 6); dish 2440 on id 6.
+    assert shares == {1: 4860, 2: 2160, 3: 2160, 4: 2160, 5: 2160, 6: 5140}
+    assert shares[6] == 2440 + 2700
+    _assert_invariants(e, shares)
+
+
+def test_cc75_multiple_items_same_person_sum() -> None:
+    """CC-75: «Ещё блюдо» — several dishes for one person SUM exactly, with no re-rounding.
+
+    Two dishes (1234 + 767 = 2001) leave a shared-food component of 7999 over two eaters, which
+    does NOT divide evenly: 4000 / 3999 with the cent on the lowest-id eater. Had the dishes been
+    folded into the food component and co-rounded, every number here would differ — that is the
+    double-rounding trap this fixture pins shut.
+    """
+    e = ExpenseInput(
+        total_minor=10000,
+        is_food=True,
+        participations=(
+            P(1, True, False),
+            P(2, True, False),
+            P(3, False, False),  # owns both dishes, ate nothing shared
+        ),
+        alcohol_lines=(),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=10000),),
+        personal_items=(
+            PI(person_id=3, amount_minor=1234),
+            PI(person_id=3, amount_minor=767),
+        ),
+    )
+    shares = split_expense(e)
+    assert shares == {1: 4000, 2: 3999, 3: 2001}
+    assert shares[3] == 1234 + 767  # summed exactly, never re-rounded
+    _assert_invariants(e, shares)
+
+
+def test_cc76_personal_items_only_expense() -> None:
+    """CC-76: a bill that is nothing but dishes — food is 0, nobody ate, and NOTHING is rejected.
+
+    This is what pins the guard ORDER. The personal bound (guard 4) runs before the per-component
+    participant guards (guard 5), so the shared-food component is already 0 by the time
+    FOOD_REQUIRES_EATER is evaluated — and that guard fires only on ``food > 0``, so a
+    dishes-only bill is legitimately accepted with an empty eater set (as CC-40 does for alcohol).
+    """
+    e = ExpenseInput(
+        total_minor=2440,
+        is_food=True,
+        participations=(
+            P(1, False, False),  # owns the dish
+            P(2, False, False),  # present, consumed nothing, owns nothing -> 0
+        ),
+        alcohol_lines=(),
+        payments=(PaymentInput(payer_person_id=2, amount_minor=2440),),
+        personal_items=(PI(person_id=1, amount_minor=2440),),
+    )
+    shares = split_expense(e)  # must NOT raise FOOD_REQUIRES_EATER
+    assert shares == {1: 2440, 2: 0}
+    _assert_invariants(e, shares)
+
+
+def test_cc76b_alcohol_plus_personal_exactly_equal_total_is_accepted() -> None:
+    """CC-76 boundary: ``alcohol + personal == total`` is ALLOWED (shared food lands on 0).
+
+    The mirror of the CC-10 alcohol boundary, one layer up: only strictly EXCEEDING the bill is
+    PERSONAL_EXCEEDS_TOTAL.
+    """
+    e = ExpenseInput(
+        total_minor=5000,
+        is_food=True,
+        participations=(
+            P(1, False, True),
+            P(2, False, True),
+            P(3, False, False),  # dish owner
+        ),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=2000, qty=D("1")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=5000),),
+        personal_items=(PI(person_id=3, amount_minor=3000),),
+    )
+    shares = split_expense(e)  # must NOT raise
+    assert shares == {1: 1000, 2: 1000, 3: 3000}
+    _assert_invariants(e, shares)
+
+
+def test_cc77_personal_items_survive_non_food_category() -> None:
+    """CC-77 (D2): ``is_food=False`` skips the ALCOHOL path but must still honour dishes.
+
+    The alcohol line below resolves to 0 because the category cannot carry drinks (CC-39) — but
+    the dish is money on the bill and is charged in full to its owner. Silently dropping it would
+    make 500 minor units vanish from the returned dict, and no other guard would notice.
+    """
+    e = ExpenseInput(
+        total_minor=5000,
+        is_food=False,
+        participations=(
+            P(1, True, False),
+            P(2, True, False),
+            P(3, False, False),  # dish owner on a store bill
+        ),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=1000, qty=D("1")),
+        ),
+        payments=(PaymentInput(payer_person_id=2, amount_minor=5000),),
+        personal_items=(PI(person_id=3, amount_minor=500),),
+    )
+    shares = split_expense(e)
+    # alcohol 0 (non-food category); dish 500 honoured; shared food 4500/2 -> 2250 each.
+    assert shares == {1: 2250, 2: 2250, 3: 500}
+    _assert_invariants(e, shares)
+
+
+def test_cc78_dish_does_not_re_round_food() -> None:
+    """CC-78: the shared food rounds EXACTLY as it would without the dish (independent layers).
+
+    Food 1000 over three eaters is indivisible: the cent goes to the lowest-id EATER (id 10) —
+    and NOT to the dish owner (id 5), even though 5 is the lowest id on the bill. The same
+    expense with the dish removed produces byte-identical eater shares, which is what "the dish
+    never passes through apply_rounding" means operationally.
+    """
+    with_dish = ExpenseInput(
+        total_minor=1500,
+        is_food=True,
+        participations=(
+            P(5, False, False),  # dish owner: LOWEST id on the bill, but not an eater
+            P(10, True, False),
+            P(20, True, False),
+            P(30, True, False),
+        ),
+        alcohol_lines=(),
+        payments=(PaymentInput(payer_person_id=10, amount_minor=1500),),
+        personal_items=(PI(person_id=5, amount_minor=500),),
+    )
+    without_dish = ExpenseInput(
+        total_minor=1000,
+        is_food=True,
+        participations=with_dish.participations,
+        alcohol_lines=(),
+        payments=(PaymentInput(payer_person_id=10, amount_minor=1000),),
+    )
+    shares = split_expense(with_dish)
+    baseline = split_expense(without_dish)
+
+    assert shares == {5: 500, 10: 334, 20: 333, 30: 333}
+    assert baseline == {5: 0, 10: 334, 20: 333, 30: 333}
+    # The eaters' shares are untouched by the dish; the cent stayed on the lowest-id EATER.
+    assert {pid: shares[pid] for pid in (10, 20, 30)} == {
+        pid: baseline[pid] for pid in (10, 20, 30)
+    }
+    assert shares[10] - shares[20] == 1
+    _assert_invariants(with_dish, shares)
+    _assert_invariants(without_dish, baseline)

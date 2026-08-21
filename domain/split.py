@@ -1,12 +1,19 @@
-"""Expense split: the food / alcohol sub-split with INDEPENDENT component rounding.
+"""Expense split: the food / alcohol / personal sub-split with INDEPENDENT component rounding.
 
 ``split_expense`` resolves the alcohol component ONCE (aggregating every alcohol line BEFORE
-the single split — CC-15 / CC-47c), derives ``food = total - alcohol``, validates the
-arithmetic inputs (CORNER-CASES §1.7 — reject, don't absorb), then splits the two components
+the single split — CC-15 / CC-47c) and the personal component ONCE (Σ of the personal line
+items — Ф2), derives ``food = total - alcohol - personal``, validates the arithmetic inputs
+(CORNER-CASES §1.7 — reject, don't absorb), then splits the two SHARED components
 INDEPENDENTLY through the canonical ``apply_rounding`` allocator: food over the resolved
-EATER set, alcohol over the resolved DRINKER set. The two already-rounded shares are summed
+EATER set, alcohol over the resolved DRINKER set. The already-rounded shares are summed
 per individual — the per-person grand total is a plain integer sum and is NEVER re-rounded
 (the double-rounding trap; CC-43 / CC-48 / PITFALLS Pitfall 3).
+
+Personal line items are the third money layer and the one exception to "everything divides
+through the allocator": a dish is charged WHOLLY to its owner, so its amount is already exact
+and NEVER enters ``apply_rounding`` (CC-73..CC-78). Co-rounding a dish together with the
+shared-food component would re-open the very double-rounding trap the independent-component
+design closes.
 
 The IEEE-754 binary type is banned here (CC-47b — enforced by ``tests/domain/test_purity.py``):
 the by-volume product quantizes through ``resolve_volume_line_minor`` (ROUND_HALF_UP once),
@@ -37,6 +44,9 @@ from domain.errors import (
     NO_PARTICIPANTS,
     PAYMENT_AMOUNT_NOT_POSITIVE,
     PAYMENTS_SUM_MISMATCH,
+    PERSONAL_EXCEEDS_TOTAL,
+    PERSONAL_ITEM_NOT_POSITIVE,
+    PERSONAL_ITEM_UNKNOWN_PERSON,
     DomainValidationError,
 )
 from domain.money import apply_rounding, resolve_volume_line_minor
@@ -93,12 +103,78 @@ def _resolve_alcohol_component(e: ExpenseInput) -> int:
     return component
 
 
+def _resolve_personal_shares(e: ExpenseInput) -> dict[int, int]:
+    """Resolve ``person_id -> summed personal-item amount``, validating every item (Ф2).
+
+    Personal line items are the "own dish on a shared bill" layer: each amount is charged
+    WHOLLY to its owner and is EXACT — it never passes through ``apply_rounding`` (co-rounding
+    it with the shared-food component would reintroduce the CC-43 / CC-48 double-rounding
+    trap). Multiple items for one person SUM (the UI allows «Ещё блюдо» without limit), which
+    is plain integer addition and therefore also exact.
+
+    NOT gated on ``is_food`` (D2), unlike the alcohol path: a store/excursion bill with a
+    personal item is unusual but must never be silently dropped, because the dropped amount
+    would disappear from ``split_expense``'s output and break INV-1 with no exception.
+
+    Validation (reject, don't absorb):
+
+    * ``amount_minor <= 0`` -> ``PERSONAL_ITEM_NOT_POSITIVE``. A 0 row is meaningless; a
+      negative one is a hidden credit that would push the shared-food component ABOVE the
+      bill total, past every downstream bound (the CR-03 negative-alcohol-line shape).
+    * an owner with no ``ParticipationInput`` row -> ``PERSONAL_ITEM_UNKNOWN_PERSON``. This is
+      the load-bearing guard of the whole feature: ``split_expense`` builds its result dict by
+      iterating ``e.participations``, so an orphan item's money would simply not appear in the
+      output — INV-1 violated SILENTLY, no cent visibly missing anywhere. It is an explicit
+      ``raise`` and never an ``assert``, because ``python -O`` strips asserts and would
+      disable the check in an optimized deployment (the WR-01 precedent in orchestrators.py).
+
+    Args:
+        e: The expense whose personal line items to resolve.
+
+    Returns:
+        ``dict`` mapping each owning ``person_id`` to the summed integer minor-unit amount of
+        their dishes (``{}`` when the expense has no personal items).
+
+    Raises:
+        DomainValidationError: ``PERSONAL_ITEM_NOT_POSITIVE`` / ``PERSONAL_ITEM_UNKNOWN_PERSON``.
+    """
+    if not e.personal_items:
+        return {}
+    known_ids = {p.person_id for p in e.participations}
+    shares: dict[int, int] = {}
+    for item in e.personal_items:
+        if item.amount_minor <= 0:
+            raise DomainValidationError(
+                PERSONAL_ITEM_NOT_POSITIVE,
+                f"each personal item amount must be > 0 (got {item.amount_minor})",
+            )
+        if item.person_id not in known_ids:
+            raise DomainValidationError(
+                PERSONAL_ITEM_UNKNOWN_PERSON,
+                f"personal item owner {item.person_id} has no participation row on this "
+                f"expense (its amount would vanish from the split)",
+            )
+        shares[item.person_id] = shares.get(item.person_id, 0) + item.amount_minor
+    return shares
+
+
+def _resolve_personal_component(e: ExpenseInput) -> int:
+    """Resolve the integer personal component (Σ of every personal line item) — Ф2.
+
+    Mirrors ``_resolve_alcohol_component``'s arity and purity exactly, so ``orchestrators.py``
+    can re-resolve it the same way it re-resolves the alcohol side.
+    """
+    return sum(_resolve_personal_shares(e).values())
+
+
 def split_expense(e: ExpenseInput) -> dict[int, int]:
     """Split one expense into ``person_id -> integer minor-unit share`` summing exactly to total.
 
-    The shares satisfy INV-1 (``sum == e.total_minor``) and INV-2 (food + alcohol == total,
-    each component summing to itself exactly). Food is split over eaters and alcohol over
-    drinkers, rounded INDEPENDENTLY through ``apply_rounding`` and summed per individual.
+    The shares satisfy INV-1 (``sum == e.total_minor``) and INV-2
+    (``food + alcohol + personal == total``, each component summing to itself exactly). Shared
+    food is split over eaters and alcohol over drinkers, rounded INDEPENDENTLY through
+    ``apply_rounding``; personal items are added on top as EXACT amounts (never allocated —
+    INV-9), and the three layers are summed per individual.
 
     Validation (reject, don't absorb — CORNER-CASES §1.7), in order:
 
@@ -108,17 +184,30 @@ def split_expense(e: ExpenseInput) -> dict[int, int]:
        A zero total with an empty payment set is the accepted no-op (CC-55).
     3. resolve the alcohol component (once) and guard ``alcohol <= total`` else
        ALCOHOL_EXCEEDS_TOTAL (CC-11; equality allowed — CC-10).
-    4. per-component participant guards on the RESOLVED sets: positive food requires >=1 eater
+    4. resolve the personal component (once, validating each item —
+       PERSONAL_ITEM_NOT_POSITIVE / PERSONAL_ITEM_UNKNOWN_PERSON) and guard
+       ``alcohol + personal <= total`` else PERSONAL_EXCEEDS_TOTAL (equality allowed: a bill of
+       nothing but dishes and drinks leaves shared food at 0 — CC-76).
+    5. per-component participant guards on the RESOLVED sets: positive food requires >=1 eater
        else FOOD_REQUIRES_EATER (CC-72); positive alcohol requires >=1 drinker else
        ALCOHOL_REQUIRES_DRINKER (CC-09). A zero component over an empty set is fine
        (CC-40 / CC-55). A positive total with no participants at all -> NO_PARTICIPANTS (CC-34).
+
+    The order of 3 / 4 / 5 is load-bearing. Guard 3 keeps its historical alcohol-only code and
+    message; guard 4 is separate so a DISH-driven overflow reports a dish-accurate code instead
+    of blaming the alcohol lines. Guard 4 must precede guard 5: a personal-items-only expense
+    has ``food == 0``, so FOOD_REQUIRES_EATER (which fires only on ``food > 0``) correctly stays
+    silent — the owner pays for their own dish and nobody eats shared food (CC-76). Running
+    guard 4 AFTER guard 5 would instead let food go negative and trip NEGATIVE_TOTAL deep inside
+    ``apply_rounding`` with a message that names neither dishes nor drinks.
 
     Args:
         e: The expense to split (validated arithmetic input).
 
     Returns:
         ``dict`` mapping each participation row's ``person_id`` to its integer minor-unit share
-        (a person in neither the eater nor the drinker set gets 0 — CC-49b).
+        (a person in neither the eater nor the drinker set and owning no dish gets 0 — CC-49b;
+        a non-eating dish owner gets exactly their dish — CC-73).
 
     Raises:
         DomainValidationError: with a stable ``code`` for each rejection case above.
@@ -152,13 +241,26 @@ def split_expense(e: ExpenseInput) -> dict[int, int]:
             ALCOHOL_EXCEEDS_TOTAL,
             f"alcohol component ({alcohol_component}) cannot exceed bill total ({e.total_minor})",
         )
-    food_component = e.total_minor - alcohol_component
+
+    # 4. Resolve the personal line items ONCE (validating each) and bound the two non-shared
+    #    layers TOGETHER. Separate from guard 3 on purpose: an alcohol-only overflow keeps its
+    #    historical ALCOHOL_EXCEEDS_TOTAL, while a dish-driven one reports PERSONAL_EXCEEDS_TOTAL.
+    #    Equality is allowed (shared food 0 — the CC-10 boundary, one layer up).
+    personal_shares = _resolve_personal_shares(e)
+    personal_component = sum(personal_shares.values())
+    if alcohol_component + personal_component > e.total_minor:
+        raise DomainValidationError(
+            PERSONAL_EXCEEDS_TOTAL,
+            f"alcohol ({alcohol_component}) + personal items ({personal_component}) cannot "
+            f"exceed bill total ({e.total_minor})",
+        )
+    food_component = e.total_minor - alcohol_component - personal_component
 
     # Resolve the participation sets — guards key off these RESOLVED sets, never list length.
     eaters = {p.person_id for p in e.participations if p.ate}
     drinkers = {p.person_id for p in e.participations if p.drank}
 
-    # 4a. A positive total with NO participation rows at all is an undefined split (CC-34: the
+    # 5a. A positive total with NO participation rows at all is an undefined split (CC-34: the
     #     UI sent no participants). CC-72 (rows exist but all toggled off) is NOT this case — it
     #     falls through to the per-component guard, which keys on the RESOLVED eater set.
     if e.total_minor > 0 and not e.participations:
@@ -166,10 +268,10 @@ def split_expense(e: ExpenseInput) -> dict[int, int]:
             NO_PARTICIPANTS,
             "an expense with a positive total must have at least one participant",
         )
-    # 4b. Per-component guards: a POSITIVE component needs >=1 member of its RESOLVED set; a ZERO
-    #     component over an empty set is permitted (CC-40 food 0 / CC-55 total 0 / CC-49 alc 0).
-    #     Evaluated on the resolved sets, not list length, so CC-72 (all toggled off, food>0)
-    #     rejects with FOOD_REQUIRES_EATER (not NO_PARTICIPANTS).
+    # 5b. Per-component guards: a POSITIVE component needs >=1 member of its RESOLVED set; a ZERO
+    #     component over an empty set is permitted (CC-40 food 0 / CC-55 total 0 / CC-49 alc 0 /
+    #     CC-76 a dishes-only bill). Evaluated on the resolved sets, not list length, so CC-72
+    #     (all toggled off, food>0) rejects with FOOD_REQUIRES_EATER (not NO_PARTICIPANTS).
     if food_component > 0 and not eaters:
         raise DomainValidationError(
             FOOD_REQUIRES_EATER,
@@ -188,11 +290,18 @@ def split_expense(e: ExpenseInput) -> dict[int, int]:
     food_shares = apply_rounding(_equal_weights(food_component, eaters), food_component)
     alcohol_shares = apply_rounding(_equal_weights(alcohol_component, drinkers), alcohol_component)
 
-    # Sum the two already-rounded components per individual. EVERY participation row appears;
-    # a person in neither set sums two missing-keys -> 0 (CC-49b). The per-person grand total is
+    # Sum the three layers per individual: the two already-rounded shared components plus the
+    # EXACT personal amount (which never touched the allocator — INV-9). EVERY participation row
+    # appears; a person in neither set who owns no dish sums three missing keys -> 0 (CC-49b),
+    # while a non-eating dish owner gets exactly their dish (CC-73). The per-person grand total is
     # a plain int sum and is NEVER re-rounded (the double-rounding trap; CC-43 / CC-48).
+    #
+    # Every personal share IS reachable here: _resolve_personal_shares rejected any owner without
+    # a participation row, so no dish money can fall outside this comprehension (INV-1).
     return {
-        p.person_id: food_shares.get(p.person_id, 0) + alcohol_shares.get(p.person_id, 0)
+        p.person_id: food_shares.get(p.person_id, 0)
+        + alcohol_shares.get(p.person_id, 0)
+        + personal_shares.get(p.person_id, 0)
         for p in e.participations
     }
 

@@ -7,10 +7,16 @@ Two layers:
    in later waves stay terse.
 
 2. **Hypothesis ``@st.composite`` strategies** (``valid_equal_split``, ``valid_expense``,
-   ``valid_ledger``) generate the inputs the Wave-4 property tests will consume. They use
-   explicit stable integer ``person_id``s and never rely on input ordering (INV-6). Totals
-   are bounded (<= 10_000_000) and group sizes small (<= 60) so Hypothesis runs in seconds
-   (per the RESEARCH strategy sketch).
+   ``valid_expense_with_components``, ``valid_expense_with_personal_items``, ``valid_ledger``)
+   generate the inputs the Wave-4 property tests consume. They use explicit stable integer
+   ``person_id``s and never rely on input ordering (INV-6). Totals are bounded
+   (<= 10_000_000) and group sizes small (<= 60) so Hypothesis runs in seconds (per the
+   RESEARCH strategy sketch).
+
+   Since Ф2 the generated expenses MAY carry personal line items (own dish on a shared bill),
+   always valid by construction — positive, owned by a real participant, and bounded by
+   ``total - alcohol`` — so INV-4/INV-5/INV-7/INV-8 are folded over ledgers containing dishes
+   and prove the roll-up and netting need no change.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ from domain.types import (
     ParticipationInput,
     PayerOverlay,
     PaymentInput,
+    PersonalItemInput,
 )
 from hypothesis import strategies as st
 
@@ -69,6 +76,16 @@ def make_alcohol_line(
     )
 
 
+def make_personal_item(person_id: int, amount_minor: int) -> PersonalItemInput:
+    """One participant's own dish on a shared bill, charged wholly to them (Ф2).
+
+    The owner MUST also have a participation row on the same expense — an orphan item is
+    rejected with ``PERSONAL_ITEM_UNKNOWN_PERSON`` precisely because its money would otherwise
+    vanish from ``split_expense``'s participation-keyed output.
+    """
+    return PersonalItemInput(person_id=person_id, amount_minor=amount_minor)
+
+
 def make_expense(
     total_minor: int,
     *,
@@ -76,10 +93,12 @@ def make_expense(
     participations: tuple[ParticipationInput, ...] | None = None,
     alcohol_lines: tuple[AlcoholLineInput, ...] = (),
     payments: tuple[PaymentInput, ...] | None = None,
+    personal_items: tuple[PersonalItemInput, ...] = (),
 ) -> ExpenseInput:
     """A well-formed expense with sensible defaults.
 
-    Defaults: one eater (person 1) who pays the full total — a valid minimal expense.
+    Defaults: one eater (person 1) who pays the full total — a valid minimal expense, and NO
+    personal items (the pre-Ф2 shape, which must keep working unchanged).
     """
     if participations is None:
         participations = (make_participation(1),)
@@ -91,6 +110,7 @@ def make_expense(
         participations=participations,
         alcohol_lines=alcohol_lines,
         payments=payments,
+        personal_items=personal_items,
     )
 
 
@@ -118,14 +138,50 @@ def valid_equal_split(draw: st.DrawFn) -> tuple[int, list[int]]:
     return total, ids
 
 
-@st.composite
-def valid_expense(draw: st.DrawFn) -> ExpenseInput:
-    """A well-formed ``ExpenseInput`` whose payments sum to total.
+def _draw_personal_items(
+    draw: st.DrawFn,
+    ids: list[int],
+    *,
+    budget: int,
+    force: bool = False,
+) -> tuple[PersonalItemInput, ...]:
+    """Draw 0..3 (or 1..3 when ``force``) valid personal line items within ``budget`` (Ф2).
 
-    Eater/drinker sets are non-empty when their component is positive (so the per-component
-    participant guards pass). Money stays integer minor units; quantities are ``Decimal``.
+    Every drawn item is valid by construction — strictly positive, owned by a person who HAS a
+    participation row, and collectively ``<= budget`` (which the caller sets to
+    ``total - alcohol``) — so ``alcohol + personal <= total`` always holds and the generated
+    expense is accepted. Owners may repeat: multiple dishes for one person must SUM.
     """
-    total = draw(st.integers(min_value=0, max_value=MAX_TOTAL_MINOR))
+    if budget <= 0:
+        return ()
+    k = draw(st.integers(min_value=1 if force else 0, max_value=3))
+    items: list[PersonalItemInput] = []
+    remaining = budget
+    for _ in range(k):
+        if remaining <= 0:
+            break
+        amount = draw(st.integers(min_value=1, max_value=remaining))
+        owner = draw(st.sampled_from(ids))
+        items.append(PersonalItemInput(person_id=owner, amount_minor=amount))
+        remaining -= amount
+    return tuple(items)
+
+
+def _draw_expense_case(
+    draw: st.DrawFn, *, force_personal: bool = False
+) -> tuple[ExpenseInput, int, int, int]:
+    """Draw ``(expense, food, alcohol, personal)`` — an expense plus its three resolved layers.
+
+    The single generator behind ``valid_expense``, ``valid_expense_with_components`` and
+    ``valid_expense_with_personal_items``, so all three stay in lockstep. Payments sum to total
+    (INV-3); eater/drinker sets are non-empty when their component is positive (the
+    per-component participant guards pass); personal items are always valid (see
+    ``_draw_personal_items``). Money stays integer minor units; quantities are ``Decimal``.
+
+    ``force_personal=True`` guarantees at least one personal item (and therefore a positive
+    total), so a property about dishes cannot pass vacuously on a dish-free draw.
+    """
+    total = draw(st.integers(min_value=1 if force_personal else 0, max_value=MAX_TOTAL_MINOR))
     n = draw(st.integers(min_value=1, max_value=MAX_GROUP_SIZE))
     ids = draw(
         st.lists(
@@ -137,9 +193,17 @@ def valid_expense(draw: st.DrawFn) -> ExpenseInput:
     )
 
     is_food = draw(st.booleans())
-    # Resolve an integer alcohol component <= total (food = total - alcohol >= 0).
-    alcohol_component = draw(st.integers(min_value=0, max_value=total)) if is_food else 0
-    food_component = total - alcohol_component
+    # Resolve an integer alcohol component <= total, leaving a cent for the forced dish when
+    # one is required (food = total - alcohol - personal >= 0 either way).
+    alcohol_cap = total - 1 if force_personal else total
+    alcohol_component = draw(st.integers(min_value=0, max_value=alcohol_cap)) if is_food else 0
+
+    # Personal items are NOT gated on is_food (D2) — a store bill may carry a dish.
+    personal_items = _draw_personal_items(
+        draw, ids, budget=total - alcohol_component, force=force_personal
+    )
+    personal_component = sum(item.amount_minor for item in personal_items)
+    food_component = total - alcohol_component - personal_component
 
     # Per-individual booleans: ensure >=1 eater when food>0 and >=1 drinker when alcohol>0.
     ate_flags = draw(st.lists(st.booleans(), min_size=n, max_size=n))
@@ -174,13 +238,28 @@ def valid_expense(draw: st.DrawFn) -> ExpenseInput:
     else:
         payments = ()
 
-    return ExpenseInput(
+    expense = ExpenseInput(
         total_minor=total,
         is_food=is_food,
         participations=participations,
         alcohol_lines=alcohol_lines,
         payments=payments,
+        personal_items=personal_items,
     )
+    return expense, food_component, alcohol_component, personal_component
+
+
+@st.composite
+def valid_expense(draw: st.DrawFn) -> ExpenseInput:
+    """A well-formed ``ExpenseInput`` whose payments sum to total.
+
+    Eater/drinker sets are non-empty when their component is positive (so the per-component
+    participant guards pass), and the draw MAY carry personal line items (Ф2) — so every
+    property consuming this strategy (INV-1, INV-3..INV-8) is exercised with dishes in the
+    ledger without any of them needing a dish-specific strategy.
+    """
+    expense, _food, _alcohol, _personal = _draw_expense_case(draw)
+    return expense
 
 
 @st.composite
@@ -247,67 +326,28 @@ def valid_multipayer_expense(draw: st.DrawFn) -> ExpenseInput:
 @st.composite
 def valid_expense_with_components(
     draw: st.DrawFn,
-) -> tuple[ExpenseInput, int, int]:
-    """``(expense, food_component, alcohol_component)`` — the resolved integer split for INV-2.
+) -> tuple[ExpenseInput, int, int, int]:
+    """``(expense, food, alcohol, personal)`` — the resolved integer layers for INV-2 / INV-9.
 
-    Identical generation to ``valid_expense`` but also returns the two integer components the
-    expense resolves to, so the INV-2 property can assert ``food + alcohol == total`` and that
-    each component's per-person shares sum to that component exactly — without re-deriving the
-    alcohol resolution inside the test.
+    Identical generation to ``valid_expense`` but also returns the three integer components the
+    expense resolves to, so the INV-2 property can assert ``food + alcohol + personal == total``
+    and that each SHARED component's per-person shares sum to that component exactly — without
+    re-deriving the alcohol/personal resolution inside the test.
     """
-    total = draw(st.integers(min_value=0, max_value=MAX_TOTAL_MINOR))
-    n = draw(st.integers(min_value=1, max_value=MAX_GROUP_SIZE))
-    ids = draw(
-        st.lists(
-            st.integers(min_value=0, max_value=MAX_PERSON_ID),
-            min_size=n,
-            max_size=n,
-            unique=True,
-        )
-    )
+    return _draw_expense_case(draw)
 
-    is_food = draw(st.booleans())
-    alcohol_component = draw(st.integers(min_value=0, max_value=total)) if is_food else 0
-    food_component = total - alcohol_component
 
-    ate_flags = draw(st.lists(st.booleans(), min_size=n, max_size=n))
-    drank_flags = draw(st.lists(st.booleans(), min_size=n, max_size=n))
-    if food_component > 0 and not any(ate_flags):
-        ate_flags[0] = True
-    if alcohol_component > 0 and not any(drank_flags):
-        drank_flags[0] = True
+@st.composite
+def valid_expense_with_personal_items(
+    draw: st.DrawFn,
+) -> tuple[ExpenseInput, int, int, int]:
+    """Same 4-tuple as ``valid_expense_with_components``, but ALWAYS with >=1 personal item.
 
-    participations = tuple(
-        ParticipationInput(person_id=pid, ate=ate, drank=drank)
-        for pid, ate, drank in zip(ids, ate_flags, drank_flags, strict=True)
-    )
-
-    alcohol_lines: tuple[AlcoholLineInput, ...] = ()
-    if alcohol_component > 0:
-        alcohol_lines = (
-            AlcoholLineInput(
-                mode=AlcoholMode.BY_ITEM,
-                unit_price_minor=alcohol_component,
-                qty=Decimal(1),
-            ),
-        )
-
-    if total > 0:
-        payer_id = draw(st.sampled_from(ids))
-        payments: tuple[PaymentInput, ...] = (
-            PaymentInput(payer_person_id=payer_id, amount_minor=total),
-        )
-    else:
-        payments = ()
-
-    expense = ExpenseInput(
-        total_minor=total,
-        is_food=is_food,
-        participations=participations,
-        alcohol_lines=alcohol_lines,
-        payments=payments,
-    )
-    return expense, food_component, alcohol_component
+    ``valid_expense_with_components`` draws dishes only sometimes, so a dish property consuming
+    it would pass vacuously on most examples. This strategy guarantees the dish path is taken
+    (INV-9), including the ``is_food=False`` shape that must still honour dishes (D2).
+    """
+    return _draw_expense_case(draw, force_personal=True)
 
 
 @st.composite

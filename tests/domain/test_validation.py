@@ -11,6 +11,12 @@ The benign cluster pins exactly where guards do NOT fire:
   ``alcohol>0 requires a drinker`` guard keys off the RESOLVED component, not raw line inputs).
 * **CC-55** — a zero-total expense with participants and a 0 (or absent) payment is accepted
   as a valid no-op (the participant guard checks ``total > 0``, not ``>= 0``).
+
+Since Ф2 the file also covers the three personal-line-item guards
+(``PERSONAL_ITEM_NOT_POSITIVE`` / ``PERSONAL_ITEM_UNKNOWN_PERSON`` / ``PERSONAL_EXCEEDS_TOTAL``).
+The unknown-person one is the highest-value rejection in the engine: without it a dish owned by
+a non-participant would vanish from ``split_expense``'s participation-keyed output with NO
+exception raised, breaking INV-1 silently.
 """
 
 from __future__ import annotations
@@ -27,6 +33,9 @@ from domain.errors import (
     NO_PARTICIPANTS,
     PAYMENT_AMOUNT_NOT_POSITIVE,
     PAYMENTS_SUM_MISMATCH,
+    PERSONAL_EXCEEDS_TOTAL,
+    PERSONAL_ITEM_NOT_POSITIVE,
+    PERSONAL_ITEM_UNKNOWN_PERSON,
     DomainValidationError,
 )
 from domain.split import split_expense
@@ -36,6 +45,7 @@ from domain.types import (
     ExpenseInput,
     ParticipationInput,
     PaymentInput,
+    PersonalItemInput,
 )
 
 D = Decimal
@@ -418,3 +428,238 @@ def test_cc55_zero_total_with_explicit_zero_payment_rejected_as_non_positive() -
     with pytest.raises(DomainValidationError) as exc:
         split_expense(e)
     assert exc.value.code == PAYMENT_AMOUNT_NOT_POSITIVE
+
+
+# --------------------------------------------------------------------------- #
+# Ф2 personal line items — the three new guards (CC-73..CC-78)
+# --------------------------------------------------------------------------- #
+
+PI = PersonalItemInput  # PI(person_id, amount_minor)
+
+
+@pytest.mark.parametrize("amount", [0, -1, -2440])
+def test_personal_item_not_positive_rejected(amount: int) -> None:
+    """A dish amount that is not strictly positive -> PERSONAL_ITEM_NOT_POSITIVE.
+
+    0 is a meaningless row; a NEGATIVE dish is the dangerous one — it would push the shared-food
+    component ABOVE the bill total (``food = total - alcohol - (-x)``) and hand the eaters a
+    share of money nobody spent, the same shape CR-03 rejects for alcohol lines.
+    """
+    e = ExpenseInput(
+        total_minor=10000,
+        is_food=True,
+        participations=(P(1, True, False), P(2, True, False)),
+        alcohol_lines=(),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=10000),),
+        personal_items=(PI(person_id=2, amount_minor=amount),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == PERSONAL_ITEM_NOT_POSITIVE
+
+
+def test_personal_item_unknown_person_rejected() -> None:
+    """A dish owned by someone with NO participation row -> PERSONAL_ITEM_UNKNOWN_PERSON.
+
+    THE most important guard in the personal-item feature. ``split_expense`` builds its result
+    dict by iterating ``e.participations``, so an orphan dish would never be written into the
+    output: the 2440 would simply not exist, ``sum(shares)`` would come out 2440 short of the
+    total, and NO exception would be raised anywhere — INV-1 broken silently, with the money
+    unaccounted for on a real restaurant bill.
+
+    The test asserts BOTH halves: the rejection, and that the same numbers reconcile perfectly the
+    moment the owner has a participation row (so the guard is rejecting a genuinely broken input,
+    not merely being conservative).
+    """
+    orphan = ExpenseInput(
+        total_minor=18640,
+        is_food=True,
+        participations=(
+            P(1, True, False),
+            P(2, True, False),
+            P(3, True, False),
+            P(4, True, False),
+            P(5, True, False),
+        ),  # id 6 is NOT here
+        alcohol_lines=(),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=18640),),
+        personal_items=(PI(person_id=6, amount_minor=2440),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(orphan)
+    assert exc.value.code == PERSONAL_ITEM_UNKNOWN_PERSON
+
+    repaired = ExpenseInput(
+        total_minor=orphan.total_minor,
+        is_food=True,
+        participations=(*orphan.participations, P(6, False, False)),
+        alcohol_lines=(),
+        payments=orphan.payments,
+        personal_items=orphan.personal_items,
+    )
+    shares = split_expense(repaired)
+    assert shares[6] == 2440
+    assert sum(shares.values()) == 18640  # INV-1: nothing vanished
+
+
+def test_personal_item_with_no_participations_at_all_rejected_as_unknown_person() -> None:
+    """Guard order: a dish on an expense with zero participation rows is the orphan case.
+
+    Guard 4 (personal) runs before guard 5a (NO_PARTICIPANTS), so this reports the dish-accurate
+    PERSONAL_ITEM_UNKNOWN_PERSON rather than CC-34's NO_PARTICIPANTS. Both are 400s; the dish
+    code names the actual defect (the item points at nobody).
+    """
+    e = ExpenseInput(
+        total_minor=2440,
+        is_food=True,
+        participations=(),
+        alcohol_lines=(),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=2440),),
+        personal_items=(PI(person_id=1, amount_minor=2440),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == PERSONAL_ITEM_UNKNOWN_PERSON
+
+
+def test_personal_exceeds_total_rejected() -> None:
+    """``alcohol + personal > total`` -> PERSONAL_EXCEEDS_TOTAL (shared food would go negative)."""
+    e = ExpenseInput(
+        total_minor=5000,
+        is_food=True,
+        participations=(P(1, True, True), P(2, False, False)),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=2000, qty=D("1")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=5000),),
+        personal_items=(PI(person_id=2, amount_minor=3001),),  # 2000 + 3001 > 5000
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == PERSONAL_EXCEEDS_TOTAL
+
+
+def test_personal_alone_exceeding_total_rejected() -> None:
+    """Dishes alone above the bill (no alcohol at all) are still PERSONAL_EXCEEDS_TOTAL."""
+    e = ExpenseInput(
+        total_minor=5000,
+        is_food=True,
+        participations=(P(1, True, False), P(2, False, False)),
+        alcohol_lines=(),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=5000),),
+        personal_items=(PI(person_id=2, amount_minor=5001),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == PERSONAL_EXCEEDS_TOTAL
+
+
+def test_personal_boundary_total_plus_one_is_the_first_rejected_value() -> None:
+    """Boundary pair: ``alcohol + personal == total`` passes, ``+ 1`` is the first rejection.
+
+    Mirrors the CC-10 / CC-11 alcohol boundary exactly, one layer up.
+    """
+    accepted = ExpenseInput(
+        total_minor=5000,
+        is_food=True,
+        participations=(P(1, False, True), P(2, False, False)),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=2000, qty=D("1")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=5000),),
+        personal_items=(PI(person_id=2, amount_minor=3000),),
+    )
+    assert split_expense(accepted) == {1: 2000, 2: 3000}  # food 0 over an empty eater set
+
+    rejected = ExpenseInput(
+        total_minor=accepted.total_minor,
+        is_food=True,
+        participations=accepted.participations,
+        alcohol_lines=accepted.alcohol_lines,
+        payments=accepted.payments,
+        personal_items=(PI(person_id=2, amount_minor=3001),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(rejected)
+    assert exc.value.code == PERSONAL_EXCEEDS_TOTAL
+
+
+def test_alcohol_alone_exceeding_total_still_reports_the_alcohol_code() -> None:
+    """An alcohol-only overflow keeps ALCOHOL_EXCEEDS_TOTAL even with dishes on the bill.
+
+    The two bounds are deliberately separate guards: whichever layer actually blows the bill is
+    the one named. Here alcohol (6000) alone already exceeds the 4000 total, so the dish present
+    on the expense must not steal the blame.
+    """
+    e = ExpenseInput(
+        total_minor=4000,
+        is_food=True,
+        participations=(P(1, True, True), P(2, False, False)),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=6000, qty=D("1")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=4000),),
+        personal_items=(PI(person_id=2, amount_minor=100),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == ALCOHOL_EXCEEDS_TOTAL
+
+
+def test_personal_items_are_validated_even_on_a_non_food_category() -> None:
+    """D2: the dish guards run for ``is_food=False`` too — dishes are never skipped, only checked.
+
+    The alcohol path short-circuits on ``is_food``; the personal path must not, or a malformed
+    dish on a store bill would sail through into the ledger.
+    """
+    e = ExpenseInput(
+        total_minor=5000,
+        is_food=False,
+        participations=(P(1, True, False),),
+        alcohol_lines=(),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=5000),),
+        personal_items=(PI(person_id=99, amount_minor=500),),  # 99 has no participation row
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == PERSONAL_ITEM_UNKNOWN_PERSON
+
+
+def test_zero_total_with_a_dish_is_rejected_not_absorbed() -> None:
+    """CC-55 meets Ф2: a 0.00 bill carrying a dish is PERSONAL_EXCEEDS_TOTAL, not a silent no-op.
+
+    The comped-bill no-op (CC-55) stays a no-op only while there is genuinely no money on it.
+    """
+    e = ExpenseInput(
+        total_minor=0,
+        is_food=True,
+        participations=(P(1, False, False),),
+        alcohol_lines=(),
+        payments=(),
+        personal_items=(PI(person_id=1, amount_minor=1),),
+    )
+    with pytest.raises(DomainValidationError) as exc:
+        split_expense(e)
+    assert exc.value.code == PERSONAL_EXCEEDS_TOTAL
+
+
+def test_no_personal_items_is_the_unchanged_pre_phase2_path() -> None:
+    """Regression: an expense without personal items behaves EXACTLY as before Ф2.
+
+    ``personal_items`` defaults to an empty tuple, the resolver returns ``{}`` without touching
+    the participation set, and the shared food is still ``total - alcohol``.
+    """
+    e = ExpenseInput(
+        total_minor=9000,
+        is_food=True,
+        participations=(P(1, True, True), P(2, True, False), P(3, True, False)),
+        alcohol_lines=(
+            AlcoholLineInput(mode=AlcoholMode.BY_ITEM, unit_price_minor=3000, qty=D("1")),
+        ),
+        payments=(PaymentInput(payer_person_id=1, amount_minor=9000),),
+    )
+    assert e.personal_items == ()
+    shares = split_expense(e)
+    # food 6000/3 -> 2000 each; alcohol 3000 to the single drinker.
+    assert shares == {1: 5000, 2: 2000, 3: 2000}
+    assert sum(shares.values()) == 9000

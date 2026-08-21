@@ -5,9 +5,13 @@ These are the Wave-0 behavior assertions for domain/types.py and domain/errors.p
 immutability (frozen), hashability (tuple collections), PayerOverlay.resolve defaulting
 to self, the AlcoholMode enum, and DomainValidationError carrying a stable .code with
 all seven guard-code constants present.
+
+Ф2 extends the same contract to ``PersonalItemInput`` (frozen, hashable, deliberately
+title-less — D1), ``ExpenseBreakdown.personal_component``, and the three personal-line-item
+guard codes, including their presence in the ``domain`` package's public ``__all__`` seam.
 """
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, fields
 from decimal import Decimal
 
 import pytest
@@ -20,16 +24,21 @@ from domain.errors import (
     OVERLAY_DUPLICATE_PERSON,
     PAYMENT_AMOUNT_NOT_POSITIVE,
     PAYMENTS_SUM_MISMATCH,
+    PERSONAL_EXCEEDS_TOTAL,
+    PERSONAL_ITEM_NOT_POSITIVE,
+    PERSONAL_ITEM_UNKNOWN_PERSON,
     DomainValidationError,
 )
 from domain.types import (
     AlcoholLineInput,
     AlcoholMode,
     Edge,
+    ExpenseBreakdown,
     ExpenseInput,
     ParticipationInput,
     PayerOverlay,
     PaymentInput,
+    PersonalItemInput,
 )
 
 from domain import errors as errmod
@@ -166,3 +175,116 @@ class TestDomainValidationError:
         from domain import DomainValidationError as ReexportedError
 
         assert ReexportedError is errmod.DomainValidationError
+
+
+# --------------------------------------------------------------------------- #
+# Ф2 — PersonalItemInput and the three personal-line-item guard codes
+# --------------------------------------------------------------------------- #
+
+
+class TestPersonalItemInput:
+    def test_is_frozen(self) -> None:
+        item = PersonalItemInput(person_id=6, amount_minor=2440)
+        with pytest.raises(FrozenInstanceError):
+            item.amount_minor = 1  # type: ignore[misc]
+
+    def test_is_hashable(self) -> None:
+        # No collection field and no title (D1) -> the DTO stays hashable and purely arithmetic.
+        assert isinstance(hash(PersonalItemInput(person_id=6, amount_minor=2440)), int)
+
+    def test_carries_no_title_field(self) -> None:
+        # D1: a dish title is display-only, lives on the ORM row / serializer, and must NEVER
+        # enter the money path — so it is deliberately absent from the engine DTO.
+        assert [f.name for f in fields(PersonalItemInput)] == ["person_id", "amount_minor"]
+
+    def test_expense_input_with_personal_items_is_frozen_and_hashable(self) -> None:
+        expense = ExpenseInput(
+            total_minor=2440,
+            is_food=True,
+            participations=(ParticipationInput(person_id=6, ate=False, drank=False),),
+            alcohol_lines=(),
+            payments=(PaymentInput(payer_person_id=6, amount_minor=2440),),
+            personal_items=(PersonalItemInput(person_id=6, amount_minor=2440),),
+        )
+        assert isinstance(hash(expense), int)  # tuple collection, not list
+        with pytest.raises(FrozenInstanceError):
+            expense.personal_items = ()  # type: ignore[misc]
+
+    def test_personal_items_defaults_to_empty_tuple(self) -> None:
+        # The trailing default is what keeps every pre-Ф2 construction site valid.
+        assert _make_expense().personal_items == ()
+
+
+class TestExpenseBreakdownPersonalComponent:
+    def test_personal_component_defaults_to_zero(self) -> None:
+        breakdown = ExpenseBreakdown(
+            per_individual=(),
+            per_payer_charge=(),
+            per_payer_balance=(),
+        )
+        assert breakdown.personal_component == 0
+
+    def test_personal_component_is_frozen(self) -> None:
+        breakdown = ExpenseBreakdown(
+            per_individual=(),
+            per_payer_charge=(),
+            per_payer_balance=(),
+            personal_component=2440,
+        )
+        with pytest.raises(FrozenInstanceError):
+            breakdown.personal_component = 0  # type: ignore[misc]
+
+
+class TestPersonalItemGuardCodes:
+    @pytest.mark.parametrize(
+        "code",
+        [
+            PERSONAL_ITEM_NOT_POSITIVE,
+            PERSONAL_ITEM_UNKNOWN_PERSON,
+            PERSONAL_EXCEEDS_TOTAL,
+        ],
+    )
+    def test_new_guard_codes_are_defined_strings(self, code: str) -> None:
+        assert isinstance(code, str)
+        assert code != ""
+
+    def test_new_guard_codes_are_distinct_from_every_existing_code(self) -> None:
+        existing = {
+            NEGATIVE_TOTAL,
+            ALCOHOL_REQUIRES_DRINKER,
+            ALCOHOL_EXCEEDS_TOTAL,
+            PAYMENTS_SUM_MISMATCH,
+            PAYMENT_AMOUNT_NOT_POSITIVE,
+            NO_PARTICIPANTS,
+            FOOD_REQUIRES_EATER,
+            OVERLAY_DUPLICATE_PERSON,
+        }
+        new = {
+            PERSONAL_ITEM_NOT_POSITIVE,
+            PERSONAL_ITEM_UNKNOWN_PERSON,
+            PERSONAL_EXCEEDS_TOTAL,
+        }
+        assert len(new) == 3
+        assert not (existing & new)
+
+    def test_codes_are_reexported_from_the_public_seam(self) -> None:
+        # domain/__init__.py is the seam the service layer imports; a code the service cannot
+        # import is a code it cannot map to an HTTP 400.
+        import domain
+
+        for name in (
+            "PersonalItemInput",
+            "PERSONAL_ITEM_NOT_POSITIVE",
+            "PERSONAL_ITEM_UNKNOWN_PERSON",
+            "PERSONAL_EXCEEDS_TOTAL",
+        ):
+            assert name in domain.__all__
+            assert getattr(domain, name) is not None
+
+    def test_every_all_entry_actually_resolves(self) -> None:
+        # A name listed in __all__ but not importable would break `from domain import *` and,
+        # more practically, lie about the public surface.
+        import domain
+
+        for name in domain.__all__:
+            assert hasattr(domain, name), name
