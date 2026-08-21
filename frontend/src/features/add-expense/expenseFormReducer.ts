@@ -594,8 +594,14 @@ export function initialFormState(seed: FormSeed): ExpenseFormState {
  * `toPayload(commitTotalEdit(state), tripId)` — without waiting a render for a dispatch to land.
  */
 export function commitTotalEdit(state: ExpenseFormState): ExpenseFormState {
+  // AN EMPTY FIELD IS AN EDIT IN FLIGHT; A TYPED ZERO IS A DECISION. Committing a half-typed total
+  // is the whole bug this seam exists to avoid, so a blank field reconciles nothing. But «0.00» is
+  // not blank — somebody typed it — and a €0.00 bill cannot carry a €54.00 alcohol component, so it
+  // bounds like any other total (headroom 0 zeroes every claim) and says so in the report. The old
+  // `totalMinor <= 0` guard could not tell the two apart and let a comped bill POST an alcohol line
+  // the engine rejects with ALCOHOL_EXCEEDS_TOTAL.
+  if (state.total.trim() === "") return state;
   const totalMinor = totalMinorOf(state);
-  if (totalMinor <= 0) return state;
 
   const alcoholBefore = alcoholMinorOf(state);
   const dishesBefore = state.personalItems.map((i) => toMinorUnits(i.amount, state.minorUnits));

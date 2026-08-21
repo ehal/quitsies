@@ -782,7 +782,15 @@ export function PaymentCounter({
 // IT NAMES THE THING AND THE NEW VALUE, AND NEVER THE OLD ONE. `fromMinor` is deliberately not
 // rendered: it can be NEGATIVE (a pasted «-50.00» that `asClaim` reads as a 0 claim), and <Money>
 // shows magnitude — «было €50.00 → теперь €0.00» would be a lie in exactly the case where the user
-// most needs the truth. What moved and what it is now is the whole message.
+// most needs the truth. What moved and what the form set it to is the whole message.
+//
+// IT DOES NOT CLAIM THE PRESENT. The item reads «Алкоголь → €40.00», not «Алкоголь — теперь €40.00»,
+// because nothing invalidates the report when the user afterwards overwrites the very field it named:
+// the notice would go on asserting a current value that is no longer current, and a surface that lies
+// about a money field is the one thing this form exists to prevent. Under the past-tense head («эти
+// суммы пересчитаны») the arrow reads as what the form DID, which stays true however the user edits
+// afterwards — and «→» carries no tense and no gender, so it fits «Алкоголь», «Отдельно: Юля» and a
+// payer's name alike.
 
 /**
  * The reducer's `ReconcileReport`, structurally — same three fields, read-only. Declared here
@@ -887,7 +895,7 @@ export function ReconcileNotice({
             <ul className={styles.noticeList}>
               {entries.map((entry) => (
                 <li className={styles.noticeItem} key={entry.key}>
-                  {entry.label} — теперь{" "}
+                  {entry.label} →{" "}
                   <Money
                     value={formatMinorUnits(entry.toMinor, minorUnits)}
                     currency={currency}

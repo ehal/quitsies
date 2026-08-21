@@ -789,7 +789,7 @@ describe("ReconcileNotice — naming what the form moved by itself", () => {
 
   it("names the person whose number moved and the value it now holds", () => {
     renderNotice(TOTAL_MOVED_TOLYA);
-    expect(screen.getByRole("status")).toHaveTextContent("Толя — теперь €50.00");
+    expect(screen.getByRole("status")).toHaveTextContent("Толя → €50.00");
   });
 
   it("reads the co-payer index against payers.rows — never against the roster", () => {
@@ -811,9 +811,9 @@ describe("ReconcileNotice — naming what the form moved by itself", () => {
       coPayers: [],
     });
     const notice = screen.getByRole("status");
-    expect(notice).toHaveTextContent("Алкоголь — теперь €5.60");
+    expect(notice).toHaveTextContent("Алкоголь → €5.60");
     // The dish row's title is empty, so the row shows the placeholder built from its owner.
-    expect(notice).toHaveTextContent("Отдельно: Юля — теперь €0.00");
+    expect(notice).toHaveTextContent("Отдельно: Юля → €0.00");
 
     rerender(
       <ReconcileNotice
@@ -830,7 +830,7 @@ describe("ReconcileNotice — naming what the form moved by itself", () => {
         onDismiss={() => {}}
       />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("Мидии — теперь €12.00");
+    expect(screen.getByRole("status")).toHaveTextContent("Мидии → €12.00");
   });
 
   it("never shows the value that used to be in the field", () => {
@@ -892,7 +892,7 @@ describe("ReconcileNotice — naming what the form moved by itself", () => {
       />,
     );
     expect(screen.getByRole("status")).toBe(region);
-    expect(region).toHaveTextContent("Толя — теперь €50.00");
+    expect(region).toHaveTextContent("Толя → €50.00");
   });
 
   it("costs no layout while it is empty (.formBody stacks with `* + *` margins)", () => {
@@ -915,7 +915,7 @@ describe("ReconcileNotice — naming what the form moved by itself", () => {
   it("respects the trip's minor units — a 0-decimal currency renders no fraction", () => {
     renderNotice(TOTAL_MOVED_TOLYA, { currency: "JPY", minorUnits: 0 });
     const notice = screen.getByRole("status");
-    expect(notice).toHaveTextContent("Толя — теперь ¥5 000");
+    expect(notice).toHaveTextContent("Толя → ¥5 000");
     expect(notice.textContent).not.toContain("50.00");
   });
 });

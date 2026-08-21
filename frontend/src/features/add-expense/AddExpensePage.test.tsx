@@ -630,7 +630,7 @@ describe("AddExpensePage — a corrected total, and the notice that names what i
     const notice = reconcileNotice();
     expect(notice).not.toBeNull();
     expect(notice).toHaveTextContent("Сумма чека изменилась — эти суммы пересчитаны:");
-    expect(notice).toHaveTextContent("Толя — теперь €50.00");
+    expect(notice).toHaveTextContent("Толя → €50.00");
     // It is a NOTICE, not an error: `role="status"`, announced politely, never `role="alert"`.
     expect(notice).toHaveAttribute("aria-live", "polite");
   });
@@ -656,7 +656,7 @@ describe("AddExpensePage — a corrected total, and the notice that names what i
     expect((screen.getByLabelText("Сумма алкоголя из счёта") as HTMLInputElement).value).toBe(
       "30.00",
     );
-    expect(reconcileNotice()).toHaveTextContent("Алкоголь — теперь €30.00");
+    expect(reconcileNotice()).toHaveTextContent("Алкоголь → €30.00");
   });
 
   it("«Понятно» clears the notice — and does NOT put the money back", async () => {

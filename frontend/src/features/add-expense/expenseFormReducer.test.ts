@@ -32,6 +32,7 @@ import {
   includedMembers,
   initialFormState,
   payerAmountFor,
+  commitTotalEdit,
   payerAmounts,
   payerBalanceInputFor,
   sectionForStep,
@@ -950,6 +951,29 @@ describe("retyping the total does not destroy money already entered", () => {
       { type: "setPayerAmount", index: 1, amount: "86.40" },
     );
   }
+
+  it("tells a BLANK field apart from a typed «0.00» — the first is in flight, the second is a decision", () => {
+    // The blocker fix hangs on «a keystroke is not a decision», and a half-cleared field is exactly
+    // that. But «0.00» is not half-cleared: somebody typed a zero-euro bill, and a €0.00 bill cannot
+    // carry a €54.00 alcohol line. Before this, ONE guard (`totalMinor <= 0`) covered both, so the
+    // comped bill sailed past the bound and POSTed a payload the engine refuses with
+    // ALCOHOL_EXCEEDS_TOTAL — a loud 400 rather than silent corruption, but a hole all the same.
+    const blank = commitTotalEdit(run(filledIn(), { type: "setTotal", total: "" }));
+    expect(blank.alcoholTotal).toBe("54.00");
+    expect(blank.personalItems[0].amount).toBe("24.40");
+    expect(blank.payers.rows[1].amount).toBe("86.40");
+
+    const zero = commitTotalEdit(run(filledIn(), { type: "setTotal", total: "0.00" }));
+    expect(zero.alcoholTotal).toBe("0.00");
+    expect(zero.personalItems[0].amount).toBe("0.00");
+    expect(zero.payers.rows[1].amount).toBe("0.00");
+    // and it SAYS so, rather than emptying the fields behind the user's back
+    expect(zero.adjustments.source).toBe("total");
+    expect(zero.adjustments.components).toEqual([
+      { kind: "alcohol", index: null, fromMinor: 5400, toMinor: 0 },
+      { kind: "dish", index: 0, fromMinor: 2440, toMinor: 0 },
+    ]);
+  });
 
   /** The same bill as an EDIT: hydrated from what was recorded, not typed in this session. */
   function recorded(): ExpenseFormState {
