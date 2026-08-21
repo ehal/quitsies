@@ -116,6 +116,13 @@ describe("domainCodeToStep — add-expense survey step mapping", () => {
     ["PAYMENTS_SUM_MISMATCH", "G"],
     ["PAYMENT_AMOUNT_NOT_POSITIVE", "G"],
     ["AMBIGUOUS_MULTI_PAYER_NETTING", "G"],
+    // Ф2 «Отдельные блюда». Unmapped, these three fell through to the generic banner carrying the
+    // engine's raw English detail («personal item owner 6 has no participation row…») with no
+    // scroll to the row that caused it. All three are about a dish row, so all three come back to
+    // the dish section — named, not lettered, because the letters shift when it appears.
+    ["PERSONAL_ITEM_NOT_POSITIVE", "DISH"],
+    ["PERSONAL_ITEM_UNKNOWN_PERSON", "DISH"],
+    ["PERSONAL_EXCEEDS_TOTAL", "DISH"],
   ] as const)("%s → step %s", (code, step) => {
     expect(domainCodeToStep(code)).toBe(step);
   });

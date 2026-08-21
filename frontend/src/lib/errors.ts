@@ -72,20 +72,40 @@ export function isLoginCredentialsError(e: unknown, url?: string): boolean {
   return err.response?.status === 400 && requestUrl.includes(LOGIN_URL_FRAGMENT);
 }
 
-/** The visible add-expense survey steps a domain rejection can route focus back to. */
-export type SurveyStep = "A" | "B" | "E" | "F" | "G";
+/**
+ * The visible add-expense survey sections a domain rejection can route focus back to.
+ *
+ * The letters are the survey's own `data-step` anchors. "DISH" — «Отдельные блюда», the Ф2 personal
+ * line items — deliberately is NOT a letter: the letters are POSITIONAL, the dish section lands
+ * between «Ели» and «Алкоголь», and every letter from there down shifts when it appears. Naming it
+ * after a position would have pointed the three dish codes below at the alcohol gate until the
+ * survey is renumbered — a wrong scroll is worse than none. The name says what the section IS, so
+ * it survives the renumber.
+ */
+export type SurveyStep = "A" | "B" | "E" | "F" | "G" | "DISH";
 
 /**
  * Map a domain rejection `code` (domain/errors.py) to the add-expense survey step that should
  * re-take focus, so the user fixes the offending input in place:
- *   A — total            (NEGATIVE_TOTAL)
- *   B — participants     (NO_PARTICIPANTS, FOOD_REQUIRES_EATER — who participated / ate)
- *   E — alcohol present  (ALCOHOL_EXCEEDS_TOTAL — alcohol vs total)
- *   F — drinkers/lines   (ALCOHOL_REQUIRES_DRINKER, ALCOHOL_LINE_INVALID)
- *   G — payers           (PAYMENTS_SUM_MISMATCH, PAYMENT_AMOUNT_NOT_POSITIVE,
- *                         AMBIGUOUS_MULTI_PAYER_NETTING — return to the payer step, NEVER
- *                         auto-decompose an ambiguous multi-payer split)
+ *   A    — total            (NEGATIVE_TOTAL)
+ *   B    — participants     (NO_PARTICIPANTS, FOOD_REQUIRES_EATER — who participated / ate)
+ *   E    — alcohol present  (ALCOHOL_EXCEEDS_TOTAL — alcohol vs total)
+ *   F    — drinkers/lines   (ALCOHOL_REQUIRES_DRINKER, ALCOHOL_LINE_INVALID)
+ *   G    — payers           (PAYMENTS_SUM_MISMATCH, PAYMENT_AMOUNT_NOT_POSITIVE,
+ *                            AMBIGUOUS_MULTI_PAYER_NETTING — return to the payer step, NEVER
+ *                            auto-decompose an ambiguous multi-payer split)
+ *   DISH — «Отдельные блюда» (PERSONAL_ITEM_NOT_POSITIVE, PERSONAL_ITEM_UNKNOWN_PERSON,
+ *                            PERSONAL_EXCEEDS_TOTAL)
  * An unknown/unmapped code → undefined (no step jump; show a generic banner).
+ *
+ * THE THREE DISH CODES ARE HERE BECAUSE UNMAPPED IS NOT NEUTRAL. Ф2 gave the engine three new
+ * rejections, and without a row each they fell through to the generic banner carrying the engine's
+ * raw English `detail` — a Russian-speaking user reading «personal item owner 6 has no
+ * participation row on this expense (its amount would vanish from the split)», with no scroll to
+ * the row that caused it. All three are ABOUT A DISH ROW, whichever guard caught them
+ * (`domain/split.py` resolve_personal_shares / the alcohol+personal ≤ total bound), so all three
+ * come back to the dish section. Their Russian wording lives with the rest of the survey copy in
+ * AddExpensePage's `stepMessageFor`; this file maps codes to sections and holds no copy.
  */
 const DOMAIN_CODE_TO_STEP: Record<string, SurveyStep> = {
   NEGATIVE_TOTAL: "A",
@@ -97,6 +117,9 @@ const DOMAIN_CODE_TO_STEP: Record<string, SurveyStep> = {
   PAYMENTS_SUM_MISMATCH: "G",
   PAYMENT_AMOUNT_NOT_POSITIVE: "G",
   AMBIGUOUS_MULTI_PAYER_NETTING: "G",
+  PERSONAL_ITEM_NOT_POSITIVE: "DISH",
+  PERSONAL_ITEM_UNKNOWN_PERSON: "DISH",
+  PERSONAL_EXCEEDS_TOTAL: "DISH",
 };
 
 export function domainCodeToStep(code: string): SurveyStep | undefined {

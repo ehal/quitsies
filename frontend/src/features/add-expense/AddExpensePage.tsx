@@ -473,16 +473,21 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
     if (liveTally.status !== "exact") {
       setStepError({
         step: "G",
-        message:
-          "Сумма плательщиков не сходится с итогом. Поправьте суммы — введённое сохранено.",
+        // `reconcilable` is false only when a row is not a usable amount (a typed/pasted minus).
+        // Such a bill can still ADD UP once the row is floored, so «не сходится» would be the wrong
+        // thing to say about it — the row itself is the problem, and that is the copy below.
+        message: liveTally.reconcilable
+          ? "Сумма плательщиков не сходится с итогом. Поправьте суммы — введённое сохранено."
+          : "Проверьте суммы плательщиков: число без минуса и без лишних знаков после запятой.",
       });
       safeScrollToStep("G");
       return;
     }
 
-    // FE-ADD-EXPENSE-2: the tally TRUNCATES fractions and honors a sign, so an over-precise
-    // ("2.001") or negative payer amount can pass the exact check yet 400 server-side. Validate the
-    // free-typed money strings CLIENT-SIDE so the problem is a calm step error, not a raw DRF 400.
+    // FE-ADD-EXPENSE-2: the tally TRUNCATES fractions, so an over-precise ("2.001") payer amount
+    // still passes the exact check above yet 400s server-side. (A NEGATIVE one no longer reaches
+    // here at all: the tally reports "invalid", and the branch above says so precisely.) Validate
+    // the free-typed money strings CLIENT-SIDE so the problem is a calm step error, not a raw 400.
     if (state.payers.some((p) => !isValidMoney(p.amount, minorUnits))) {
       setStepError({
         step: "G",
@@ -1010,6 +1015,15 @@ function stepMessageFor(code: string): string {
       return "В счёте есть алкоголь — отметьте хотя бы одного, кто пил.";
     case "ALCOHOL_EXCEEDS_TOTAL":
       return "Алкоголь не может быть дороже всего счёта.";
+    // Ф2 «Отдельные блюда» — the three personal-line-item rejections. Without these the engine's
+    // English detail was the only thing on screen («personal item owner 6 has no participation
+    // row…»); they route to the dish section via domainCodeToStep.
+    case "PERSONAL_ITEM_NOT_POSITIVE":
+      return "У отдельного блюда цена должна быть больше нуля.";
+    case "PERSONAL_ITEM_UNKNOWN_PERSON":
+      return "Блюдо записано на того, кто не участвует в этом расходе — отметьте его или уберите блюдо.";
+    case "PERSONAL_EXCEEDS_TOTAL":
+      return "Отдельные блюда и алкоголь вместе не могут быть дороже всего счёта.";
     case "FOOD_REQUIRES_EATER":
       return "Отметьте хотя бы одного, кто ел.";
     case "NO_PARTICIPANTS":
@@ -1030,6 +1044,8 @@ function fieldToStep(field: string): ErrorStep | undefined {
       return "B";
     case "alcohol":
       return "F";
+    case "personal_items":
+      return "DISH";
     case "payments":
       return "G";
     default:
