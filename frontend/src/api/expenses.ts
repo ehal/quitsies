@@ -12,7 +12,8 @@
 //
 // The WRITE body uses the REAL field names (NOT the design's): `participations` rows carry BOTH
 // `ate` and `drank` (not two id-arrays), `alcohol[].kind` ∈ {volume,item} (not `mode`), `payments`
-// (not `payers`); `trip` lives in the BODY (the flat router resolves scope); money/qty are strings.
+// (not `payers`), `personal_items[].person` (not the Ф2 brief's `member_id` — see below); `trip`
+// lives in the BODY (the flat router resolves scope); money/qty are strings.
 
 import { z } from "zod";
 
@@ -44,6 +45,37 @@ export interface PaymentInput {
   amount: string;
 }
 
+/**
+ * One personal line item — a dish ONE person ordered for themselves on a shared bill (Ф2
+ * «Отдельные блюда»). Charged to its owner IN FULL and never spread over the eaters: the engine
+ * keeps it out of the largest-remainder allocator entirely, so `food + alcohol + personal ==
+ * total` and the dish amount is exact.
+ *
+ * Mirrors `_PersonalItemField` in backend/apps/expenses/serializers.py VERBATIM — three keys, no
+ * more:
+ *
+ *   - `person` — the OWNER's person id. NOT `member_id`, which is what the Ф2 brief writes and
+ *     what this API has deliberately never had (docs/NEXT-STEPS.md §4.1). The composite body
+ *     already spells "a person on this bill" exactly one way (`participations[].person`);
+ *     `payments[].payer` differs only because a payer is a different ROLE, not a different kind
+ *     of id. Sending `member_id` fails LOUDLY but UNHELPFULLY: `person` is a required serializer
+ *     field, so DRF answers with a FIELD-shaped 400 (`{"personal_items":[{"person":[…]}]}`) and
+ *     not the uniform `{code, detail}` the form knows how to route — the user sees the generic
+ *     «Не удалось сохранить расход» banner on a bill that looks perfectly valid on screen.
+ *   - `title` — DISPLAY-ONLY and OPTIONAL (max 120 chars, blank allowed, server default `""`).
+ *     It exists on this boundary and the ORM row only; the engine DTO carries person + amount and
+ *     nothing else, so a label can never perturb a split.
+ *   - `amount` — money = STRING (a decimal like "24.40"), like every other money field here. The
+ *     owner MUST also have a `participations` row (the engine's PERSONAL_ITEM_UNKNOWN_PERSON),
+ *     because `split_expense` keys its output on participation rows: an orphan dish's money would
+ *     otherwise vanish out of the response with no exception.
+ */
+export interface PersonalItemInput {
+  person: number;
+  title?: string;
+  amount: string;
+}
+
 /** The real composite-expense write body (ExpenseWriteSerializer). `trip` is in the body. */
 export interface ExpenseWriteBody {
   trip: number;
@@ -55,6 +87,18 @@ export interface ExpenseWriteBody {
   participations: ParticipationInput[];
   alcohol: AlcoholInput[];
   payments: PaymentInput[];
+  /**
+   * Ф2 — the dish rows. OPTIONAL on the wire (`required=False, default=list`), so every payload
+   * written before Ф2 is still a valid body and every caller that has no dish section may omit
+   * the key entirely. A bill with no dishes may send `[]` or nothing at all; both hash into the
+   * idempotency blob as the same empty list.
+   *
+   * NOTE the asymmetry with the RESPONSE: `personal_items` and `breakdown.personal_component`
+   * are ALWAYS present coming back ("[]" / "0.00" on a dishless bill), so no reader needs a
+   * branch. Those two live in dto.ts — a screen that parses one half of the contract renders a
+   * total that does not match the parts it draws.
+   */
+  personal_items?: PersonalItemInput[];
 }
 
 /**

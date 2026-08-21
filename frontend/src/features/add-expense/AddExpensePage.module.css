@@ -1,475 +1,968 @@
-/* AddExpensePage.module.css — screen-local LAYOUT for the hero A→H expense-entry survey, ported
-   verbatim from design/add-expense.html's <style> block (the numbered steps, category cards, the
-   ate/drank switch, the alcohol-line repeater + stepper, the trust anchor, the payer rows, the live
-   tally, and the desktop two-column rail + mobile sticky submit bar).
+/* AddExpensePage.module.css — the screen-local vocabulary of the v2 expense form (Ф2).
+   Rewritten from the ground up: the A→H survey's numbered steps, category tiles, ate/drank switch
+   rows, alcohol repeater, trust anchor, payer rows and live tally are gone with steps.tsx, and
+   what replaces them is the flow artboards' language — an amount card, pills, 52px fact rows,
+   expanded section cards, 44px faces, and the two strips (mint reconciliation, payment counter),
+   plus one surface the artboards never drew: the amber reconcile notice, which names the fields a
+   corrected total moved on their owner's behalf.
 
-   These selectors are :global() because the markup classes are emitted by the screen's own
-   components (steps.tsx) and AddExpensePage.tsx JSX, NOT by CSS-module-scoped class names — a
-   CSS-module local class would not reach them. NO token redefinition and NO design-system class
-   override; only the screen-local vocabulary design-system.css does not already carry (.chip,
-   .segmented, .field-error, .input, .select, .avatar, .card, .divider, .t-* all live there). The
-   two module-scoped classes (.aeLayout / .toastHost) are layout hooks AddExpensePage references by
-   name. */
+   THREE RULES GOVERN THIS FILE.
 
-/* a module-scoped hook so AddExpensePage can target the layout without a global override */
+   1. TOKENS ONLY — every colour is `var(--…)`. Not a single literal oklch/hex appears below, and
+      that is what makes the form inherit phase 1's dark theme for free: tokens.css redefines the
+      same names under [data-theme="dark"] and under prefers-color-scheme, so there is nothing to
+      port, no second stylesheet, and no dark-only rule to keep in sync. Two values in the
+      artboards have no token — the 94% hairline inside the amount card (rendered here with
+      --border) and the mock device frame / fake keyboard, which are documentation and are not
+      implemented at all. NO TOKEN IS ADDED and `npm run tokens` is never run: the pipeline is
+      phase 1's.
+
+   2. ONE GEOMETRY ACROSS THEMES, taken from the FLOW artboards. Where the pattern sheet disagrees
+      it loses: fact row 52px with `padding: 0 4px 0 16px` and a 44×44 chevron wrapper (the pattern
+      sheet's bare 14px chevron would fail the ≥44px acceptance criterion); dish row 28/46/96;
+      payer field 106×46. The dark artboard D2 drifts too (40px amount, 16px padding, a text button
+      instead of a chevron) — also dark-sheet drift, also not implemented, because two collapse
+      affordances would break aria-expanded parity.
+
+   3. LOCAL CLASSES, not `:global`. The old file was global throughout because steps.tsx emitted
+      bare class strings; formSections.tsx imports this module and uses `styles.x`, so the v2
+      vocabulary is scoped and cannot collide with design-system.css. The handful of `:global`
+      selectors that remain reach INTO a design-system class the components render (`.avatar`,
+      `.reconcile`, `.money`) from inside a scoped parent — the only way to size a primitive we are
+      forbidden to edit. Nothing here overrides a design-system class globally.
+
+   The class names below are the contract between this file, formSections.tsx and AddExpensePage.
+   The PAGE-FACING ones (layout, footer, CTA, accelerator, toast host) are grouped first. */
+
+/* ═══ page layout ═══════════════════════════════════════════════════════════ */
+
+/* The layout hook the page targets; desktop widens it into a form + rail grid. */
 .aeLayout {
   display: block;
 }
 
-:global(.app-main) {
-  padding-bottom: var(--sp-12);
+/* The scrolling form body. Canonical artboard padding: 16px horizontal, 12px top. Every top-level
+   block (amount card, chips, fact card, section card, date panel) is separated by 12px. */
+.formBody {
+  padding: var(--sp-3) 0 var(--sp-4);
 }
-
-/* numbered survey steps */
-:global(.step) {
-  position: relative;
-}
-:global(.step) + :global(.step) {
-  margin-top: var(--sp-8);
-}
-/* The completed-step signal, moved off the horizontal axis: the badge it replaces reserved a
-   40px gutter on every section (see steps.tsx). A trailing check costs no width at all. */
-:global(.step.done) > :global(.step-head) > :global(.step-q)::after {
-  content: " \2713";
-  color: var(--accent);
-  font-weight: 700;
-}
-:global(.step-head) {
-  margin-bottom: var(--sp-3);
-}
-:global(.step-q) {
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-:global(.step-hint) {
-  font-size: 13px;
-  color: var(--fg-subtle);
-  margin-top: 2px;
-}
-
-/* category cards — the trip's OWN list (UX-10), so the count is unknown: auto-fill wraps N tiles
-   onto as many rows as needed instead of the old fixed 3 columns, and minmax keeps a long
-   user-written name («Аренда скутеров») readable at 360px rather than squeezing 5 tiles across. */
-:global(.cat-grid) {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-  gap: var(--sp-2);
-}
-:global(.cat) {
-  appearance: none;
-  cursor: pointer;
-  text-align: left;
-  background: var(--surface);
-  border: 1.5px solid var(--border);
-  border-radius: var(--r-md);
-  padding: var(--sp-3);
-  min-height: 76px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  color: var(--fg-muted);
-  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
-}
-:global(.cat) svg {
-  width: 22px;
-  height: 22px;
-}
-:global(.cat) :global(.cat-name) {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--fg);
-}
-:global(.cat[aria-pressed="true"]) {
-  border-color: var(--accent);
-  background: var(--accent-weak);
-  color: var(--accent);
-}
-:global(.cat-add) {
-  border-style: dashed;
-  align-items: center;
-  justify-content: center;
-  color: var(--fg-subtle);
-  gap: var(--sp-1);
-  font-size: 12px;
-  font-weight: 600;
-  /* It is a <Link> now (it navigates to trip settings), not a <button>: restore the tile's own
-     typography and kill the anchor underline so it still reads as the last tile in the grid. */
-  text-decoration: none;
-}
-
-:global(.two-col) {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--sp-3);
-}
-
-/* chip rows */
-:global(.chip-wrap) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-}
-
-/* per-person boolean rows (ate / drank) */
-:global(.person-list) {
-  border: 1px solid var(--border);
-  padding: 0 var(--sp-4);
-}
-:global(.person-row) {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-2) 0;
-  min-height: 48px;
-}
-:global(.person-row) :global(.nm) {
-  flex: 1;
-  font-weight: 500;
-}
-:global(.person-row.excluded) {
-  opacity: 0.4;
-}
-
-/* tiny switch */
-:global(.sw) {
-  appearance: none;
-  cursor: pointer;
-  flex-shrink: 0;
-  width: 44px;
-  height: 26px;
-  border-radius: var(--r-pill);
-  background: var(--border-strong);
-  border: 0;
-  position: relative;
-  transition: background var(--dur-fast) var(--ease-out);
-}
-:global(.sw)::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--surface);
-  box-shadow: var(--e1);
-  transition: transform var(--dur-fast) var(--ease-out);
-}
-:global(.sw[aria-checked="true"]) {
-  background: var(--accent);
-}
-:global(.sw[aria-checked="true"])::after {
-  transform: translateX(18px);
-}
-
-/* gate toggle (alcohol yes/no) */
-:global(.gate) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  background: var(--surface-sunken);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-}
-:global(.gate) :global(.gate-q) {
-  font-weight: 600;
-}
-
-/* alcohol line */
-:global(.liq-line) {
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  padding: var(--sp-3);
-  background: var(--surface);
-}
-:global(.liq-line) + :global(.liq-line) {
-  margin-top: var(--sp-2);
-}
-:global(.liq-top) {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-3);
-}
-:global(.liq-top) :global(.liq-name) {
-  flex: 1;
-}
-:global(.liq-grid) {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--sp-2);
-  align-items: end;
-}
-:global(.mini-label) {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fg-subtle);
-  margin-bottom: 4px;
-  display: block;
-}
-:global(.input.sm) {
-  min-height: 44px;
-  padding: 0 var(--sp-3);
-  font-size: 15px;
-}
-
-/* stepper */
-:global(.stepper) {
-  display: flex;
-  align-items: stretch;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-sm);
-  overflow: hidden;
-  height: 44px;
-}
-:global(.stepper) button {
-  appearance: none;
-  border: 0;
-  background: var(--surface);
-  width: 40px;
-  color: var(--fg-muted);
-  cursor: pointer;
-  font-size: 18px;
-}
-:global(.stepper) button:hover {
-  background: var(--surface-sunken);
-  color: var(--fg);
-}
-:global(.stepper) input {
-  width: 100%;
-  border: 0;
-  text-align: center;
-  font-size: 16px;
-  font-variant-numeric: tabular-nums;
-  background: var(--surface);
-}
-:global(.stepper) input:focus {
-  outline: none;
-}
-:global(.stepper) button:first-child {
-  border-right: 1px solid var(--border);
-}
-:global(.stepper) button:last-child {
-  border-left: 1px solid var(--border);
-}
-
-:global(.link-btn) {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font-weight: 600;
-  font-size: 14px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 4px;
-}
-:global(.link-btn) svg {
-  width: 16px;
-  height: 16px;
-}
-:global(.x-btn) {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--r-sm);
-  border: 0;
-  background: transparent;
-  color: var(--fg-subtle);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-:global(.x-btn):hover {
-  background: var(--surface-sunken);
-  color: var(--danger);
-}
-:global(.x-btn) svg {
-  width: 16px;
-  height: 16px;
-}
-
-/* trust anchor (server-confirmed equation) */
-:global(.anchor) {
-  background: var(--surface-sunken);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  padding: var(--sp-3) var(--sp-4);
-}
-:global(.anchor) :global(.eq) {
-  font-family: var(--font-mono);
-  font-size: 15px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px;
-}
-:global(.anchor) :global(.eq) :global(.op) {
-  color: var(--fg-subtle);
-}
-:global(.anchor) :global(.eq) :global(.tot) {
-  font-weight: 700;
-}
-:global(.anchor) :global(.seal) {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--credit);
-  margin-top: var(--sp-2);
-}
-:global(.anchor) :global(.seal) svg {
-  width: 14px;
-  height: 14px;
-}
-
-/* payer rows */
-:global(.payer-row) {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-:global(.payer-row) + :global(.payer-row) {
-  margin-top: var(--sp-2);
-}
-:global(.payer-row) :global(.avatar) {
-  width: 32px;
-  height: 32px;
-  font-size: 12px;
-}
-:global(.payer-sel) {
-  flex: 1;
-  min-width: 0;
-}
-:global(.payer-amt) {
-  width: 116px;
-}
-
-/* live tally */
-:global(.tally) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  padding: var(--sp-3) var(--sp-4);
-  border-radius: var(--r-md);
+.formBody > * + * {
   margin-top: var(--sp-3);
-  font-size: 14px;
-  font-weight: 600;
-  border: 1px solid var(--border);
-  background: var(--surface);
-}
-:global(.tally) :global(.dot) {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-:global(.tally.exact) {
-  background: var(--credit-weak);
-  border-color: transparent;
-  color: var(--credit);
-}
-:global(.tally.exact) :global(.dot) {
-  background: var(--credit);
-}
-:global(.tally.under) {
-  background: var(--debit-weak);
-  border-color: transparent;
-  color: var(--debit);
-}
-:global(.tally.under) :global(.dot) {
-  background: var(--debit);
-}
-:global(.tally.over) {
-  background: var(--danger-weak);
-  border-color: transparent;
-  color: var(--danger);
-}
-:global(.tally.over) :global(.dot) {
-  background: var(--danger);
 }
 
-/* sticky submit (mobile) */
-:global(.submit-bar) {
+/* The sticky CTA. Sits above the safe-area inset; on a screen that also renders the bottom nav the
+   page suppresses one of the two (AppShell runs variant="form-back" here). */
+.formFooter {
   position: sticky;
   bottom: 0;
-  margin: var(--sp-8) calc(-1 * var(--sp-4)) 0;
-  padding: var(--sp-3) var(--sp-4) max(var(--sp-3), env(safe-area-inset-bottom));
+  z-index: 2;
+  margin: var(--sp-4) calc(-1 * var(--sp-4)) 0;
+  padding: 10px var(--sp-4) max(14px, env(safe-area-inset-bottom));
   background: var(--bg);
   border-top: 1px solid var(--border);
 }
-
-/* desktop two-column: survey + sticky summary rail */
-:global(.ae-rail) {
-  display: none;
+/* «Записать €186.40» / «Записать расход» (disabled) / «Сохранить изменения».
+   The compound `:global(.btn)` form is not decoration: a bare `.cta` scores the same specificity as
+   design-system's `.btn`, so which `min-height` wins would depend on stylesheet order. */
+.cta {
+  width: 100%;
+  min-height: 52px;
 }
-:global(.sum-row) {
+.cta:global(.btn) {
+  min-height: 52px;
+}
+/* The live coverage line under the button: «сегодня · на шестерых · по €31.07». */
+.ctaSub {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  text-align: center;
+  margin-top: 6px;
+}
+/* «по €31.07» — ориентир; точные доли посчитает сервер. */
+.disclaimer {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  margin-top: var(--sp-2);
+}
+
+/* the toast host (bottom of the form, above the CTA) */
+.toastHost {
+  position: fixed;
+  left: var(--sp-4);
+  right: var(--sp-4);
+  bottom: var(--sp-4);
+  z-index: 50;
+}
+
+/* «Как вчера» accelerator (Ш0) — first element of the body, above the amount card. */
+.accelRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--accent-weak);
+  border: 1px solid color-mix(in oklab, var(--accent) 40%, transparent);
+  border-radius: var(--r-md);
+  padding: 10px 10px 10px 14px;
+}
+.accelText {
+  flex: 1;
+  min-width: 0;
+}
+.accelTitle {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.accelSub {
+  display: block;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+.accelBtn {
+  flex: none;
+  min-height: 40px;
+}
+.accelBtn:global(.btn) {
+  min-height: 40px;
+}
+
+/* ═══ amount card (Ш1/Ш2) ═══════════════════════════════════════════════════ */
+
+.amountCard {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 14px var(--sp-4);
+}
+/* Focused = the Ш1 opening state: the amount is the form's first field and opens focused. */
+.amountCard:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent);
+}
+.amountCardInvalid {
+  border-color: var(--danger);
+}
+.amountHead {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--sp-3);
-  padding: 6px 0;
-  font-size: 14px;
 }
-:global(.sum-row) > span:first-child {
+.amountLabel {
+  font-size: 13px;
+  font-weight: 700;
   color: var(--fg-muted);
 }
-:global(.sum-row) b {
+.amountCurrency {
+  font-size: 13px;
+  color: var(--fg-subtle);
+}
+.amountInput {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--font-display);
+  font-size: 38px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  text-align: right;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.amountInput::placeholder {
+  color: var(--border-strong);
+}
+.amountInput:focus {
+  outline: none;
+}
+/* the hairline + the date/title row under the number */
+.amountMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  border-top: 1px solid var(--border);
+  padding-top: var(--sp-2);
+}
+.dateOpener {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  flex: none;
+  white-space: nowrap;
+  padding: 6px 0;
+  font-family: inherit;
+  font-size: 13.5px;
+  color: var(--fg-muted);
+}
+.dateOpener b {
+  color: var(--fg);
   font-weight: 700;
 }
-:global(.sum-row.total) > span:first-child {
+.titleField {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.titleInput {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 6px 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13.5px;
+  text-align: right;
+  text-overflow: ellipsis;
+  /* grey = a generated placeholder VALUE (pattern 12), not empty text */
+  color: var(--fg-subtle);
+}
+.titleInput::placeholder {
+  color: var(--fg-subtle);
+}
+.titleInput:focus {
+  outline: none;
+}
+/* dark 600 = typed by hand; it no longer regenerates */
+.titleInputEdited {
+  color: var(--fg);
+  font-weight: 600;
+}
+.titleBadge {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+/* The erase «×». 44×44 hit target; the negative margins inside the amount card keep the VISUAL
+   footprint small without shrinking the target (the artboard's own trick). */
+.eraseBtn {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--fg-subtle);
+}
+.eraseBtn:hover {
+  color: var(--fg);
+}
+.titleField .eraseBtn {
+  margin: -10px -12px -10px -6px;
+}
+
+/* ═══ category chips ════════════════════════════════════════════════════════ */
+
+.chipRow {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  overflow-x: auto;
+}
+.chipGroup {
+  display: flex;
+  gap: var(--sp-2);
+}
+.catChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+  white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+}
+/* Selected = ring + the category glyph appears. Never colour alone. */
+.catChipOn {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--fg);
+  font-weight: 700;
+}
+.catChipGlyph {
+  color: var(--accent);
+  flex: none;
+}
+.catChipAdd {
+  display: inline-grid;
+  place-items: center;
+  min-height: 42px;
+  width: 42px;
+  flex: none;
+  border-radius: var(--r-pill);
+  border: 1.5px dashed var(--border-strong);
+  color: var(--fg-subtle);
+  text-decoration: none;
+}
+
+/* ═══ fact rows (pattern 3) + expanded section cards ════════════════════════ */
+
+.factCard {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.factCard > * + * {
+  border-top: 1px solid var(--border);
+}
+/* THE row: the whole thing is the button, 52px tall, 16px in from the left, 4px on the chevron
+   side (the chevron's own 44px wrapper supplies the rest of the optical inset). */
+.factRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 4px 0 16px;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+}
+.factLead {
+  display: inline-flex;
+  flex: none;
+  margin-right: 2px;
+}
+.factLead :global(.avatar) {
+  width: 26px;
+  height: 26px;
+  font-size: 10px;
+}
+.factLabel {
+  flex: 1;
+  min-width: 0;
+  font-size: 14.5px;
+  color: var(--fg-muted);
+}
+.factLabel b {
+  color: var(--fg);
+  font-weight: 700;
+}
+/* every chevron is a 44×44 target, whatever the glyph inside measures */
+.chevron {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--fg-subtle);
+}
+
+/* the expanded treatment: 1.5px accent + a soft accent glow */
+.section {
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 12%, transparent);
+}
+.sectionHead {
+  gap: 6px;
+}
+.sectionTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
   font-weight: 700;
   color: var(--fg);
 }
+.sectionSuffix {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--fg-subtle);
+}
+.sectionBody {
+  padding: 0 var(--sp-4) 8px;
+}
+/* A section that ENDS with its body — no mint strip, no counter — takes the artboard's fuller
+   bottom inset (Ш4's «Кто ел общее» is 0 16px 14px); one that is closed by a full-bleed strip keeps
+   the tighter 8px (Ш5). The `:last-child` test is exactly the difference between the two. */
+.sectionBody:last-child {
+  padding-bottom: 14px;
+}
+.sectionHelp {
+  font-size: 13px;
+  color: var(--fg-subtle);
+  margin-bottom: var(--sp-2);
+}
 
-/* submit spinner (honours prefers-reduced-motion) */
-@keyframes ae-spin {
-  to {
-    transform: rotate(360deg);
-  }
+/* ═══ face toggles (pattern 1, in-form size) ════════════════════════════════ */
+
+.faceRow {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
-:global(.ae-spin) {
-  animation: ae-spin 0.8s linear infinite;
-  transform-origin: center;
+.faceGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px 6px;
 }
-@media (prefers-reduced-motion: reduce) {
-  :global(.ae-spin) {
-    animation: none;
-  }
+.face {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 44px;
+  min-height: 44px;
+  flex: none;
+}
+.faceAvatar {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+.faceAvatar :global(.avatar) {
+  width: 44px;
+  height: 44px;
+  font-size: 14px;
+}
+/* selected = RING + CHECK BADGE (never colour alone) */
+.faceOn .faceAvatar :global(.avatar) {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent);
+}
+.faceOff {
+  opacity: 0.4;
+}
+.faceBadge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.faceName {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* focus-visible for custom (non-DS) controls */
-:global(.cat):focus-visible,
-:global(.sw):focus-visible,
-:global(.segmented) button:focus-visible,
-:global(.link-btn):focus-visible,
-:global(.x-btn):focus-visible,
-:global(.stepper) button:focus-visible,
-:global(.chip):focus-visible {
+/* ═══ date panel (pattern 17 / Ш7) ══════════════════════════════════════════ */
+
+.datePanel {
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  border-radius: var(--r-md);
+  padding: var(--sp-3) var(--sp-4) 14px;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 12%, transparent);
+}
+.dateGroupLabel {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fg-muted);
+  margin-bottom: var(--sp-2);
+}
+.dateGroupLabelSecond {
+  margin-top: var(--sp-3);
+}
+.dateChips {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.dateChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dateChipOn {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--fg);
+  font-weight: 700;
+}
+.dateChipOn svg {
+  color: var(--accent);
+}
+.dateInput {
+  margin-top: var(--sp-2);
+  min-height: 44px;
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 15px;
+  padding: 0 var(--sp-3);
+}
+
+/* ═══ alcohol section (Ш3) ══════════════════════════════════════════════════ */
+
+.amountRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: 14px;
+}
+.amountFieldWrap {
+  flex: 1;
+  min-width: 0;
+  display: block;
+}
+.fieldLabel {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fg-muted);
+  margin-bottom: 6px;
+}
+.alcoholInput {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  padding: 0 var(--sp-4);
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.alcoholInput:focus {
   outline: none;
+  border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
-:global(.segmented) button:focus-visible {
-  position: relative;
-  z-index: 1;
+.inputInvalid {
+  border-color: var(--danger);
+}
+.inputInvalid:focus {
+  box-shadow: 0 0 0 3px var(--danger-ring);
+}
+.perDrinker {
+  width: 110px;
+  flex: none;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--fg-subtle);
+}
+.perDrinker b {
+  color: var(--fg);
+  font-weight: 700;
+}
+/* the inline accent links — «Подробно: позиции», «Ещё блюдо», «Добавить плательщика» */
+.detailsLink,
+.addLink {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  color: var(--accent-hover);
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 13.5px;
 }
 
-/* the success toast host (bottom-center) */
-.toastHost {
-  position: fixed;
-  left: 50%;
-  bottom: var(--sp-8);
-  transform: translateX(-50%);
-  z-index: 50;
+/* ═══ personal dishes (Ш4 / pattern 14) ═════════════════════════════════════ */
+
+.dishRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
 }
+.dishRow + .dishRow {
+  margin-top: var(--sp-2);
+}
+.dishAvatar {
+  display: inline-flex;
+  flex: none;
+}
+.dishAvatar :global(.avatar) {
+  width: 28px;
+  height: 28px;
+  font-size: 10px;
+}
+.dishTitleField {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  padding: 0 4px 0 12px;
+}
+.dishTitleField:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.dishTitleInput {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--fg);
+  text-overflow: ellipsis;
+}
+.dishTitleInput::placeholder {
+  color: var(--fg-subtle);
+}
+.dishTitleInput:focus {
+  outline: none;
+}
+.dishPrice {
+  width: 96px;
+  min-height: 46px;
+  flex: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  padding: 0 12px;
+  font-family: inherit;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.dishPrice:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+/* the optional row-level remove — same 44px rule as every other target */
+.rowRemove {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--fg-subtle);
+}
+.rowRemove:hover {
+  color: var(--danger);
+}
+
+/* ═══ payers (Ш5 / pattern 13) ══════════════════════════════════════════════ */
+
+.payerRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.payerRow + .payerRow {
+  margin-top: var(--sp-2);
+}
+.payerRow .payerAvatar:global(.avatar) {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+  flex: none;
+}
+.payerName {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.payerNameText {
+  font-weight: 600;
+  font-size: 14.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* the person picker reads as text until it is touched — the row is a name, not a form control */
+.payerSelect {
+  min-width: 0;
+  max-width: 100%;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 14.5px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.payerBadge {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+/* «авто» — the field below it is computed */
+.payerBadgeAuto {
+  color: var(--credit);
+  background: var(--credit-weak);
+}
+/* «вручную» — the auto-balance is frozen */
+.payerBadgeManual {
+  color: var(--fg-subtle);
+  background: var(--surface-sunken);
+}
+.payerField {
+  width: 106px;
+  min-height: 46px;
+  flex: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  padding: 0 14px;
+  font-family: inherit;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+/* dashed + sunken = a value this field DERIVES; solid = a value the user typed (pattern 13) */
+.payerFieldAuto {
+  border-style: dashed;
+  background: var(--surface-sunken);
+  color: var(--fg-muted);
+}
+.payerField:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+/* ═══ the two strips ════════════════════════════════════════════════════════ */
+
+/* Full-bleed mint reconciliation inside a section card — it squares off <Reconcile>, which already
+   paints --credit on --credit-weak with the check glyph. Compound with `:global(.reconcile)` so the
+   override cannot lose a specificity tie to the class it is overriding. */
+.strip:global(.reconcile) {
+  border-radius: 0;
+  padding: 10px var(--sp-4);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* the payment counter (pattern 7): dot + word + colour, four drawn states and one that is not */
+.counter {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 8px 10px 8px var(--sp-4);
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 44px;
+}
+.counterStandalone {
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.counterDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+}
+.counterText {
+  flex: 1;
+}
+.counterNeutral {
+  background: var(--surface-sunken);
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+.counterNeutral .counterDot {
+  background: var(--border-strong);
+}
+.counterExact {
+  background: var(--credit-weak);
+  color: var(--credit);
+}
+.counterUnder {
+  background: var(--debit-weak);
+  color: var(--debit);
+}
+.counterOver,
+/* "invalid" is NOT a blank card. The rows add up, but one of them is not a usable amount, so the
+   bill cannot reconcile and submit will refuse it — it must read as a problem, in the same red as
+   an over-payment, not as an unstyled neutral strip with an invisible dot. */
+.counterInvalid {
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+.levelUp {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ═══ the reconcile notice ══════════════════════════════════════════════════ */
+
+/* THE LIVE REGION IS ALWAYS IN THE DOM. It is the one node whose CONTENT changes, which is what a
+   screen reader needs in order to announce the change at all — a region that appears together with
+   its first message is routinely missed. Empty, it must also cost nothing: .formBody stacks its
+   children with `* + *` margins, so a zero-height box would still open a 12px gap. */
+.noticeLive {
+  display: block;
+}
+.noticeLive:empty {
+  display: none;
+}
+
+/* AMBER, NOT RED — nothing went wrong, the bill simply cannot hold what it held. The same --debit
+   pair `.counterUnder` («оплачено … · осталось …») uses, because this notice explains that counter;
+   red on these screens means «submit will refuse this bill» (.counterInvalid / .counterOver). */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px var(--sp-3) 12px 14px;
+  background: var(--debit-weak);
+  border: 1px solid color-mix(in oklab, var(--debit) 32%, transparent);
+  border-radius: var(--r-md);
+  color: var(--debit);
+}
+.noticeIcon {
+  flex: none;
+  margin-top: 1px;
+}
+.noticeBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  flex: 1;
+  min-width: 0;
+}
+.noticeHead {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.noticeList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.noticeItem {
+  font-size: 13px;
+  font-weight: 600;
+}
+/* «Понятно» — same treatment as «Выровнять», the other action that lives inside a coloured strip,
+   at the 44px the hit-target criterion asks for. */
+.noticeDismiss {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ═══ focus-visible for the custom (non-design-system) controls ═════════════ */
+
+.factRow:focus-visible,
+.dateOpener:focus-visible,
+.eraseBtn:focus-visible,
+.rowRemove:focus-visible,
+.face:focus-visible,
+.catChip:focus-visible,
+.catChipAdd:focus-visible,
+.dateChip:focus-visible,
+.detailsLink:focus-visible,
+.addLink:focus-visible,
+.levelUp:focus-visible,
+.noticeDismiss:focus-visible,
+.payerSelect:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+  border-radius: var(--r-sm);
+}
+
+/* ═══ desktop ═══════════════════════════════════════════════════════════════ */
 
 @media (min-width: 1024px) {
   .aeLayout {
@@ -478,14 +971,11 @@
     gap: var(--sp-8);
     align-items: start;
   }
-  :global(.ae-rail) {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-4);
-    position: sticky;
-    top: var(--sp-10);
-  }
-  :global(.submit-bar) {
-    display: none;
+  .formFooter {
+    position: static;
+    margin: var(--sp-6) 0 0;
+    padding: 0;
+    border-top: 0;
+    background: transparent;
   }
 }

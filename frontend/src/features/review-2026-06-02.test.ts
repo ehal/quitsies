@@ -3,38 +3,52 @@
 
 import { describe, expect, it } from "vitest";
 
-import { initialSurveyState, surveyReducer } from "./add-expense/surveyReducer";
-import type { SurveyMember } from "./add-expense/surveyReducer";
+import { expenseFormReducer, initialFormState } from "./add-expense/expenseFormReducer";
+import type { FormMember } from "./add-expense/expenseFormReducer";
 import { toPayload } from "./add-expense/toPayload";
 import { isValidMoney } from "./add-expense/addExpenseSchema";
 import { toPayloadNamed } from "./create-trip/createTripReducer";
 import type { CreateTripState } from "./create-trip/createTripReducer";
 
-const ROSTER: SurveyMember[] = [
+const ROSTER: FormMember[] = [
   { id: 11, name: "Женя", isPayerNode: true },
   { id: 12, name: "Галя", isPayerNode: false },
 ];
 
 // --------------------------------------------------------------------------- //
 // FE-ADD-EXPENSE-1 — comma decimals are normalized to dot at the wire boundary.
+//
+// PORTED TO THE v2 FORM (Ф2): the A→G survey reducer this block drove is deleted, so the same
+// finding is re-pinned through `expenseFormReducer`. The FINDING is unchanged — DRF answers
+// «A valid number is required» to "186,40", so the comma must become a dot at the boundary and
+// nowhere earlier. Two v2 details show up in the assertions: the sole payer row is the ELASTIC
+// primary (it holds the whole bill without being typed into, so its amount is already dot-decimal),
+// and a co-payer typed with a comma is what now carries the original's «payer amount» half.
 // --------------------------------------------------------------------------- //
 describe("FE-ADD-EXPENSE-1: toPayload normalizes comma decimals to dot", () => {
   it("total / payer amount / alcohol price+qty all emit dot-decimal strings", () => {
-    let s = initialSurveyState(ROSTER);
-    s = surveyReducer(s, { type: "setCategory", categoryId: 7, supportsAlcohol: true });
-    s = surveyReducer(s, { type: "setDate", date: "2026-05-02" });
-    s = surveyReducer(s, { type: "setTotal", total: "186,40" });
-    s = surveyReducer(s, { type: "setPayerAmount", index: 0, amount: "186,40" });
-    s = surveyReducer(s, { type: "setAlcohol", on: true });
+    let s = initialFormState({ members: ROSTER, now: new Date(2026, 4, 2, 20, 30) });
+    s = expenseFormReducer(s, {
+      type: "setCategory",
+      categoryId: 7,
+      supportsAlcohol: true,
+      name: "Еда",
+    });
+    s = expenseFormReducer(s, { type: "setTotal", total: "186,40" });
+    s = expenseFormReducer(s, { type: "addPayer", memberId: 12 });
+    s = expenseFormReducer(s, { type: "setPayerAmount", index: 1, amount: "86,40" });
+    s = expenseFormReducer(s, { type: "setAlcohol", on: true });
+    s = expenseFormReducer(s, { type: "setAlcoholDetailed", on: true });
     const lineId = s.alcoholLines[0].id;
-    s = surveyReducer(s, { type: "setAlcoholLineMode", id: lineId, mode: "by-volume" });
-    s = surveyReducer(s, { type: "setAlcoholLineField", id: lineId, field: "unitPrice", value: "6,00" });
-    s = surveyReducer(s, { type: "setAlcoholLineField", id: lineId, field: "qty", value: "1,5" });
-    s = surveyReducer(s, { type: "toggleDrank", memberId: 11 });
+    s = expenseFormReducer(s, { type: "setAlcoholLineMode", id: lineId, mode: "by-volume" });
+    s = expenseFormReducer(s, { type: "setAlcoholLineField", id: lineId, field: "unitPrice", value: "6,00" });
+    s = expenseFormReducer(s, { type: "setAlcoholLineField", id: lineId, field: "qty", value: "1,5" });
+    s = expenseFormReducer(s, { type: "toggleDrank", memberId: 11 });
 
     const body = toPayload(s, 1);
     expect(body.total).toBe("186.40");
-    expect(body.payments[0].amount).toBe("186.40");
+    expect(body.payments[0].amount).toBe("100.00"); // «резиновый» primary: 186.40 − 86.40
+    expect(body.payments[1].amount).toBe("86.40");
     expect(body.alcohol[0].unit_price).toBe("6.00");
     expect(body.alcohol[0].qty).toBe("1.5");
     // No comma survives anywhere in the emitted money/qty strings.

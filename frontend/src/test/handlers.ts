@@ -12,6 +12,38 @@ import { setupServer } from "msw/node";
 
 import * as greek from "./fixtures/greek-trip";
 
+/**
+ * The composite-write response, chosen by what the request actually carried (Ф2).
+ *
+ * The real endpoint answers create AND edit with the same enriched `_serialize_expense_result`
+ * shape, and since Ф2 that shape ALWAYS carries `personal_items` (echoed from the stored dish
+ * rows) plus `breakdown.personal_component` — `[]` / `"0.00"` on a bill with no dishes. So does
+ * this handler: a body with no `personal_items` gets the dishless Taverna bill back, a body WITH
+ * them gets the three-layer one (108.00 + 54.00 + 24.40 == 186.40), and the rows themselves are
+ * echoed VERBATIM from the request, `title` defaulted to `""` exactly as the serializer does.
+ *
+ * Echoing the request's rows rather than the fixture's is what makes the form testable: a test
+ * can assert the dish it typed came back. The COMPONENTS stay the fixture's, because they are
+ * the server's arithmetic and nothing here is allowed to do money math — which means a test that
+ * posts amounts other than the flagship ones must override this handler, or it will read a
+ * breakdown that does not describe the bill it sent.
+ */
+async function compositeWriteResponse(request: Request) {
+  const body = ((await request.json().catch(() => null)) ?? {}) as {
+    personal_items?: { person: number; title?: string; amount: string }[];
+  };
+  const dishes = body.personal_items ?? [];
+  if (dishes.length === 0) return greek.tavernaDetail;
+  return {
+    ...greek.tavernaWithDishDetail,
+    personal_items: dishes.map((row) => ({
+      person: row.person,
+      title: row.title ?? "", // the request may omit the label; the echo never does
+      amount: row.amount,
+    })),
+  };
+}
+
 export const handlers = [
   // --- Auth ---------------------------------------------------------------- //
   http.get("*/api/auth/user/", () => HttpResponse.json(greek.user)),
@@ -129,9 +161,13 @@ export const handlers = [
   }),
   http.post("*/api/expenses/:id/receipts/", () => HttpResponse.json(greek.receipt, { status: 201 })),
   http.get("*/api/expenses/:id/", () => HttpResponse.json(greek.tavernaDetail)),
-  http.put("*/api/expenses/:id/", () => HttpResponse.json(greek.tavernaDetail)),
+  http.put("*/api/expenses/:id/", async ({ request }) =>
+    HttpResponse.json(await compositeWriteResponse(request)),
+  ),
   http.delete("*/api/expenses/:id/", () => new HttpResponse(null, { status: 204 })),
-  http.post("*/api/expenses/", () => HttpResponse.json(greek.tavernaDetail, { status: 201 })),
+  http.post("*/api/expenses/", async ({ request }) =>
+    HttpResponse.json(await compositeWriteResponse(request), { status: 201 }),
+  ),
   http.get("*/api/expenses/", () => HttpResponse.json(greek.historyPage)),
 
   // --- Settlements --------------------------------------------------------- //

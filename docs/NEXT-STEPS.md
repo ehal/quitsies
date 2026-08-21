@@ -248,6 +248,27 @@ So: `person`, three keys, money as strings. Add the two response fields to `Expe
 same change that adds the request rows — a detail screen that parses one half of the contract
 shows a total that does not match the parts it renders.
 
+### 4.1.1 LIVE MISMATCH with Ф3 — the dish row will silently never render until this is settled
+
+Ф3 shipped the expense-card row «Отдельно: Юля — €24.40» and declared the field it feeds from as
+**`ExpenseDetail.personal_line_items`** in `frontend/src/api/dto.ts`. The backend built here emits
+**`personal_items`**. The owner key is already agreed — Ф3's schema accepts both `person` and
+`member_id` — so *only the array's name* differs.
+
+That one word is enough to lose the feature with no signal at all. zod strips unknown keys silently and
+Ф3 declared the field `.optional()`, so a server sending `personal_items` produces a card with no dish
+row, no console error and no failing test. This is precisely the failure mode §4.1 above warns about,
+except it is now between two branches rather than between the brief and the code.
+
+**Recommended resolution: rename on the Ф3 side to `personal_items`.** Not a matter of taste — it is
+four occurrences there (`dto.ts`, `ExpenseDetailPage.tsx`, two in its test) against 101 here (18
+production, 83 test), and Ф3's own handover notes say «канонической формой владеет Ф2». The Ф2 branch
+deliberately does not touch `dto.ts`: that file arrives from master, and editing another phase's file
+from a feature branch is how two sessions overwrite each other.
+
+Whoever performs the final merge owns this decision. Until it is made, treat the dish row as unshipped
+regardless of what either branch's tests say — both are green, and both are green about different things.
+
 ### 4.2 Every pre-deploy `Idempotency-Key` now hashes differently — retire them at deploy time
 
 `personal_items` was added to the idempotency canonical blob **unconditionally**, so the sha256 of

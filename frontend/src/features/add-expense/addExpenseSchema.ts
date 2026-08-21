@@ -1,13 +1,19 @@
-// addExpenseSchema.ts — the react-hook-form + zod schema for the add-expense STATIC fields (step A:
-// date + total). The branching survey's participation/alcohol/payer state lives in the reducer (not
-// RHF); only the scalar A-step fields are RHF-validated here, mirroring the server's per-step rules
-// (the server is authoritative — a domain 400 routes back to its step). zod 4 + @hookform/resolvers 5.
+// addExpenseSchema.ts — the zod schema for the expense form's two SCALARS (date + total), plus the
+// free-typed-money predicates every other field on the form is checked with at submit.
+//
+// NO react-hook-form ANY MORE. v1 split ownership of the total between RHF and the survey reducer,
+// and the live tally read the wrong one for a release («Итого по чеку» pinned at €0.00). In v2
+// `expenseFormReducer` owns the whole draft — the total included, because typing it RECONCILES the
+// alcohol, the dishes and the co-payers — so there is nothing left for a form library to own. The
+// page runs `addExpenseSchema.safeParse({date, total})` at submit and routes the first issue to the
+// amount card, which is the same rule mirrored at the same moment; the server stays authoritative
+// and a domain 400 still routes back to its section.
 //
 // Per add-expense.md "Validation":
 //   - total: required, numeric, ≥ 0. €0.00 "comped" is VALID — never an error (a calm normal expense).
 //   - date:  required, a valid date.
-// The payer-sum (Σ payers === total) is NOT an RHF rule — it is the live tally re-checked at submit
-// (the single permitted client arithmetic); a mismatch reveals the payer-step error, not a field one.
+// The payer-sum (Σ payers === total) is NOT a schema rule — it is the live tally re-checked at
+// submit (the single permitted client arithmetic); a mismatch reveals the payer section's error.
 
 import { z } from "zod";
 
@@ -50,3 +56,21 @@ export const isValidMoney = (v: string, decimals = 2): boolean => {
   if (decimals <= 0) return /^\d+$/.test(s);
   return new RegExp(`^\\d+([.,]\\d{1,${decimals}})?$`).test(s);
 };
+
+/**
+ * True iff `v` is a valid money string that is STRICTLY GREATER THAN ZERO — the guard for one Ф2
+ * «отдельное блюдо» price.
+ *
+ * Why a dish needs its own predicate when a payer amount does not: a payer row of 0 is a normal
+ * mid-typing state and a €0.00 comped BILL is a valid expense, but a dish of 0 (or of «», which an
+ * untouched «Ещё блюдо» row holds) is not a thing that exists — the engine answers
+ * PERSONAL_ITEM_NOT_POSITIVE and DRF answers «A valid number is required», both in English, both
+ * after a round trip, for something the form can see before it sends anything.
+ *
+ * NO PARSING, NO FLOAT. Positivity is decided by asking whether the string contains a NON-ZERO
+ * DIGIT, which for a string already known to match `^\d+([.,]\d{1,N})?$` is exactly «> 0»: «0»,
+ * «0.00» and «0,000» contain none, and every larger value contains at least one. `Number(v) > 0`
+ * would put an IEEE-754 value in the money path for no gain (CR-03).
+ */
+export const isPositiveMoney = (v: string, decimals = 2): boolean =>
+  isValidMoney(v, decimals) && /[1-9]/.test(v);

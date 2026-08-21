@@ -1,24 +1,27 @@
-// AddExpensePage.test.tsx — proves the hero survey's load-bearing EXP-02 + error-routing contracts
-// (RTL + MSW + user-event), against the verbatim Greek-trip fixtures:
+// AddExpensePage.test.tsx — the Ф2 form v2, proven at the SCREEN level against the Greek-trip
+// fixtures (RTL + MSW + user-event). The pure layer is pinned in its own suites (autoTitle,
+// payerBalance, componentClamps, tally, expenseFormReducer, toPayload, formSections); what is
+// proven HERE is only what emerges when they are wired together:
 //
-//   1. Pre-selection + cascade: every participant chip renders is-on (aria-checked) by default;
-//      toggling one off shows "не участвует" in the ate list and removes it from the payer select.
-//   2. Branch reveal + renumber: selecting a category that does NOT support alcohol hides C–F and
-//      renumbers the payer step badge — driven by the fetched category's own `supports_alcohol`
-//      flag (UX-10), not by a hardcoded 'food'|'store'|'exc' slug.
-//   3. Happy submit: the MSW-received POST /api/expenses/ body is the REAL composite shape
-//      (participations[{person,ate,drank}] / alcohol[{kind:'volume'|'item'}] / payments[{payer,
-//      amount}], money strings) WITH a stable Idempotency-Key header; the success toast fires and
-//      balances/history/reports/trip are invalidated; then it navigates to balances.
-//   4. PAYMENTS_SUM_MISMATCH (a domain 400) reveals the payer-step field-error and does NOT navigate.
-//   5. AMBIGUOUS_MULTI_PAYER_NETTING (a domain 400) returns focus to step G via window.scrollTo and
-//      does NOT auto-decompose (no extra payment rows are fabricated; the submitted body had one).
+//   1. THE HEADLINE. A typical dinner — everyone eats, two drink — costs FIVE in-form pointer
+//      interactions and TWO typed numbers, with no typed text at all, and produces an exact POST
+//      body. (The sixth tap of the design's «6 тапов» is the «+» that opened this screen, which
+//      lives in the nav, not in this component.)
+//   2. The CTA: disabled without an amount, labelled with the live amount, and carrying the live
+//      coverage subtext — whose per-head figure never appears without its «ориентир» disclaimer.
+//   3. Auto-balance end to end: a co-payer types 86.40 on a €186.40 bill and the primary shows
+//      100.00 without anyone touching it (Ш5).
+//   4. The clamps AT THE UI LAYER: alcohol is bounded by what the dishes have not claimed and a
+//      dish by what alcohol has not.
+//   5. Domain-400 → section routing, including the three DISH codes, whose anchor and render site
+//      did not exist before this change (docs/NEXT-STEPS.md §4.5 — they would have shown SILENCE).
+//   6. The submit guards that keep an over-precise or missing money string from becoming a raw
+//      English DRF 400.
 //
-// The page reads useActiveTrip() (persons/currency/minorUnits), so each render wraps it in an
-// ActiveTripProvider mounted at the real /trips/:tripId/* layout route (it fetches trip + persons
-// from the shared MSW server). A fresh QueryClient per render isolates the cache; a sentinel
-// balances route observes the post-success navigation. window.scrollTo is stubbed (jsdom has no
-// layout) so the "use window.scrollTo, never the element focus-scroll API" contract is observable.
+// The page reads useActiveTrip() (persons/currency/minorUnits) and useSession() (which participant
+// the viewer claimed → the default payer), so every render mounts the real /trips/:tripId/* layout
+// route over the shared MSW server. window.scrollTo is stubbed (jsdom has no layout) so the
+// "window.scrollTo, never the element focus-scroll API" contract stays observable.
 
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -31,33 +34,30 @@ import { server } from "../../test/handlers";
 import * as greek from "../../test/fixtures/greek-trip";
 import { ActiveTripProvider } from "../../app/ActiveTripProvider";
 import { SessionProvider } from "../../app/SessionProvider";
-import { AddExpensePage } from "./AddExpensePage";
+import { AddExpensePage, EditExpensePage } from "./AddExpensePage";
+import { formatLocalDay } from "./expenseFormReducer";
 
 function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
   const utils = render(
-    // SessionProvider is now required: the page defaults the sole payer to the participant the
-    // signed-in user claimed (MEMBER-02), which needs the ['me'] identity. In the real app the
-    // provider wraps the router in main.tsx, so this mirrors production rather than accommodating
-    // the test.
     <QueryClientProvider client={queryClient}>
       <SessionProvider>
-      <MemoryRouter initialEntries={[`/trips/${greek.TRIP_ID}/expenses/new`]}>
-        <Routes>
-          <Route
-            path="/trips/:tripId/*"
-            element={
-              <ActiveTripProvider>
-                <Routes>
-                  <Route path="expenses/new" element={<AddExpensePage />} />
-                  <Route path="balances" element={<div>BALANCES HOME</div>} />
-                </Routes>
-              </ActiveTripProvider>
-            }
-          />
-        </Routes>
-      </MemoryRouter>
+        <MemoryRouter initialEntries={[`/trips/${greek.TRIP_ID}/expenses/new`]}>
+          <Routes>
+            <Route
+              path="/trips/:tripId/*"
+              element={
+                <ActiveTripProvider>
+                  <Routes>
+                    <Route path="expenses/new" element={<AddExpensePage />} />
+                    <Route path="balances" element={<div>BALANCES HOME</div>} />
+                  </Routes>
+                </ActiveTripProvider>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
       </SessionProvider>
     </QueryClientProvider>,
   );
@@ -65,7 +65,6 @@ function renderPage() {
 }
 
 beforeEach(() => {
-  // jsdom has no layout engine — stub scrollTo so the page's safeScrollTo is observable + harmless.
   vi.stubGlobal("scrollTo", vi.fn());
 });
 afterEach(() => {
@@ -73,201 +72,53 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The participant-chips region (step B). Chips AND ate/drank rows are both role=switch, so chip
- *  queries MUST be scoped here to disambiguate from the per-person ate/drank switches. */
-function chipsRegion(): HTMLElement {
-  return screen.getByRole("group", { name: "Участники" });
-}
+/** The amount card's big field — first on the screen and focused on open (Ш1). */
+const amountField = () => screen.getByLabelText("Сумма по чеку") as HTMLInputElement;
 
-/** A single participant chip (within step B) by member name. */
-function chip(name: string): HTMLElement {
-  return within(chipsRegion()).getByRole("switch", { name });
-}
+/** The auto-title field inside the amount card (pattern 12). */
+const titleField = () => screen.getByLabelText("Название расхода") as HTMLInputElement;
 
-/** Wait until the participant chips have rendered (persons query resolved). */
-async function waitForChips() {
-  await waitFor(() => expect(chip("Женя")).toBeInTheDocument());
-}
-
-/** The category tiles region (step A). */
-function categoryRegion(): HTMLElement {
-  return screen.getByRole("group", { name: "Категория" });
-}
+/** The record button, whatever it currently calls itself. */
+const cta = () => screen.getByRole("button", { name: /^(Записать|Сохраняю)/ });
 
 /**
- * Wait until the trip's category tiles have rendered AND one is selected.
+ * The payment counter's live region, addressed through the section that owns it.
  *
- * UX-10: the tiles ARE the fetched rows, so they cannot exist before the categories query resolves
- * — there is no hardcoded three-tile grid any more. Every test that touches the category or submits
- * has to wait for this, exactly as the real screen does.
+ * A bare `getByRole("status")` is ambiguous on this screen and has to stay that way: the reconcile
+ * notice mounts a SECOND `role="status"` region, permanently and deliberately — a live region that
+ * appears together with its first message is routinely missed by screen readers, so it is on the
+ * page from the first paint with nothing in it. Both regions are real, and each one is queried
+ * through the section it belongs to.
  */
+const paymentCounter = () =>
+  within(document.querySelector('[data-section="payers"]') as HTMLElement).getByRole("status");
+
+/**
+ * The reconcile notice, or null. Deliberately found among the LIVE REGIONS rather than by its own
+ * text: half the claim is that what it says is announced, so a query that could pass against a
+ * plain `<div>` would not be testing the thing.
+ */
+const reconcileNotice = () =>
+  screen.queryAllByRole("status").find((el) => el.textContent?.includes("пересчитаны")) ?? null;
+
+/** Wait until the roster has arrived and the fact rows are on screen. */
+async function waitForForm() {
+  await screen.findByRole("button", { name: /^Участвуют/ });
+}
+
+/** Wait until the trip's own category chips have resolved and one is selected (UX-10). */
 async function waitForCategories() {
   await waitFor(() =>
-    expect(within(categoryRegion()).getByRole("button", { name: /Еда/ })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    ),
+    expect(
+      within(screen.getByRole("radiogroup", { name: "Категория" })).getByRole("radio", {
+        name: "Еда",
+      }),
+    ).toHaveAttribute("aria-checked", "true"),
   );
 }
 
-describe("AddExpensePage — EXP-02 pre-selection + cascade", () => {
-  it("renders every participant chip is-on (aria-checked) by default", async () => {
-    renderPage();
-    await waitForChips();
-    // All six roster members render as checked chips (the literal EXP-02 pre-selection). Scoped to
-    // step B so the per-person ate/drank switches (also role=switch) don't collide.
-    for (const name of ["Женя", "Галя", "Толя", "Вика", "Тимофей", "Юля"]) {
-      expect(chip(name)).toHaveAttribute("aria-checked", "true");
-    }
-  });
-
-  it("toggling a chip off shows 'не участвует' and removes the member from the payer select", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await waitForChips();
-
-    // Before: the payer select offers Вика as an option.
-    const payerSelect = () => screen.getByLabelText("Кто платил") as HTMLSelectElement;
-    expect(
-      within(payerSelect())
-        .getAllByRole("option")
-        .some((o) => o.textContent?.includes("Вика")),
-    ).toBe(true);
-
-    // Toggle Вика OFF (the participant chip — scoped to step B).
-    await user.click(chip("Вика"));
-
-    // The ate list now marks Вика "не участвует" (cascade) …
-    await waitFor(() => expect(screen.getAllByText("не участвует").length).toBeGreaterThan(0));
-    // … and Вика is gone from the payer-select options.
-    expect(
-      within(payerSelect())
-        .getAllByRole("option")
-        .some((o) => o.textContent?.includes("Вика")),
-    ).toBe(false);
-  });
-});
-
-describe("AddExpensePage — branch reveal + renumber", () => {
-  it("selecting Магазин hides C–F and renumbers the payer step (G) to 3", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await waitForChips();
-
-    // Food default: «Кто ел?» (step C) is visible.
-    expect(screen.getByText("Кто ел?")).toBeInTheDocument();
-
-    // Switch the category to Магазин (store).
-    await user.click(screen.getByRole("button", { name: /Магазин/ }));
-
-    // C–F are hidden: «Кто ел?» / «Кто пил?» / «Алкоголь в счёте?» / «Алкогольные позиции» gone.
-    await waitFor(() => expect(screen.queryByText("Кто ел?")).not.toBeInTheDocument());
-    expect(screen.queryByText("Кто пил?")).not.toBeInTheDocument();
-    expect(screen.queryByText("Алкогольные позиции")).not.toBeInTheDocument();
-
-    // The payer step survives the branch collapse and is still reachable.
-    const payerStep = document.querySelector('[data-step="G"]') as HTMLElement;
-    expect(payerStep).toBeTruthy();
-    expect(within(payerStep).getByText("Кто платил?")).toBeInTheDocument();
-    // The ORDINAL is no longer painted: the badge that carried it forced a 40px left gutter on
-    // every section (indenting the CONTROLS, not just the heading) on a 390px phone, and it
-    // renumbered as branches opened and closed, promising a sequence that does not exist.
-    // stepNumber() itself is untouched and still covered directly in surveyReducer.test.ts.
-    expect(payerStep.querySelector(".step-num")).toBeNull();
-  });
-});
-
-describe("AddExpensePage — the trip's own category list (UX-10)", () => {
-  it("renders a tile per ACTIVE category, including one the trip invented", async () => {
-    renderPage();
-    await waitForCategories();
-
-    // «Паром» is not one of the three seeded defaults — under the old hardcoded
-    // 'food'|'store'|'exc' grid it could not be rendered, let alone selected, which is why a real
-    // trip's ferry tickets ended up filed as «Магазин».
-    const tiles = within(categoryRegion())
-      .getAllByRole("button")
-      .map((b) => b.textContent);
-    expect(tiles).toEqual(["Еда", "Магазин", "Экскурсии", "Паром"]);
-  });
-
-  it("does NOT offer a REMOVED category, even though the list returns it", async () => {
-    renderPage();
-    await waitForCategories();
-
-    // The fixture's «Такси» is status:"disabled". It stays in the API response on purpose — an
-    // expense filed under it must keep rendering its name in history — but offering it here would
-    // produce a bill the server rejects.
-    expect(within(categoryRegion()).queryByRole("button", { name: /Такси/ })).toBeNull();
-  });
-
-  it("selecting a trip-invented category hides C–F and posts ITS id", async () => {
-    const user = userEvent.setup();
-    let captured: Record<string, unknown> | null = null;
-    server.use(
-      http.post("*/api/expenses/", async ({ request }) => {
-        captured = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json(greek.tavernaDetail, { status: 201 });
-      }),
-    );
-    renderPage();
-    await waitForChips();
-    await waitForCategories();
-
-    await user.click(within(categoryRegion()).getByRole("button", { name: /Паром/ }));
-    // «Паром» does not support alcohol, so the eater/alcohol branch is gone — the same shape the
-    // old 'store' slug produced, now derived from the category's own flag.
-    await waitFor(() => expect(screen.queryByText("Кто ел?")).not.toBeInTheDocument());
-
-    const total = screen.getByLabelText("Сумма по чеку") as HTMLInputElement;
-    await user.clear(total);
-    await user.type(total, "40.00");
-    const payerAmt = screen.getByLabelText("Сумма плательщика") as HTMLInputElement;
-    await user.clear(payerAmt);
-    await user.type(payerAmt, "40.00");
-    await user.click(screen.getAllByRole("button", { name: "Добавить расход" })[0]);
-
-    await waitFor(() => expect(captured).not.toBeNull());
-    // The REAL server id of the chosen row — never a guessed 1/2/3.
-    expect((captured as unknown as { category: number }).category).toBe(greek.CATEGORY_IDS.ferry);
-  });
-
-  it("keeps the selected category when the roster resolves after it", async () => {
-    // The roster and the category list are independent fetches. When categories landed first, the
-    // roster's reseed a moment later used to wipe the selection back to "none" — leaving the survey
-    // with no category and submit permanently disabled. Delaying /persons/ makes that ordering
-    // deterministic instead of a race the suite would only sometimes hit.
-    server.use(
-      http.get("*/api/persons/", async () => {
-        await new Promise((r) => setTimeout(r, 60));
-        return HttpResponse.json({ next: null, previous: null, results: greek.persons });
-      }),
-    );
-    renderPage();
-    await waitForCategories();
-    await waitForChips();
-
-    // Still selected after the reseed, and submit is not gated shut.
-    expect(within(categoryRegion()).getByRole("button", { name: /Еда/ })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(screen.getAllByRole("button", { name: "Добавить расход" })[0]).toBeEnabled();
-  });
-
-  it("offers «Своя» as a link to the trip's settings screen", async () => {
-    renderPage();
-    await waitForCategories();
-
-    // Was a disabled «Скоро» stub. You notice you need «Паром» while entering the ferry ticket —
-    // that is where the door to the category list has to be.
-    const manage = within(categoryRegion()).getByRole("link", { name: /Своя/ });
-    expect(manage).toHaveAttribute("href", `/trips/${greek.TRIP_ID}/settings`);
-  });
-});
-
-describe("AddExpensePage — happy submit (the real composite body + Idempotency-Key)", () => {
-  it("POSTs the real body (participations/alcohol/payments + Idempotency-Key), toasts, invalidates, navigates", async () => {
+describe("AddExpensePage — the headline: a typical dinner is 5 in-form taps and 2 numbers", () => {
+  it("records the bill with five pointer interactions, no typed text, and an exact POST body", async () => {
     const user = userEvent.setup();
     let captured: Record<string, unknown> | null = null;
     let idemHeader: string | null = null;
@@ -279,67 +130,601 @@ describe("AddExpensePage — happy submit (the real composite body + Idempotency
       }),
     );
 
-    const { invalidateSpy } = renderPage();
-    await waitForChips();
-
-    // Fill the total to match the single payer's seeded amount → set the payer to the full total so
-    // the tally is EXACT. Default category food + alcohol off keeps the body simple + deterministic.
-    const total = screen.getByLabelText("Сумма по чеку") as HTMLInputElement;
-    await user.clear(total);
-    await user.type(total, "100.00");
-
-    const payerAmt = screen.getByLabelText("Сумма плательщика") as HTMLInputElement;
-    await user.clear(payerAmt);
-    await user.type(payerAmt, "100.00");
-
-    // The submit button is gated until the live categories query resolves (WR-04) — wait for it to
-    // enable so we never click while the seeded-fallback guard is still blocking submit.
-    await waitFor(() =>
-      expect(screen.getAllByRole("button", { name: "Добавить расход" })[0]).toBeEnabled(),
-    );
-    // Submit (the desktop rail + mobile bar both carry «Добавить расход»; click the first).
-    await user.click(screen.getAllByRole("button", { name: "Добавить расход" })[0]);
-
-    // The success toast fires …
-    expect(await screen.findByText("Расход добавлен")).toBeInTheDocument();
-
-    // … the POST body is the REAL composite shape.
-    await waitFor(() => expect(captured).not.toBeNull());
-    const body = captured as unknown as {
-      trip: number;
-      category: number;
-      total: string;
-      participations: { person: number; ate: boolean; drank: boolean }[];
-      alcohol: unknown[];
-      payments: { payer: number; amount: string }[];
+    // Every pointer interaction in the form goes through here, so the count is the test.
+    let taps = 0;
+    const tap = async (el: Element) => {
+      taps += 1;
+      await user.click(el);
     };
-    expect(body.trip).toBe(greek.TRIP_ID); // trip in the BODY
-    expect(body.total).toBe("100.00"); // money STRING
-    // One participation row per included member (6), each carrying both flags.
-    expect(body.participations.length).toBe(6);
-    expect(body.participations.every((p) => typeof p.ate === "boolean" && typeof p.drank === "boolean")).toBe(true);
-    // A single payment row (the seeded payer) summing to the total, as a string.
-    expect(body.payments).toEqual([{ payer: greek.PERSON_IDS.zhenya, amount: "100.00" }]);
-    // Alcohol off (food, gate Нет by default) → empty alcohol array.
-    expect(body.alcohol).toEqual([]);
-    // A stable Idempotency-Key header was sent.
+
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    // TAP 0 — «Сумма первая, в фокусе при открытии»: the field is already focused, so the bill
+    // total is typed with no tap at all. `keyboard` (not `type`) is what proves it: it goes to
+    // whatever holds focus.
+    expect(document.activeElement).toBe(amountField());
+    await user.keyboard("186.40"); // NUMBER 1 of 2
+    expect(amountField().value).toBe("186.40");
+
+    // TAP 1 — «Алкоголь — нет» opens the section AND is the «включить» of the tap table.
+    await tap(screen.getByRole("button", { name: "Алкоголь — нет" }));
+
+    // TAPS 2 and 3 — the two drinkers.
+    const drinkerFaces = within(screen.getByRole("group", { name: "Кто пил" }));
+    await tap(drinkerFaces.getByRole("switch", { name: "Женя" }));
+    await tap(drinkerFaces.getByRole("switch", { name: "Толя" }));
+
+    // TAP 4 — the alcohol amount field, then NUMBER 2 of 2.
+    const alcohol = screen.getByLabelText("Сумма алкоголя из счёта") as HTMLInputElement;
+    await tap(alcohol);
+    await user.keyboard("54.00");
+    expect(alcohol.value).toBe("54.00");
+
+    // The title was never touched — it wrote itself (pattern 12), and it is what gets submitted.
+    const autoTitle = titleField().value;
+    expect(autoTitle).toMatch(/^(Завтрак|Обед|Ужин|Поздний ужин) в .+, \d{2}\.\d{2}$/);
+
+    // TAP 5 — «Записать €186.40».
+    await tap(screen.getByRole("button", { name: "Записать €186.40" }));
+
+    // OUT-OF-UNIT, flagged: F7/F8 replaced the v1 success toast with the Ш6 undo toast, whose copy
+    // is the SERVER's echo of what it stored. Same claim (the write landed), v2 vocabulary.
+    expect(await screen.findByText("Записано · €186.40")).toBeInTheDocument();
+    await waitFor(() => expect(captured).not.toBeNull());
+
+    // FIVE taps in the form. The design's sixth is the «+» that opened the screen.
+    expect(taps).toBe(5);
+
+    // THE EXACT BODY — the real composite shape, money as strings, `person`/`payer` key names,
+    // and `personal_items: []` rather than an omitted key.
+    expect(captured).toEqual({
+      trip: greek.TRIP_ID,
+      category: greek.CATEGORY_IDS.food,
+      title: autoTitle,
+      date: formatLocalDay(new Date()),
+      total: "186.40",
+      participations: [
+        { person: greek.PERSON_IDS.zhenya, ate: true, drank: true },
+        { person: greek.PERSON_IDS.galya, ate: true, drank: false },
+        { person: greek.PERSON_IDS.tolya, ate: true, drank: true },
+        { person: greek.PERSON_IDS.vika, ate: true, drank: false },
+        { person: greek.PERSON_IDS.timofey, ate: true, drank: false },
+        { person: greek.PERSON_IDS.yulya, ate: true, drank: false },
+      ],
+      // «Сумма одним числом» = ONE «по объёму × 1» position on the wire.
+      alcohol: [{ kind: "volume", unit_price: "54.00", qty: "1" }],
+      // Nobody touched the payer: the elastic primary took the whole bill (invariant 8).
+      payments: [{ payer: greek.PERSON_IDS.zhenya, amount: "186.40" }],
+      personal_items: [],
+    });
     expect(typeof idemHeader).toBe("string");
     expect((idemHeader as unknown as string).length).toBeGreaterThan(0);
+  });
 
-    // balances + history + reports + trip were invalidated …
+  it("invalidates the server-owned views and opens the undo window", async () => {
+    const user = userEvent.setup();
+    const { invalidateSpy } = renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("100.00");
+    await user.click(cta());
+
     await waitFor(() => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["balances", greek.TRIP_ID] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["history", greek.TRIP_ID] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["reports", greek.TRIP_ID] });
     });
-
-    // … then it navigates to balances.
-    expect(await screen.findByText("BALANCES HOME")).toBeInTheDocument();
+    // OUT-OF-UNIT, flagged: the route no longer changes at 700ms. F7/F8 made the write's five-second
+    // undo toast the ONLY place a successful create navigates from — an undo the router can unmount
+    // is not an undo — so what lands here is the toast, and «then balances» is pinned in
+    // EditExpensePage.test.tsx («the undo toast» suite), which is willing to wait the five seconds.
+    expect(await screen.findByText("Записано · €186.40")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Отменить" })).toBeInTheDocument();
   });
 });
 
-describe("AddExpensePage — domain 400 routes to its step", () => {
-  it("PAYMENTS_SUM_MISMATCH reveals the payer-step error and does NOT navigate", async () => {
+describe("AddExpensePage — the CTA and its live subtext", () => {
+  it("is disabled until there is an amount, then names the amount it will record", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    // «Кнопка disabled без суммы» — and it says what it would do, not what is missing.
+    expect(screen.getByRole("button", { name: "Записать расход" })).toBeDisabled();
+
+    await user.keyboard("186.40");
+
+    const record = screen.getByRole("button", { name: "Записать €186.40" });
+    expect(record).toBeEnabled();
+
+    // …and it TRACKS the amount rather than being computed once. (It renders the parsed value, so
+    // «42» reads «€42.00» — the button says what will actually be recorded, not what was typed.)
+    await user.clear(amountField());
+    await user.keyboard("42");
+    expect(screen.getByRole("button", { name: "Записать €42.00" })).toBeInTheDocument();
+  });
+
+  it("carries the live coverage subtext «сегодня · на шестерых · по €31.07»", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    expect(screen.getByText("сегодня · на шестерых · по €31.07")).toBeInTheDocument();
+
+    // It is LIVE on both halves: excluding a participant changes the head count AND the estimate.
+    await user.click(screen.getByRole("button", { name: /^Участвуют/ }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Кто участвует" })).getByRole("switch", {
+        name: "Юля",
+      }),
+    );
+    expect(screen.getByText("сегодня · на пятерых · по €37.28")).toBeInTheDocument();
+
+    // …and on the date word.
+    await user.click(screen.getByRole("button", { name: /^Дата:/ }));
+    await user.click(screen.getByRole("radio", { name: "Вчера" }));
+    expect(screen.getByText("вчера · на пятерых · по €37.28")).toBeInTheDocument();
+  });
+
+  it("never shows the per-head estimate without its «ориентир» disclaimer", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    // Nothing to estimate yet → no estimate anywhere, and no disclaimer either.
+    expect(screen.queryByText(/ориентир/)).not.toBeInTheDocument();
+
+    await user.keyboard("186.40");
+
+    // The estimate appears in the fact row and in the CTA subtext — and the sentence that says the
+    // client does not decide the split appears with it. The client NEVER presents its own money as
+    // authoritative (CLAUDE.md core value).
+    expect(screen.getByRole("button", { name: "Участвуют все 6 · по €31.07" })).toBeInTheDocument();
+    expect(
+      screen.getByText("«по €31.07» — ориентир; точные доли посчитает сервер"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the disclaimer when the ONLY estimate left is the alcohol one", async () => {
+    // THE REACHABLE STATE A REVIEWER FOUND. The disclaimer used to be gated on the PARTICIPANT
+    // estimate, which exists only while the total is positive — but the per-drinker caption and the
+    // mint sentence are gated on the ALCOHOL amount instead. Clear «Сумма по чеку» with alcohol
+    // already entered and the screen carried client-computed money with nothing saying it was an
+    // ориентир: exactly what CLAUDE.md's core value forbids the client to do.
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await user.click(screen.getByRole("button", { name: "Алкоголь — нет" }));
+    const drinkers = within(screen.getByRole("group", { name: "Кто пил" }));
+    await user.click(drinkers.getByRole("switch", { name: "Женя" }));
+    await user.click(drinkers.getByRole("switch", { name: "Толя" }));
+    await user.type(screen.getByLabelText("Сумма алкоголя из счёта"), "54.00");
+
+    // Now the bill total goes — a correction that starts by emptying the field.
+    await user.clear(amountField());
+
+    // The participant estimate is gone with it: no fact-row figure, no CTA subtext.
+    expect(screen.getByRole("button", { name: "Участвуют все 6" })).toBeInTheDocument();
+    expect(screen.queryByText(/^сегодня · на шестерых/)).not.toBeInTheDocument();
+
+    // …but the per-drinker one is still on screen, and it is still the CLIENT's arithmetic.
+    expect(screen.getByText("€27.00")).toBeInTheDocument();
+    expect(screen.getByText("алкоголь €54.00 на двоих")).toBeInTheDocument();
+    expect(
+      screen.getByText("«по €27.00 на пившего» — ориентир; точные доли посчитает сервер"),
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing about an ориентир it is not showing", async () => {
+    // The other half of the same gate: the per-drinker figure EXISTS as soon as there is alcohol
+    // and a drinker, but it is DRAWN only inside the expanded one-number card. Collapse the card
+    // and the disclaimer must go with the figure it is about — a disclaimer quoting a number that
+    // is not on screen is its own kind of noise.
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await user.click(screen.getByRole("button", { name: "Алкоголь — нет" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Кто пил" })).getByRole("switch", { name: "Женя" }),
+    );
+    await user.type(screen.getByLabelText("Сумма алкоголя из счёта"), "54.00");
+    await user.clear(amountField());
+    expect(
+      screen.getByText("«по €54.00 на пившего» — ориентир; точные доли посчитает сервер"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^Алкоголь/ }));
+    expect(screen.getByRole("button", { name: "Алкоголь — €54.00, на одного" })).toBeInTheDocument();
+    expect(screen.queryByText(/ориентир/)).not.toBeInTheDocument();
+  });
+});
+
+describe("AddExpensePage — the fact rows (pattern 3)", () => {
+  it("states the value in the accessible name and carries aria-expanded", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    // The four defaults, verbatim from Ш1: «участвуют все, едят все, алкоголь не пьёт никто,
+    // платит автор всей суммой». The name is the FACT — never «настроить».
+    const participants = screen.getByRole("button", { name: "Участвуют все 6" });
+    expect(participants).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Ели все 6" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Алкоголь — нет" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Платил Женя (вы) · вся сумма" }),
+    ).toBeInTheDocument();
+
+    // «Отдельные блюда» is absent until somebody's «ел» is cleared.
+    expect(screen.queryByRole("button", { name: /Отдельные блюда/ })).not.toBeInTheDocument();
+
+    await user.click(participants);
+    // «после правки блок ОСТАЁТСЯ раскрытым» — the header keeps announcing expanded.
+    expect(screen.getByRole("button", { name: /^Кто участвует/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("spells a multi-payer row «Платили двое» — the artboard's nominative, not «двоих»", async () => {
+    // The count used to be `headCountPhrase(n).replace("на ", "")`, which strips the preposition off
+    // a GENITIVE phrase built for a different sentence («алкоголь €54.00 на двоих»). What is left is
+    // the wrong case for a subject: the row read «Платили двоих» against an artboard that reads
+    // «Платили двое». Both are correct Russian and only one of them is the copy.
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await user.click(screen.getByRole("button", { name: /^Платил/ }));
+    await user.click(screen.getByRole("button", { name: "Добавить плательщика" }));
+    // Collapse it again — the FACT ROW is where the head count is spelled out.
+    await user.click(screen.getByRole("button", { name: /^Кто платил/ }));
+
+    expect(screen.getByRole("button", { name: /^Платили двое/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Платили двоих/ })).not.toBeInTheDocument();
+  });
+
+  it("reveals «Отдельные блюда» when an eater checkbox is cleared, above «Алкоголь»", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.click(screen.getByRole("button", { name: "Ели все 6" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Кто ел общее" })).getByRole("switch", {
+        name: "Юля",
+      }),
+    );
+
+    // The section appears AND opens itself — the user just answered the question it asks about.
+    const dishes = screen.getByRole("button", { name: /^Отдельные блюда/ });
+    expect(dishes).toHaveAttribute("aria-expanded", "true");
+
+    // Fixed section order: «Отдельные блюда» sits BEFORE «Алкоголь» (the flow footnote; Ш4 draws
+    // it that way, and Ш3 omits it only because that bill has no dish).
+    const anchors = Array.from(document.querySelectorAll("[data-step]")).map((el) =>
+      el.getAttribute("data-step"),
+    );
+    expect(anchors).toEqual(["A", "B", "DISH", "E F", "G"]);
+  });
+});
+
+describe("AddExpensePage — payer auto-balance, end to end (Ш5)", () => {
+  it("a co-payer types 86.40 and the primary shows 100.00 without being touched", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await user.click(screen.getByRole("button", { name: /^Платил/ }));
+    await user.click(screen.getByRole("button", { name: "Добавить плательщика" }));
+
+    // The new row defaults to the next included member; make it Толя, as the artboard draws.
+    await user.selectOptions(
+      screen.getByLabelText("Соплательщик"),
+      String(greek.PERSON_IDS.tolya),
+    );
+    const coPayer = screen.getByLabelText("Сумма плательщика — Толя") as HTMLInputElement;
+    await user.clear(coPayer);
+    await user.type(coPayer, "86.40");
+
+    // «Толя ввёл 86.40 при чеке 186.40 → у Жени само 100.00» — nobody touched Женя's field.
+    expect((screen.getByLabelText("Сумма плательщика — Женя") as HTMLInputElement).value).toBe(
+      "100.00",
+    );
+    // The primary is still DERIVED: the badge reads «авто», not «вручную».
+    expect(screen.getByText("авто")).toBeInTheDocument();
+    expect(screen.queryByText("вручную")).not.toBeInTheDocument();
+    // …and the counter goes mint.
+    expect(paymentCounter()).toHaveTextContent(
+      "оплачено €186.40 из €186.40 — сходится",
+    );
+    // Nothing to level up on a bill that reconciles.
+    expect(screen.queryByRole("button", { name: "Выровнять" })).not.toBeInTheDocument();
+  });
+
+  it("a manual edit of the primary freezes the balance, and «Выровнять» tops it back up", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await user.click(screen.getByRole("button", { name: /^Платил/ }));
+
+    const primary = screen.getByLabelText("Сумма плательщика — Женя") as HTMLInputElement;
+    await user.clear(primary);
+    await user.type(primary, "90.00");
+
+    // «Ручная правка основного замораживает авто-баланс (бейдж «вручную»)».
+    expect(screen.getByText("вручную")).toBeInTheDocument();
+    expect(paymentCounter()).toHaveTextContent(
+      "оплачено €90.00 из €186.40 · осталось €96.40",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Выровнять" }));
+
+    expect((screen.getByLabelText("Сумма плательщика — Женя") as HTMLInputElement).value).toBe(
+      "186.40",
+    );
+    expect(paymentCounter()).toHaveTextContent(
+      "оплачено €186.40 из €186.40 — сходится",
+    );
+    // …and the badge is back to «авто» — the elastic primary took over again.
+    expect(screen.getByText("авто")).toBeInTheDocument();
+  });
+});
+
+describe("AddExpensePage — «блюда + алкоголь ≤ суммы чека», clamped at the UI layer", () => {
+  /** Reveal «Отдельные блюда» by clearing Юля's «ел», then add one empty dish row. */
+  async function revealDishRow(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Ели все 6" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Кто ел общее" })).getByRole("switch", {
+        name: "Юля",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Ещё блюдо" }));
+  }
+
+  it("clamps a dish by what alcohol and the bill leave", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await user.click(screen.getByRole("button", { name: "Алкоголь — нет" }));
+    await user.type(screen.getByLabelText("Сумма алкоголя из счёта"), "54.00");
+    await revealDishRow(user);
+
+    const price = screen.getByLabelText("Цена блюда — Юля") as HTMLInputElement;
+    await user.type(price, "500");
+
+    // 186.40 − 54.00 = 132.40 is all that is left for dishes; the field is rewritten to the bound
+    // rather than being allowed to describe a bill that cannot exist.
+    expect(price.value).toBe("132.40");
+  });
+
+  it("clamps the alcohol sum by what the dishes have not claimed", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await revealDishRow(user);
+    await user.type(screen.getByLabelText("Цена блюда — Юля"), "24.40");
+
+    await user.click(screen.getByRole("button", { name: /^Алкоголь/ }));
+    const alcohol = screen.getByLabelText("Сумма алкоголя из счёта") as HTMLInputElement;
+    await user.type(alcohol, "500");
+
+    expect(alcohol.value).toBe("162.00"); // 186.40 − 24.40
+  });
+
+  it("submits the dish under the real wire key (`personal_items[].person`)", async () => {
+    const user = userEvent.setup();
+    let captured: { personal_items?: unknown } | null = null;
+    server.use(
+      http.post("*/api/expenses/", async ({ request }) => {
+        captured = (await request.json()) as { personal_items?: unknown };
+        return HttpResponse.json(greek.tavernaWithDishDetail, { status: 201 });
+      }),
+    );
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await revealDishRow(user);
+    await user.type(screen.getByLabelText("Цена блюда — Юля"), "24.40");
+    await user.click(cta());
+
+    await waitFor(() => expect(captured).not.toBeNull());
+    // `person`, NOT the brief's `member_id` (docs/NEXT-STEPS.md §4.1); no `title`, because the
+    // «Отдельно: Юля» on screen is a PLACEHOLDER nobody typed.
+    expect((captured as unknown as { personal_items: unknown[] }).personal_items).toEqual([
+      { person: greek.PERSON_IDS.yulya, amount: "24.40" },
+    ]);
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// Correcting the bill total: the money survives the retype, and what the form   //
+// moves by itself is NAMED. (The blocker two reviewers found, at the screen.)    //
+// --------------------------------------------------------------------------- //
+//
+// The reducer stopped destroying money mid-retype and started reporting what it moved; nothing
+// consumed either half. These are the two claims that only exist once the page is wired: that the
+// bound is applied when the EDIT ENDS (a blur, not a keystroke), and that the person whose number
+// was rewritten is told so, out loud, in a live region, with a way to dismiss it.
+describe("AddExpensePage — a corrected total, and the notice that names what it moved", () => {
+  /** Женя fronts €186.40 and Толя puts in €86.40 of it — the bill from the design's own example. */
+  async function billWithCoPayer(user: ReturnType<typeof userEvent.setup>) {
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await user.click(screen.getByRole("button", { name: /^Платил/ }));
+    await user.click(screen.getByRole("button", { name: "Добавить плательщика" }));
+    await user.selectOptions(
+      screen.getByLabelText("Соплательщик"),
+      String(greek.PERSON_IDS.tolya),
+    );
+    const coPayer = screen.getByLabelText("Сумма плательщика — Толя") as HTMLInputElement;
+    await user.clear(coPayer);
+    await user.type(coPayer, "86.40");
+    return coPayer;
+  }
+
+  it("leaves the typed money ALONE while the total is being retyped", async () => {
+    const user = userEvent.setup();
+    const coPayer = await billWithCoPayer(user);
+
+    // Select-all-then-retype: the field passes through empty and then through «5» — five euros,
+    // a bill that holds none of Толя's €86.40. Clamping THERE is what used to shred the form.
+    await user.clear(amountField());
+    expect(coPayer.value).toBe("86.40");
+    await user.type(amountField(), "5");
+    expect(coPayer.value).toBe("86.40");
+    // …and nothing has been announced, because nothing has happened.
+    expect(reconcileNotice()).toBeNull();
+
+    await user.type(amountField(), "0.00");
+    expect(amountField().value).toBe("50.00");
+    expect(coPayer.value).toBe("86.40");
+  });
+
+  it("applies the bound when the edit ENDS, and says whose number it moved", async () => {
+    const user = userEvent.setup();
+    const coPayer = await billWithCoPayer(user);
+
+    await user.clear(amountField());
+    await user.type(amountField(), "50.00");
+    // Leaving the field is the commit — «внимание ушло с суммы, правка закончена».
+    await user.tab();
+
+    // The bill can no longer hold €86.40, so it holds €50.00 — and the form SAYS so, naming Толя
+    // rather than letting his field change under his hands.
+    expect(coPayer.value).toBe("50.00");
+    const notice = reconcileNotice();
+    expect(notice).not.toBeNull();
+    expect(notice).toHaveTextContent("Сумма чека изменилась — эти суммы пересчитаны:");
+    expect(notice).toHaveTextContent("Толя — теперь €50.00");
+    // It is a NOTICE, not an error: `role="status"`, announced politely, never `role="alert"`.
+    expect(notice).toHaveAttribute("aria-live", "polite");
+  });
+
+  it("names the alcohol too, and reads it out of a live region that was already there", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    // The live region is on the page from the first paint, with nothing in it — one that appears
+    // together with its first message is routinely missed by screen readers.
+    expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
+
+    await user.keyboard("186.40");
+    await user.click(screen.getByRole("button", { name: "Алкоголь — нет" }));
+    await user.type(screen.getByLabelText("Сумма алкоголя из счёта"), "54.00");
+
+    await user.clear(amountField());
+    await user.type(amountField(), "30.00");
+    await user.tab();
+
+    expect((screen.getByLabelText("Сумма алкоголя из счёта") as HTMLInputElement).value).toBe(
+      "30.00",
+    );
+    expect(reconcileNotice()).toHaveTextContent("Алкоголь — теперь €30.00");
+  });
+
+  it("«Понятно» clears the notice — and does NOT put the money back", async () => {
+    const user = userEvent.setup();
+    const coPayer = await billWithCoPayer(user);
+
+    await user.clear(amountField());
+    await user.type(amountField(), "50.00");
+    await user.tab();
+    const notice = reconcileNotice() as HTMLElement;
+    expect(notice).not.toBeNull();
+
+    await user.click(within(notice).getByRole("button", { name: "Понятно" }));
+
+    // Dismissing is «прочитал», not «отмени»: the bound stands, the report is history.
+    expect(reconcileNotice()).toBeNull();
+    expect(coPayer.value).toBe("50.00");
+    expect(amountField().value).toBe("50.00");
+  });
+
+  it("commits the pending total on SUBMIT, where no blur ever happens", async () => {
+    const user = userEvent.setup();
+    let captured: { total?: string; alcohol?: unknown } | null = null;
+    server.use(
+      http.post("*/api/expenses/", async ({ request }) => {
+        captured = (await request.json()) as { total?: string; alcohol?: unknown };
+        return HttpResponse.json(greek.tavernaDetail, { status: 201 });
+      }),
+    );
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await user.click(screen.getByRole("button", { name: "Алкоголь — нет" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Кто пил" })).getByRole("switch", { name: "Женя" }),
+    );
+    await user.type(screen.getByLabelText("Сумма алкоголя из счёта"), "54.00");
+
+    await user.clear(amountField());
+    await user.type(amountField(), "30.00");
+    // Enter inside the amount field submits the form WITHOUT blurring it — the one exit the blur
+    // hook cannot cover, and the reason `submit()` commits by calling the transition itself.
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(captured).not.toBeNull());
+    const body = captured as unknown as { total: string; alcohol: { unit_price: string }[] };
+    expect(body.total).toBe("30.00");
+    // The bill that was SENT holds what the bill says it holds — never €54.00 of alcohol in a
+    // €30.00 dinner, which is a server rejection (ALCOHOL_EXCEEDS_TOTAL) at best.
+    expect(body.alcohol).toEqual([{ kind: "volume", unit_price: "30.00", qty: "1" }]);
+    // …and the screen shows what was sent, so nothing moved behind the user's back.
+    expect((screen.getByLabelText("Сумма алкоголя из счёта") as HTMLInputElement).value).toBe(
+      "30.00",
+    );
+  });
+});
+
+describe("AddExpensePage — a domain 400 routes to its section", () => {
+  /** Fill the smallest submittable bill: an amount is all the elastic primary needs. */
+  async function fillMinimal(user: ReturnType<typeof userEvent.setup>) {
+    await waitForForm();
+    await waitForCategories();
+    await user.keyboard("100.00");
+  }
+
+  it("PAYMENTS_SUM_MISMATCH reveals the payer error, scrolls, and does NOT navigate", async () => {
     const user = userEvent.setup();
     server.use(
       http.post("*/api/expenses/", () =>
@@ -349,115 +734,321 @@ describe("AddExpensePage — domain 400 routes to its step", () => {
         ),
       ),
     );
+    const { container } = renderPage();
+    await fillMinimal(user);
+    await user.click(cta());
 
-    renderPage();
-    await waitForChips();
-
-    // Make the CLIENT tally pass (so the request is actually issued) — total === payer amount.
-    const total = screen.getByLabelText("Сумма по чеку") as HTMLInputElement;
-    await user.clear(total);
-    await user.type(total, "100.00");
-    const payerAmt = screen.getByLabelText("Сумма плательщика") as HTMLInputElement;
-    await user.clear(payerAmt);
-    await user.type(payerAmt, "100.00");
-
-    // Wait for the WR-04 submit gate to lift (live categories resolved) before clicking.
+    const anchor = await waitFor(() => {
+      const el = container.querySelector('[data-step~="G"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
     await waitFor(() =>
-      expect(screen.getAllByRole("button", { name: "Добавить расход" })[0]).toBeEnabled(),
+      expect(anchor).toHaveTextContent("Сумма плательщиков не сходится с итогом."),
     );
-    await user.click(screen.getAllByRole("button", { name: "Добавить расход" })[0]);
-
-    // The payer-step field-error surfaces …
-    expect(
-      await screen.findByText("Сумма плательщиков не сходится с итогом."),
-    ).toBeInTheDocument();
-    // … the page did NOT navigate away (still on the survey, no toast/balances).
-    expect(screen.queryByText("BALANCES HOME")).not.toBeInTheDocument();
-    expect(screen.queryByText("Расход добавлен")).not.toBeInTheDocument();
-    // … and the focus was returned via window.scrollTo (never the element focus-scroll API).
     expect(window.scrollTo).toHaveBeenCalled();
+    expect(screen.queryByText("BALANCES HOME")).not.toBeInTheDocument();
+    // OUT-OF-UNIT, flagged: the same negative, against the v2 toast copy — a rejected bill must not
+    // open an undo window over a record that was never written.
+    expect(screen.queryByText(/^Записано ·/)).not.toBeInTheDocument();
   });
 
-  it("AMBIGUOUS_MULTI_PAYER_NETTING returns to step G and does NOT auto-decompose", async () => {
+  it("PERSONAL_EXCEEDS_TOTAL renders its Russian copy at the DISH anchor (NEXT-STEPS §4.5)", async () => {
+    const user = userEvent.setup();
+    // No `detail`: the server's English wins when it exists, so the ONLY way to see the Russian
+    // copy is a code with no detail — which is also the case that used to render nothing at all,
+    // because the three dish codes resolve to a step and the step had no render site.
+    server.use(
+      http.post("*/api/expenses/", () =>
+        HttpResponse.json({ code: "PERSONAL_EXCEEDS_TOTAL" }, { status: 400 }),
+      ),
+    );
+    const { container } = renderPage();
+    await fillMinimal(user);
+    await user.click(cta());
+
+    const message =
+      "Отдельные блюда и алкоголь вместе не могут быть дороже всего счёта.";
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    // The anchor EXISTS even though this bill has no dish row at all — PERSONAL_ITEM_UNKNOWN_PERSON
+    // is precisely the rejection whose owner is no longer a dish candidate.
+    const anchor = container.querySelector('[data-step~="DISH"]');
+    expect(anchor).not.toBeNull();
+    expect(anchor as HTMLElement).toHaveTextContent(message);
+    expect(window.scrollTo).toHaveBeenCalled();
+    // It is a SECTION error, not the generic banner.
+    expect(screen.queryByText("Не удалось сохранить расход")).not.toBeInTheDocument();
+  });
+
+  it("AMBIGUOUS_MULTI_PAYER_NETTING returns to the payer section and does NOT auto-decompose", async () => {
     const user = userEvent.setup();
     const bodies: { payments: unknown[] }[] = [];
     server.use(
       http.post("*/api/expenses/", async ({ request }) => {
         bodies.push((await request.json()) as { payments: unknown[] });
-        return HttpResponse.json(
-          {
-            code: "AMBIGUOUS_MULTI_PAYER_NETTING",
-            detail: "Несколько должников и несколько получателей — упростите.",
-          },
-          { status: 400 },
-        );
+        return HttpResponse.json({ code: "AMBIGUOUS_MULTI_PAYER_NETTING" }, { status: 400 });
       }),
     );
-
     renderPage();
-    await waitForChips();
+    await fillMinimal(user);
+    await user.click(cta());
 
-    const total = screen.getByLabelText("Сумма по чеку") as HTMLInputElement;
-    await user.clear(total);
-    await user.type(total, "100.00");
-    const payerAmt = screen.getByLabelText("Сумма плательщика") as HTMLInputElement;
-    await user.clear(payerAmt);
-    await user.type(payerAmt, "100.00");
-
-    // Wait for the WR-04 submit gate to lift (live categories resolved) before clicking.
-    await waitFor(() =>
-      expect(screen.getAllByRole("button", { name: "Добавить расход" })[0]).toBeEnabled(),
-    );
-    await user.click(screen.getAllByRole("button", { name: "Добавить расход" })[0]);
-
-    // The recoverable error is shown on the payer step, focus returned via scrollTo.
-    expect(await screen.findByText(/Несколько должников/)).toBeInTheDocument();
+    // The copy now names the way OUT, not just the shape of the problem (docs/NEXT-STEPS.md §4.4).
+    expect(await screen.findByText(/упростите: пусть счёт оплатит один человек/)).toBeInTheDocument();
     expect(window.scrollTo).toHaveBeenCalled();
-    // The SPA did NOT navigate and did NOT auto-decompose: exactly one payment row was submitted
-    // (the user's single payer), and no extra payments were fabricated client-side.
-    expect(screen.queryByText("BALANCES HOME")).not.toBeInTheDocument();
+    // The SPA never decomposes an ambiguous split for the user: one payment was sent, and one payer
+    // row is still on screen.
     expect(bodies).toHaveLength(1);
     expect(bodies[0].payments).toHaveLength(1);
-    // The on-screen payer rows are still exactly one (no fabricated decomposition rows).
-    expect(screen.getAllByLabelText("Сумма плательщика")).toHaveLength(1);
+    expect(screen.getAllByLabelText(/^Сумма плательщика/)).toHaveLength(1);
+  });
+
+  it("a 409 is a conflict banner, not a field error", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/api/expenses/", () =>
+        HttpResponse.json({ code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH" }, { status: 409 }),
+      ),
+    );
+    renderPage();
+    await fillMinimal(user);
+    await user.click(cta());
+
+    expect(await screen.findByText("Похоже, расход уже сохранён")).toBeInTheDocument();
+  });
+
+  it("a 5xx keeps the input and REUSES the same Idempotency-Key on retry", async () => {
+    const user = userEvent.setup();
+    const keys: (string | null)[] = [];
+    server.use(
+      http.post("*/api/expenses/", ({ request }) => {
+        keys.push(request.headers.get("Idempotency-Key"));
+        return HttpResponse.json({ detail: "boom" }, { status: 500 });
+      }),
+    );
+    renderPage();
+    await fillMinimal(user);
+    await user.click(cta());
+
+    expect(
+      await screen.findByText("Сервер не ответил. Введённое сохранено — попробуйте ещё раз."),
+    ).toBeInTheDocument();
+    expect(amountField().value).toBe("100.00"); // nothing was discarded
+
+    await user.click(cta());
+    await waitFor(() => expect(keys).toHaveLength(2));
+    // A retry of the SAME attempt must replay server-side, never duplicate the expense.
+    expect(keys[0]).toBe(keys[1]);
+    expect(typeof keys[0]).toBe("string");
   });
 });
 
-describe("AddExpensePage — WR-04: never submit a seeded-fallback category id on a cold deep-link", () => {
-  it("blocks submit while the live categories query is unresolved (no cache) — no POST fires", async () => {
+describe("AddExpensePage — the client-side submit guards (no raw English 400s)", () => {
+  it("refuses an over-precise payer amount that the truncating tally reads as EXACT", async () => {
     const user = userEvent.setup();
-    let postCount = 0;
-    // Cold deep-link: GET /api/categories/ HANGS (never resolves), so neither the live query nor any
-    // cache (fresh QueryClient per render → no setup-seed / reports entry) resolves the real ids.
-    // resolveCategoryIds would fall back to the SEEDED 1/2/3 guess — which WR-04 must NEVER submit.
+    let posts = 0;
     server.use(
-      http.get("*/api/categories/", () => new Promise<Response>(() => {})), // hangs forever
       http.post("*/api/expenses/", () => {
-        postCount += 1;
+        posts += 1;
         return HttpResponse.json(greek.tavernaDetail, { status: 201 });
       }),
     );
-
     renderPage();
-    await waitForChips();
+    await waitForForm();
+    await waitForCategories();
 
-    // Make the client tally EXACT so the ONLY thing that can stop submit is the WR-04 categories gate.
-    const total = screen.getByLabelText("Сумма по чеку") as HTMLInputElement;
-    await user.clear(total);
-    await user.type(total, "100.00");
-    const payerAmt = screen.getByLabelText("Сумма плательщика") as HTMLInputElement;
-    await user.clear(payerAmt);
-    await user.type(payerAmt, "100.00");
+    await user.keyboard("100.00");
+    await user.click(screen.getByRole("button", { name: /^Платил/ }));
+    const primary = screen.getByLabelText("Сумма плательщика — Женя") as HTMLInputElement;
+    await user.clear(primary);
+    await user.type(primary, "100.001"); // truncates to 100.00 → the tally calls it exact
+    await user.click(cta());
 
-    // The submit buttons are DISABLED (the live categories query is still in flight, no cache) …
-    for (const btn of screen.getAllByRole("button", { name: "Добавить расход" })) {
-      expect(btn).toBeDisabled();
-    }
+    expect(
+      await screen.findByText(
+        "Проверьте суммы плательщиков: число без минуса и без лишних знаков после запятой.",
+      ),
+    ).toBeInTheDocument();
+    expect(posts).toBe(0);
+  });
 
-    // … and clicking the disabled button fires NO request — the seeded-fallback id never reaches
-    // the server. (A disabled button dispatches no click, so this also proves the gate at the UI.)
-    await user.click(screen.getAllByRole("button", { name: "Добавить расход" })[0]);
-    expect(postCount).toBe(0);
-    expect(screen.queryByText("Расход добавлен")).not.toBeInTheDocument();
+  it("refuses a dish row with no price instead of sending an empty money string", async () => {
+    const user = userEvent.setup();
+    let posts = 0;
+    server.use(
+      http.post("*/api/expenses/", () => {
+        posts += 1;
+        return HttpResponse.json(greek.tavernaWithDishDetail, { status: 201 });
+      }),
+    );
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("100.00");
+    await user.click(screen.getByRole("button", { name: "Ели все 6" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Кто ел общее" })).getByRole("switch", {
+        name: "Юля",
+      }),
+    );
+    // An ADDED row with no price would reach DRF as «A valid number is required».
+    await user.click(screen.getByRole("button", { name: "Ещё блюдо" }));
+    await user.click(cta());
+    const dishMessage =
+      "Укажите цену отдельного блюда: число больше нуля, без лишних знаков после запятой.";
+    expect(await screen.findByText(dishMessage)).toBeInTheDocument();
+    expect(posts).toBe(0); // the attempt never left the browser
+
+    // Nor does a row priced ZERO — a well-formed money string the engine still refuses
+    // (PERSONAL_ITEM_NOT_POSITIVE). «Блюдо за 0» is not a thing: a person who ate nothing and
+    // ordered nothing simply has no dish row at all.
+    await user.type(screen.getByLabelText("Цена блюда — Юля"), "0.00");
+    await user.click(cta());
+    expect(await screen.findByText(dishMessage)).toBeInTheDocument();
+    expect(posts).toBe(0);
+
+    // …and a real price goes through.
+    await user.clear(screen.getByLabelText("Цена блюда — Юля"));
+    await user.type(screen.getByLabelText("Цена блюда — Юля"), "24.40");
+    await user.click(cta());
+    await waitFor(() => expect(posts).toBe(1));
+  });
+
+  it("still submits a cleared «ел» with NO dish — «человек платит 0 за еду»", async () => {
+    const user = userEvent.setup();
+    let captured: { participations: { person: number; ate: boolean }[] } | null = null;
+    server.use(
+      http.post("*/api/expenses/", async ({ request }) => {
+        captured = (await request.json()) as { participations: { person: number; ate: boolean }[] };
+        return HttpResponse.json(greek.tavernaDetail, { status: 201 });
+      }),
+    );
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("100.00");
+    await user.click(screen.getByRole("button", { name: "Ели все 6" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Кто ел общее" })).getByRole("switch", {
+        name: "Юля",
+      }),
+    );
+    await user.click(cta());
+
+    await waitFor(() => expect(captured).not.toBeNull());
+    const body = captured as unknown as {
+      participations: { person: number; ate: boolean }[];
+      personal_items: unknown[];
+    };
+    // She is STILL a participation row — absence would mean «не участвует», which is a different
+    // bill — she just did not eat the shared food, and she has no dish.
+    expect(body.participations).toContainEqual({
+      person: greek.PERSON_IDS.yulya,
+      ate: false,
+      drank: false,
+    });
+    expect(body.personal_items).toEqual([]);
+  });
+});
+
+describe("ExpenseSurveyPage — the EDIT path still round-trips (F7 owns its screen; this is the seam)", () => {
+  // The v2 rewrite replaced the whole render of a component that serves BOTH modes. Edit mode's own
+  // screen — the section anchor, dish hydration, the draft — is F7's unit; what is pinned here is
+  // only that the rewrite did not break the round trip: the recorded bill comes back into the form
+  // and an UNTOUCHED save PUTs it back unchanged (the f2747ef regression, where a bill silently
+  // re-split over people who had not eaten).
+  function renderEdit() {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <SessionProvider>
+          <MemoryRouter
+            initialEntries={[
+              `/trips/${greek.TRIP_ID}/expenses/${greek.EXPENSE_IDS.taverna}/edit`,
+            ]}
+          >
+            <Routes>
+              <Route
+                path="/trips/:tripId/*"
+                element={
+                  <ActiveTripProvider>
+                    <Routes>
+                      <Route path="expenses/:expenseId/edit" element={<EditExpensePage />} />
+                      <Route path="expenses/:expenseId" element={<div>EXPENSE CARD</div>} />
+                    </Routes>
+                  </ActiveTripProvider>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </SessionProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("hydrates the recorded bill and PUTs it back unchanged, with a reason and no Idempotency-Key", async () => {
+    const user = userEvent.setup();
+    let captured: Record<string, unknown> | null = null;
+    let idemHeader: string | null = null;
+    server.use(
+      http.put("*/api/expenses/:id/", async ({ request }) => {
+        captured = (await request.json()) as Record<string, unknown>;
+        idemHeader = request.headers.get("Idempotency-Key");
+        return HttpResponse.json(greek.tavernaDetail);
+      }),
+    );
+
+    renderEdit();
+    await waitFor(() => expect(amountField().value).toBe("186.40"));
+    expect(titleField().value).toBe("Ужин в таверне");
+    // A recorded title is a human's title whoever typed it — it must never regenerate under an edit.
+    expect(screen.getByText("отредактировано")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Сохранить изменения" }));
+    await user.type(screen.getByLabelText("Причина правки"), "проверка");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(captured).not.toBeNull());
+    expect(captured).toEqual({
+      trip: greek.TRIP_ID,
+      category: greek.CATEGORY_IDS.food,
+      title: "Ужин в таверне",
+      date: "2026-05-02",
+      total: "186.40",
+      participations: greek.tavernaDetail.participations,
+      // «Поштучно»/«по объёму» rows round-trip as entered — and the server's 4-decimal «2.0000»
+      // comes back as «2», which is what makes an untouched save submittable at all.
+      alcohol: [{ kind: "volume", unit_price: "27.00", qty: "2" }],
+      payments: [{ payer: greek.PERSON_IDS.zhenya, amount: "186.40" }],
+      personal_items: [],
+      reason: "проверка",
+    });
+    // A PUT is a full replace — a replay converges, so it carries no idempotency key.
+    expect(idemHeader).toBeNull();
+  });
+});
+
+describe("AddExpensePage — WR-04: never submit a guessed category id", () => {
+  it("keeps the CTA disabled while the trip's category list is unresolved", async () => {
+    const user = userEvent.setup();
+    let posts = 0;
+    server.use(
+      http.get("*/api/categories/", () => new Promise<Response>(() => {})), // hangs forever
+      http.post("*/api/expenses/", () => {
+        posts += 1;
+        return HttpResponse.json(greek.tavernaDetail, { status: 201 });
+      }),
+    );
+    renderPage();
+    await waitForForm();
+
+    await user.keyboard("100.00");
+    const record = screen.getByRole("button", { name: /^Записать/ });
+    expect(record).toBeDisabled();
+
+    await user.click(record);
+    expect(posts).toBe(0);
   });
 });

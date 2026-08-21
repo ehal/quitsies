@@ -216,6 +216,118 @@ export const tavernaDetail: ExpenseDetailT = {
 };
 
 // --------------------------------------------------------------------------- //
+// Ф2 — the SAME taverna bill with one personal line item («отдельное блюдо»).
+//
+// This is the flagship case of the whole phase, and it is the reason the dish layer exists:
+// clearing someone's «ел» used to mean "she pays nothing", because the only two answers were
+// «делим на всех» and «не участвует». Юля did not share the table's meze — she ordered her own
+// plate — so the bill partitions into THREE layers instead of two:
+//
+//     общая еда €108.00 / 5 = €21.60   +   блюдо Юли €24.40   +   алкоголь €54.00 / 2 = €27.00
+//     108.00 + 24.40 + 54.00 == 186.40                                   (the pinned arithmetic)
+//
+// Every number below is the SERVER's, mirrored verbatim from the backend's own flagship test
+// (tests/backend/test_expenses_api.py::test_create_with_personal_item_returns_component_and_rows)
+// so the fixture cannot drift from the engine: the dish is EXACT (it never passes through the
+// largest-remainder allocator), the alcohol splits over the two drinkers, and only what is left
+// over is shared food across the five eaters. Юля's €24.40 then rolls up WHOLE onto Тимофей's
+// payer node (€21.60 of his own + her €24.40 = €46.00), undiluted — that roll-up is the claim the
+// couples model rests on.
+//
+// WHY THIS IS A SECOND FIXTURE AND NOT AN EDIT TO `tavernaDetail`: the dishless bill above is
+// asserted, value by value, by screens this phase does not own (the expense card reads its
+// food_component 132.40 and its 31.07/31.06 shares). Both bills are real server responses; a
+// dish is not a variant of a bill, it is a different bill. Consume THIS one wherever a dish must
+// be on screen and leave the other one alone.
+//
+// ⚠ TYPE + PARSE BOUNDARY: `api/dto.ts` does not yet declare either Ф2 response field, and zod
+// STRIPS every key it was not told about — so `ExpenseDetail.parse(tavernaWithDishDetail)` still
+// succeeds today and silently drops `personal_items` + `breakdown.personal_component` on the way
+// through. That is why the type below is declared HERE rather than imported: the fixture states
+// the real wire shape (docs/NEXT-STEPS.md §4.1) ahead of the reader that will consume it. Until
+// dto.ts carries both fields, a test that needs the dish to survive the parse boundary must read
+// this object directly instead of going through the API wrapper.
+// --------------------------------------------------------------------------- //
+
+/** One echoed dish row — `person` (never `member_id`), a display-only title, money as a string. */
+export interface PersonalItemRowT {
+  person: number;
+  title: string;
+  amount: string;
+}
+
+/**
+ * The enriched detail PLUS the two ADDITIVE Ф2 response fields the backend always emits:
+ * `breakdown.personal_component` ("0.00" on a dishless bill) and the top-level `personal_items`
+ * ([] on a dishless bill), echoed from the stored PersonalItem rows and NEVER derived from the
+ * shares — an owner's share is dish + alcohol, so a share cannot be read back as a dish amount.
+ */
+export type ExpenseDetailWithDishesT = Omit<ExpenseDetailT, "breakdown"> & {
+  breakdown: ExpenseDetailT["breakdown"] & { personal_component: string };
+  personal_items: PersonalItemRowT[];
+};
+
+/** The dish rows as the server echoes them back (the request may omit `title`; the echo cannot). */
+export const tavernaPersonalItems: PersonalItemRowT[] = [
+  { person: PERSON_IDS.yulya, title: "Отдельно: Юля", amount: "24.40" },
+];
+
+export const tavernaWithDishDetail: ExpenseDetailWithDishesT = {
+  expense: {
+    id: EXPENSE_IDS.taverna,
+    trip: TRIP_ID,
+    category: CATEGORY_IDS.food,
+    title: "Ужин в таверне",
+    date: "2026-05-02",
+    total: "186.40",
+    status: "active",
+  },
+  breakdown: {
+    // Пять едоков по 21.60; Женя и Толя ещё по 27.00 алкоголя; Юля — только её блюдо, 24.40.
+    per_individual: [
+      { person: PERSON_IDS.zhenya, amount: "48.60" }, // 21.60 еда + 27.00 алкоголь
+      { person: PERSON_IDS.galya, amount: "21.60" },
+      { person: PERSON_IDS.tolya, amount: "48.60" }, // 21.60 еда + 27.00 алкоголь
+      { person: PERSON_IDS.vika, amount: "21.60" },
+      { person: PERSON_IDS.timofey, amount: "21.60" },
+      { person: PERSON_IDS.yulya, amount: "24.40" }, // ТОЛЬКО её блюдо — общей еды она не ела
+    ],
+    // Rolled up onto the 3 payer nodes. Тимофей carries Юля's dish WHOLE: 21.60 + 24.40 = 46.00.
+    per_payer_charge: [
+      { payer: PERSON_IDS.zhenya, amount: "70.20" }, // 48.60 + Галя 21.60
+      { payer: PERSON_IDS.tolya, amount: "70.20" }, // 48.60 + Вика 21.60
+      { payer: PERSON_IDS.timofey, amount: "46.00" }, // 21.60 + Юля 24.40, undiluted
+    ],
+    // Signed: Женя fronted the whole 186.40 and is charged 70.20 => +116.20. Sums to zero.
+    per_payer_balance: [
+      { payer: PERSON_IDS.zhenya, amount: "116.20" },
+      { payer: PERSON_IDS.tolya, amount: "-70.20" },
+      { payer: PERSON_IDS.timofey, amount: "-46.00" },
+    ],
+    // The THREE components, as exact decimal strings: 108.00 + 54.00 + 24.40 == 186.40 (INV-2).
+    food_component: "108.00",
+    alcohol_component: "54.00",
+    personal_component: "24.40",
+  },
+  // Юля is a participation row with `ate: false` — she is ON the bill (that is what makes her
+  // dish legal at all: an owner with no participation row is PERSONAL_ITEM_UNKNOWN_PERSON), she
+  // just ate none of the shared food. Two drinkers, so the alcohol is 54.00 / 2 = 27.00 each.
+  participations: [
+    { person: PERSON_IDS.zhenya, ate: true, drank: true },
+    { person: PERSON_IDS.galya, ate: true, drank: false },
+    { person: PERSON_IDS.tolya, ate: true, drank: true },
+    { person: PERSON_IDS.vika, ate: true, drank: false },
+    { person: PERSON_IDS.timofey, ate: true, drank: false },
+    { person: PERSON_IDS.yulya, ate: false, drank: false },
+  ],
+  payments: [{ payer: PERSON_IDS.zhenya, amount: "186.40" }],
+  alcohol_lines: [{ kind: "volume", unit_price: "27.00", qty: "2.0000" }],
+  personal_items: tavernaPersonalItems,
+  receipt,
+  balances,
+};
+
+// --------------------------------------------------------------------------- //
 // Reports — compute_trip_reports {by_category:[{category,name,total}], by_payer:[{payer,total}]}.
 // Includes a €0.00 category (the comped Free walking tour) to exercise the calm `.zero` row.
 // --------------------------------------------------------------------------- //

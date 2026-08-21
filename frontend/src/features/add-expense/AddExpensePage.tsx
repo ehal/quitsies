@@ -1,105 +1,338 @@
-// AddExpensePage.tsx — the HERO screen: the guided A→H expense survey, in BOTH of its modes.
+// AddExpensePage.tsx — the Ф2 expense form v2, in BOTH of its modes.
 //
 //   /trips/:tripId/expenses/new        → AddExpensePage   (EXP-02, a single POST /api/expenses/)
 //   /trips/:tripId/expenses/:id/edit   → EditExpensePage  (UX-04, a single PUT  /api/expenses/:id/)
 //
-// ONE component, two modes, deliberately. Until UX-04 there was no edit screen at all: a typo in
-// the total meant deleting the expense and walking the whole seven-step survey again. The obvious
-// shortcut — copying this file — would have forked five hard-won fixes that live in it (the payer
-// mirror, comma decimals, the authoritative category ids, the over-precision guard, the RHF-owned
-// total) and they would have drifted within a week. `expenseId` is the only difference: when it is
-// present the screen hydrates from that expense and PUTs; otherwise it starts blank and POSTs.
+// WHAT REPLACED WHAT. The A→H branching survey (steps.tsx + surveyReducer.ts, both deleted) asked
+// seven numbered questions down 2.8 screens and cost ~10 taps, 4 typed numbers and a typed title
+// for a dinner. v2 asks NOTHING it can answer itself: every section whose default is already right
+// lives as a one-line FACT ROW («Участвуют все 6 · по €31.07»), the bill total is the first field
+// and opens focused, and the title writes itself from the clock and the category. The acceptance
+// criterion is one screen, SIX taps and TWO numbers for the typical dinner — one of those taps is
+// the «+» that opened this screen, so five of them happen in here: expand «Алкоголь», two drinker
+// faces, the alcohol amount field, «Записать».
 //
-// One job either way: capture ONE shared expense as a branching survey and send it in a SINGLE
-// request. The server computes the split (food/alcohol components, per-person shares, per-payer
-// roll-up, reconciliation) and returns it — the client NEVER derives money. The one exception is
-// the LiveTally echo (the user's own typed payer amounts vs the typed total), the single permitted
-// client arithmetic (CLAUDE.md §5).
+// SECTION ORDER IS FIXED, and it is the flow artboards' footnote, not this file's opinion:
+//   Сумма → Категории → Участвуют → Ели → Отдельные блюда (conditional) → Алкоголь → Платил → CTA.
+// Ш3 draws no dish section only because that bill has none — «Отдельные блюда» appears exactly when
+// somebody's «ел» is cleared (`showPersonalItems`), and it sits ABOVE «Алкоголь» when it does.
 //
-// Architecture (two cooperating state owners, mirroring CreateTripPage):
-//   - useReducer(surveyReducer): the survey draft — branch reveal, visible-step renumber,
-//     cascade-on-exclude. All participants pre-selected (EXP-02); excluding one cascades.
-//   - react-hook-form + zod: field validation for the static A-step fields (date/total) mirroring
-//     the server's per-step rules. €0.00 comped is VALID.
+// ARCHITECTURE — one state owner, four pure modules, twelve dumb sections:
+//   · `expenseFormReducer` owns the whole draft (total included — v1 split the total between RHF
+//     and the reducer and the live tally read the wrong one for a release; there is no second
+//     owner here any more, and no `useForm`). Its transitions delegate every bound and every
+//     reconcile to the pure layer.
+//   · `autoTitle` / `payerBalance` / `componentClamps` / `tally` own ALL the arithmetic. This file
+//     adds exactly ONE numeric helper — `perHeadMinor`, the per-head ОРИЕНТИР the design asks for
+//     in three places — and it carries the same header contract they do (see below).
+//   · `formSections.tsx` renders. It holds no state and no money math; money reaches it already
+//     formatted, as a string.
+//   · `addExpenseSchema` still validates the two scalars and still owns `isValidMoney` — the guard
+//     that keeps an over-precise «2.001» or a pasted «-5.00» from becoming a raw English DRF 400.
 //
-// Submit (single POST):
-//   1. Re-validate the tally (integer minor units). If NOT exact → reveal the payer field-error and
-//      window.scrollTo the payer step (NEVER the element focus-scroll API — it breaks the embedded
-//      preview, CLAUDE.md §5), preserve all input, submit nothing.
-//   2. If exact → disable the button, swap to «Сохраняю…», POST createExpense(toPayload(state),
-//      idemKey) with a STABLE Idempotency-Key minted ONCE per submit attempt (a ref, not per render
-//      — Pitfall 3). On success → invalidate balances/history/reports/trip, toast «Расход добавлен»,
-//      navigate. On error (toUiError): a domain 400 routes to its survey step via domainCodeToStep
-//      (AMBIGUOUS_MULTI_PAYER_NETTING → step G, recoverable, NEVER auto-decompose); a 409 → conflict
-//      banner; 5xx/network → retryable banner (input preserved, key reused on retry); 401/403 handled.
+// THE CLIENT NEVER PRESENTS ITS OWN MONEY AS AUTHORITATIVE. «по €31.07», «по €27.00 на пившего» and
+// the mint «еда … + алкоголь …» sentence are ОРИЕНТИР and ship with the disclaimer the artboard
+// draws under them; the server computes the real split and returns it. That is the project's core
+// value, and it is why the estimate lives in one clearly-labelled function instead of being spread
+// over the render.
 //
-// Submit (EDIT): no idempotency key — a PUT is a full replace, so a replay converges rather than
-// duplicating; the button stays disabled while pending and nothing auto-retries. The reason is
-// mandatory (the server writes an `action="edit"` audit row and refuses a blank one), so it is
-// captured as the confirm step in EditReasonSheet rather than bolted onto the button.
+// PRESERVED FROM v1 DELIBERATELY (each one is a bug that already shipped once):
+//   · domain-400 → section routing + the conflict / forbidden / retryable banners;
+//   · a STABLE per-attempt Idempotency-Key, minted once in a ref and reused across retries;
+//   · the `isValidMoney` submit guards on every free-typed money string;
+//   · `window.scrollTo` only — never the element focus-scroll API (banned by a11y.sweep.test.tsx).
+//
+// THREE THINGS THIS SCREEN DOES THAT NO SCREEN IN THIS APP DID BEFORE (Ф2 §9, §10, §11):
+//   · IT REMEMBERS. `formDraft.ts` persists the create-mode draft, so «черновик новой записи живёт
+//     до записи (переживает уход с экрана)» is literally true — leaving for trip settings, a
+//     backgrounded phone, or a cold tab all come back to the same half-filled bill. Never in edit
+//     mode (the record is already durable server-side), and cleared the moment a create succeeds.
+//   · IT CAN BE UNDONE. The record goes to the server the instant «Записать» is tapped — that is
+//     what makes it survive a dying phone in a taverna — and a 5-second toast «Записано · €186.40»
+//     offers «Отменить», which is a REAL audited soft-delete (undoDelete.ts), not a client-side
+//     buffer. The route change waits for that toast: an undo that the router can unmount out from
+//     under the user is not an undo.
+//   · IT OFFERS THE LAST MEAL. «Как вчера» copies the composition of the newest food bill of the
+//     last 48 hours — category, eaters, drinkers, payer — and NOT one amount from it. It sits at
+//     the very top of the form body (Ш0's markup; pattern 16's prose says «над категориями» and
+//     the artboard wins), and nothing is applied without a tap.
+//
+// THE «DISH» ERROR STEP IS CLOSED HERE (docs/NEXT-STEPS.md §4.5). The three dish rejections now
+// resolve to a step, which means `onSurveyError` takes the `setStepError` branch instead of the
+// banner — so without a render site and a DOM anchor they would show NOTHING. This change ships
+// both: every section carries `data-step`, and `stepError` renders at whichever section owns it,
+// not only at "G". The dish block is also rendered whenever a DISH error is on screen even if no
+// dish row exists, because PERSONAL_ITEM_UNKNOWN_PERSON is precisely the case where the section
+// might otherwise be hidden.
 
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
-import { createExpense, editExpense, getExpense } from "../../api/expenses";
+import { createExpense, editExpense, getExpense, listExpenses } from "../../api/expenses";
 import { listCategories, selectableCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import type { CategoryT } from "../../api/dto";
 import { domainCodeToStep, toUiError } from "../../lib/errors";
-import type { SurveyStep as ErrorStep } from "../../lib/errors";
+import type { SurveyStep } from "../../lib/errors";
 import { newIdempotencyKey } from "../../lib/idempotency";
 import { formatParts } from "../../lib/money";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
-import { AppShell, Avatar, Banner, Button, Field, Input } from "../../components";
-import { EditReasonSheet } from "./EditReasonSheet";
+import { AppShell, Avatar, Banner, Button, Segmented, Toast } from "../../components";
 import type { NavItem } from "../../components";
+import { EditReasonSheet } from "./EditReasonSheet";
+import { parseLocalDay } from "./autoTitle";
+import { clearDraft, draftHasContent, readDraft, restoreDraft, toDraft, writeDraft } from "./formDraft";
+import { applyLastLike, describeLastLike, findLastLike } from "./lastLikeYesterday";
+import { undoExpense } from "./undoDelete";
 import {
-  AlcoholLineList,
-  CategoryGrid,
-  LiveTally,
-  PayerRowList,
-  PersonSwitchList,
-  StepCard,
-  TrustAnchor,
-} from "./steps";
+  AlcoholSection,
+  AmountCard,
+  CategoryChips,
+  DatePanel,
+  FaceToggleRow,
+  FactRow,
+  FactRowCard,
+  PayerSection,
+  PaymentCounter,
+  PersonalItemsSection,
+  ReconcileNotice,
+  SectionCard,
+  collectiveCount,
+} from "./formSections";
 import {
+  alcoholMinorOf,
+  commitTotalEdit,
+  dishesMinorOf,
+  drinkers,
+  eaters,
+  expenseFormReducer,
+  formatMinorUnits,
   includedMembers,
-  initialSurveyState,
-  surveyReducer,
-} from "./surveyReducer";
-import type { SurveyMember } from "./surveyReducer";
-import { computeTally } from "./tally";
+  initialFormState,
+  payerAmountFor,
+  payerAmounts,
+  payerBalanceInputFor,
+  sectionForStep,
+  sharedFoodMinorOf,
+  showPersonalItems,
+  totalMinorOf,
+} from "./expenseFormReducer";
+import type {
+  ExpenseFormAction,
+  ExpenseFormState,
+  FormMember,
+  SectionKey,
+} from "./expenseFormReducer";
+import { counterStateFor, shouldOfferLevelUp } from "./payerBalance";
+import { computeTally, toMinorUnits } from "./tally";
 import { toPayload } from "./toPayload";
-import { addExpenseSchema, isValidMoney } from "./addExpenseSchema";
-import type { AddExpenseFormValues } from "./addExpenseSchema";
+import { addExpenseSchema, isPositiveMoney, isValidMoney } from "./addExpenseSchema";
 import styles from "./AddExpensePage.module.css";
 
-const SUCCESS_TOAST = "Расход добавлен";
 const EDIT_SUCCESS_TOAST = "Расход изменён";
-/** Brief delay so the «Расход добавлен» toast is visible before the route changes. */
+/** Brief delay so the edit's success toast is visible before the route changes. */
 const TOAST_BEFORE_NAV_MS = 700;
+/**
+ * The undo window, verbatim from Ш6 / pattern 15: «тост 5с». It is also how long the screen waits
+ * before moving on — see {@link ExpenseSurveyPage}'s `leaveAfterWrite`.
+ */
+const UNDO_TOAST_MS = 5000;
 const TRIPS_ROUTE = "/trips";
 
-/** Today as YYYY-MM-DD (local) — the default expense date. */
-function today(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${mm}-${dd}`;
+// --------------------------------------------------------------------------- //
+// The page's own reducer wrapper: form state + «did a human touch this?»       //
+// --------------------------------------------------------------------------- //
+
+/**
+ * The sections a «правка из карточки» link may open the form on (the flow footnote: «Правка из
+ * карточки открывает форму с якорем на нужной секции»).
+ *
+ * `SectionKey` plus `"amount"`, because the commonest correction of all — a mistyped total — has no
+ * collapsible section: the amount card is always on screen, so the anchor only has to scroll to it.
+ */
+export type AnchorSection = SectionKey | "amount";
+
+const ANCHOR_SECTIONS: readonly AnchorSection[] = [
+  "amount",
+  "date",
+  "participants",
+  "eaters",
+  "dishes",
+  "alcohol",
+  "payers",
+];
+
+/**
+ * Read the `?section=` anchor off an edit link, or undefined.
+ *
+ * An UNKNOWN value is undefined, not an error: the link is written by another screen (the expense
+ * card, phase 3) and by anybody who pastes a URL. A form that refused to open because it did not
+ * recognise a query parameter would be a worse answer than a form that simply opens at the top.
+ */
+export function parseAnchor(raw: string | null | undefined): AnchorSection | undefined {
+  if (raw == null) return undefined;
+  return ANCHOR_SECTIONS.find((s) => s === raw);
 }
 
 /**
- * Scroll the viewport to a step section by its data-step, with a header offset. Uses window.scrollTo
- * ONLY — never the element focus-scroll API (CLAUDE.md §5 — it breaks the embedded preview; this is
- * the design's safeScrollTo). Tolerant of a jsdom env where layout APIs are stubs.
+ * The page's state: the form draft the reducer owns, plus ONE bit the reducer has no business
+ * knowing — whether a HUMAN has touched this form yet.
+ *
+ * That bit answers two questions that would otherwise need a diff against a re-derived seed:
+ *   · may a draft be written? (no — writing on mount would persist the machine's own defaults, and
+ *     restoring those would suppress «Как вчера» on a form that is genuinely empty);
+ *   · is «Как вчера» still on offer? (only «в пустой форме», Ф2 §10).
  */
-function safeScrollToStep(step: string) {
+interface PageState {
+  form: ExpenseFormState;
+  touched: boolean;
+}
+
+/**
+ * The two actions the PAGE owns, on top of the reducer's own vocabulary.
+ *
+ * `__replace` is how a whole state computed OUTSIDE the reducer gets in — `restoreDraft` and
+ * `applyLastLike` are pure functions over the state, deliberately not reducer cases, so that the
+ * draft format and the accelerator stay testable without the machine. `touched` rides along
+ * because the two callers disagree about it: a restored draft is content the user typed EARLIER
+ * (so: touched, and «Как вчера» stands down), and «Применить» is a tap (so: touched too) — but a
+ * future caller that seeds rather than edits must be able to say otherwise.
+ *
+ * `__seedCategory` exists ONLY to keep the machine's own first-category selection from counting as
+ * a human edit. It is the same `setCategory` transition; the difference is who asked for it.
+ */
+type PageAction =
+  | ExpenseFormAction
+  | { type: "__replace"; state: ExpenseFormState; touched: boolean }
+  | { type: "__seedCategory"; categoryId: number; supportsAlcohol: boolean; name: string };
+
+/**
+ * Actions that are the MACHINE talking, or that change nothing a payload carries. Everything else
+ * is a human, and marks the form touched.
+ *
+ * `toggleSection` is here on purpose: opening a fact row to LOOK at it is not content. Opening
+ * «Алкоголь» does mark the form touched, but through the separate `setAlcohol` the page dispatches
+ * alongside it — which is exactly right, because that one changes the bill.
+ */
+const MACHINE_ACTIONS: ReadonlySet<ExpenseFormAction["type"]> = new Set([
+  "reseed",
+  "hydrate",
+  "setExistingTitles",
+  "expandSection",
+  "toggleSection",
+]);
+
+function pageReducer(state: PageState, action: PageAction): PageState {
+  if (action.type === "__replace") {
+    return { form: action.state, touched: action.touched };
+  }
+  if (action.type === "__seedCategory") {
+    const form = expenseFormReducer(state.form, {
+      type: "setCategory",
+      categoryId: action.categoryId,
+      supportsAlcohol: action.supportsAlcohol,
+      name: action.name,
+    });
+    return form === state.form ? state : { form, touched: state.touched };
+  }
+  const form = expenseFormReducer(state.form, action);
+  // A transition that changed nothing cannot have been a human doing something either — the
+  // reducer returns its own state by reference for exactly these no-ops.
+  if (form === state.form) return state;
+  return { form, touched: state.touched || !MACHINE_ACTIONS.has(action.type) };
+}
+
+// --------------------------------------------------------------------------- //
+// The ONE piece of arithmetic this file owns                                   //
+// --------------------------------------------------------------------------- //
+
+/**
+ * THE PER-HEAD ОРИЕНТИР — «по €31.07», «по €27.00 на пившего» — in integer minor units.
+ *
+ * SAME CONTRACT AS tally.ts / payerBalance.ts / componentClamps.ts, and it is here because it is a
+ * DIVISION and none of them divide: tally sums, the other two subtract. Rather than teach one of
+ * them a fifth operation, the division lives in exactly one function, is used by every caller that
+ * needs it, and says out loud what it is:
+ *
+ *   · INTEGER MINOR UNITS ONLY. `Math.floor` on a safe integer is exact, and the half-up decision
+ *     is made by comparing `2 * remainder` with `heads` — both integers. No float ever holds a
+ *     money value, so the «never float in the money path» rule holds even though this is a display
+ *     helper (CR-03 covers display helpers precisely because they used to round-trip through
+ *     IEEE-754).
+ *   · DISPLAY ONLY, AND IT IS NOT THE SPLIT. The server allocates by largest remainder, so the
+ *     real shares are 31.07/31.07/31.07/31.07/31.06/31.06 — this single rounded number is the
+ *     group's rule of thumb, not anybody's share. Every place it appears ships with
+ *     «— ориентир; точные доли посчитает сервер».
+ *   · `null` when there is nothing to divide (no bill yet, or nobody to divide it between), so a
+ *     caller cannot accidentally render «по €0.00» on an empty form.
+ */
+function perHeadMinor(amountMinor: number, heads: number): number | null {
+  if (heads <= 0 || amountMinor <= 0) return null;
+  const whole = Math.floor(amountMinor / heads);
+  const remainder = amountMinor - whole * heads;
+  return 2 * remainder >= heads ? whole + 1 : whole;
+}
+
+// --------------------------------------------------------------------------- //
+// Copy helpers (the artboards' own words)                                      //
+// --------------------------------------------------------------------------- //
+
+/**
+ * «на шестерых» / «на пятерых» / «на двоих» — the head count spelled out in the genitive, as every
+ * artboard string does («еда €108.00 на пятерых», «сегодня · на шестерых · по €31.07»). Digits are
+ * never used for a head count in this design. Beyond ten the collective numerals stop being idiomatic,
+ * so it degrades to «на 11 человек» — grammatical for every count this app can reach.
+ */
+const HEAD_GENITIVE: readonly string[] = [
+  "",
+  "одного",
+  "двоих",
+  "троих",
+  "четверых",
+  "пятерых",
+  "шестерых",
+  "семерых",
+  "восьмерых",
+  "девятерых",
+  "десятерых",
+];
+
+function headCountPhrase(n: number): string {
+  const word = n > 0 && n < HEAD_GENITIVE.length ? HEAD_GENITIVE[n] : null;
+  return word ? `на ${word}` : `на ${n} человек`;
+}
+
+// «пили двое» (Ш4) and «Платили двое» (Ш5) — the NOMINATIVE collective numeral, which is
+// `collectiveCount` in formSections.tsx. It used to be a second private table here plus a
+// `headCountPhrase(n).replace("на ", "")` at the payer row — and that `.replace` left a GENITIVE
+// where the row needs a subject, so the multi-payer row read «Платили двоих» against an artboard
+// that reads «Платили двое». One table, one helper, both call sites.
+
+/** «сегодня» · «вчера» · «21.08» — the word after «Дата: » and the head of the CTA subtext. */
+function dateWordFor(state: ExpenseFormState): string {
+  if (state.datePreset === "today") return "сегодня";
+  if (state.datePreset === "yesterday") return "вчера";
+  const day = parseLocalDay(state.date);
+  if (!day) return state.date;
+  const dd = String(day.getDate()).padStart(2, "0");
+  const mm = String(day.getMonth() + 1).padStart(2, "0");
+  return `${dd}.${mm}`;
+}
+
+/**
+ * Scroll the viewport to a section by its `data-step`, with a header offset.
+ *
+ * `window.scrollTo` ONLY — never the element focus-scroll API (CLAUDE.md §5: it breaks the embedded
+ * preview, and `a11y.sweep.test.tsx` fails the build on the call form). The selector is `~=` because
+ * the alcohol section answers to TWO steps: ALCOHOL_EXCEEDS_TOTAL routes to "E" and
+ * ALCOHOL_REQUIRES_DRINKER to "F", and v2 draws them as one card.
+ */
+function safeScrollTo(selector: string) {
   if (typeof document === "undefined") return;
-  const el = document.querySelector(`[data-step="${step}"]`) as HTMLElement | null;
+  const el = document.querySelector(selector) as HTMLElement | null;
   if (!el || typeof window === "undefined") return;
   const rect = el.getBoundingClientRect();
   const top = (window.pageYOffset || document.documentElement.scrollTop || 0) + rect.top - 88;
@@ -108,6 +341,22 @@ function safeScrollToStep(step: string) {
   } catch {
     window.scrollTo(0, top);
   }
+}
+
+function safeScrollToStep(step: string) {
+  safeScrollTo(`[data-step~="${step}"]`);
+}
+
+/**
+ * Scroll to a section by NAME rather than by error step — the «правка из карточки» anchor.
+ *
+ * A second attribute rather than a reuse of `data-step`, because the two vocabularies genuinely
+ * differ: «Ели» and the date panel own no domain error code and therefore have no step at all,
+ * while «Алкоголь» owns two. An anchor has to reach every section a card can link to, including
+ * the ones no rejection can point at.
+ */
+function safeScrollToSection(section: AnchorSection) {
+  safeScrollTo(`[data-section="${section}"]`);
 }
 
 /** Build the per-tripId nav href map for AppShell (add stays active here). */
@@ -130,22 +379,28 @@ export interface ExpenseSurveyPageProps {
    * the draft from GET /api/expenses/:id/ and submits a full-replace PUT with a required reason.
    */
   expenseId?: number;
+  /**
+   * EDIT ONLY — open the form with this section expanded and scrolled to («правка из карточки
+   * открывает форму с якорем на нужной секции»). Ignored in create mode, where the form has just
+   * been seeded and there is nothing to point at.
+   */
+  anchor?: AnchorSection;
 }
 
-export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
+export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { tripId, trip, persons, currency, minorUnits, isLoading: tripLoading } = useActiveTrip();
   const { user } = useSession();
   const isEdit = expenseId !== undefined;
 
-  // The participant the signed-in user claimed (MEMBER-02), if any — the default payer. Guided
-  // setup creates every Person unlinked, so this is undefined until someone uses «Это я»; the
-  // reducer then falls back to the first person in the roster exactly as before.
+  // The participant the signed-in user claimed (MEMBER-02), if any — the default payer and the
+  // person the fact row calls «(вы)». Guided setup creates every Person unlinked, so this is
+  // undefined until someone uses «Это я»; the reducer then falls back to the first person.
   const viewerMemberId = user ? persons.find((p) => p.user === user.id)?.id : undefined;
 
-  // Build the survey roster from the trip's persons (presentation facts; isPayerNode = settled_by null).
-  const members: SurveyMember[] = useMemo(
+  // The roster as the form sees it (presentation facts only; isPayerNode = settled_by null).
+  const members: FormMember[] = useMemo(
     () =>
       persons.map((p) => ({
         id: p.id,
@@ -155,123 +410,245 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
     [persons],
   );
 
-  // The trip's OWN category list (UX-10). Single source of truth for both the picker and the
-  // branch reveal — there is no client-side category vocabulary any more.
-  //
-  // What used to live here: a `CategorySlug` ('food'|'store'|'exc') → real-id map, resolved by name
-  // matching across three caches with a hardcoded {food:1,store:2,exc:3} fallback. All of that
-  // existed only because the client had to GUESS which server id its three hardcoded tiles meant,
-  // and it is exactly what made a user-created «Паром» unselectable. The tiles ARE the fetched rows
-  // now, so the id is never guessed and the guessing code is gone.
+  // The trip's OWN category list (UX-10) — the single source of truth for the chips AND for
+  // `supports_alcohol`, which gates «Ели», «Отдельные блюда» and «Алкоголь». No client-side
+  // category vocabulary, no guessed ids.
   const categoriesQuery = useQuery({
     queryKey: queryKeys.categories(tripId),
     queryFn: () => listCategories(tripId),
     enabled: Number.isFinite(tripId),
     // The app-wide default is false (main.tsx), deliberately. This ONE query opts back in because
-    // «Своя» opens trip-settings in another tab: coming back to this one is exactly the moment a
-    // newly created category must appear, and it is the only way this list changes under us.
+    // the «+» chip opens trip-settings in another tab: coming back to this one is exactly the
+    // moment a newly created category must appear.
     refetchOnWindowFocus: true,
   });
-  // The setup-seed cache (written by CreateTripPage from the POST /trips/setup/ body) is a warm
-  // start for the very first expense of a brand-new trip, before the live query resolves.
   const cachedCategories = queryClient.getQueryData<CategoryT[]>(queryKeys.tripCategories(tripId));
-  // Tombstoned categories are in the list on purpose (history has to keep resolving their names),
-  // but they are not a valid CHOICE — the server rejects an expense filed under one.
   const categories = useMemo(
     () => selectableCategories(categoriesQuery.data ?? cachedCategories),
     [categoriesQuery.data, cachedCategories],
   );
-  // EDIT: the expense being changed. `enabled` keeps this a no-op in create mode, and the form is
-  // gated on it below — hydrating late would mean showing (and letting the user submit) the
-  // all-included default participant set for a bill that actually excluded someone.
+
+  // EDIT: the expense being changed. `enabled` keeps this a no-op in create mode.
   const detailQuery = useQuery({
     queryKey: queryKeys.expense(tripId, expenseId ?? 0),
     queryFn: () => getExpense(expenseId as number),
     enabled: isEdit && Number.isFinite(tripId) && Number.isFinite(expenseId),
   });
 
-  const [state, dispatch] = useReducer(surveyReducer, members, (m) => ({
-    ...initialSurveyState(m),
-    date: today(),
+  const [page, dispatch] = useReducer(pageReducer, members, (m) => ({
+    form: initialFormState({ members: m, viewerMemberId, minorUnits }),
+    touched: false,
   }));
+  const state = page.form;
+  /** Has a human done anything here yet? See {@link PageState}. */
+  const touched = page.touched;
 
-  // The lazy initializer runs ONCE with the empty roster (persons resolve AFTER mount). Re-seed the
-  // survey draft the first time the real roster arrives so `included`/`ate`/payers reflect the trip
-  // (mirrors SettlePage's seed-once-after-load pattern). Guarded by a ref so it never clobbers edits.
+  // The lazy initializer runs ONCE, with the empty roster (persons resolve after mount). Re-seed the
+  // draft the first time the real roster arrives so included/ate/payers reflect the trip. Guarded by
+  // a ref so a refetch can never clobber a half-filled form.
+  //
+  // IT ALSO WAITS FOR THE TRIP, because `minorUnits` is derived from the trip's currency and the
+  // reducer stores it: seeding at the default 2 for a 0-minor-unit currency would make every parse
+  // in the machine wrong. The wait is released as soon as the trip query settles either way, so a
+  // failed trip fetch degrades to the default instead of hanging the form.
+  //
+  // IT IS ALSO WHERE A SAVED DRAFT COMES BACK (Ф2 §11). The stored blob is laid over a freshly
+  // SEEDED state — never used as one — so the roster, the currency and the minor units are always
+  // the trip's, and only what the user typed and tapped is restored. A draft with nothing in it is
+  // deleted rather than restored, because restoring it would mark the form touched and stand
+  // «Как вчера» down on a form that is in fact empty.
   const seededRef = useRef(false);
+  const draftCategoryRef = useRef(0);
+  const [draftDecided, setDraftDecided] = useState(false);
   useEffect(() => {
     if (seededRef.current || members.length === 0) return;
     if (isEdit) return; // edit seeds from the expense instead — see the hydrate effect below
+    if (currency === "" && tripLoading) return;
     seededRef.current = true;
-    dispatch({ type: "reseed", members, date: today(), viewerMemberId });
-  }, [members, viewerMemberId, isEdit]);
 
-  // Select the first category as soon as the list arrives, so the common case stays one tap
-  // shorter. Runs once (a ref, not a `categoryId === 0` test) so a refetch mid-entry can never
-  // silently undo the user's choice.
+    // The same carry-over `reseed` performs (invariant 6): if the category list resolved before the
+    // roster, a category is already chosen and re-seeding must not wipe it back to 0.
+    const seed = initialFormState({
+      members,
+      viewerMemberId,
+      minorUnits,
+      existingTitles: state.existingTitles,
+      categoryId: state.categoryId,
+      categorySupportsAlcohol: state.categorySupportsAlcohol,
+      categoryName: state.categoryName,
+    });
+
+    const draft = Number.isFinite(tripId) ? readDraft(tripId) : null;
+    if (draft !== null && draftHasContent(draft)) {
+      draftCategoryRef.current = draft.categoryId;
+      dispatch({ type: "__replace", state: restoreDraft(seed, draft), touched: true });
+    } else {
+      if (draft !== null) clearDraft(tripId);
+      dispatch({ type: "reseed", members, viewerMemberId, minorUnits });
+    }
+    setDraftDecided(true);
+  }, [
+    members,
+    viewerMemberId,
+    isEdit,
+    minorUnits,
+    currency,
+    tripLoading,
+    tripId,
+    state.existingTitles,
+    state.categoryId,
+    state.categorySupportsAlcohol,
+    state.categoryName,
+  ]);
+
+  // Select the first category as soon as the list arrives — the common case stays one tap shorter,
+  // and the auto-title needs a category NAME to generate from. Runs once (a ref, not a
+  // `categoryId === 0` test) so a refetch mid-entry can never silently undo the user's choice.
   const categorySeededRef = useRef(false);
   useEffect(() => {
     if (categorySeededRef.current || categories.length === 0) return;
-    // EDIT: the expense already HAS a category; picking the first one for the user would silently
-    // re-file the bill under «Еда» the moment the list resolved.
+    // EDIT: the expense already HAS a category; picking the first would re-file the bill under
+    // «Еда» the moment the list resolved.
     if (isEdit) return;
+    // WAIT FOR THE DRAFT DECISION. A restored draft names its own category, and seeding the first
+    // one before knowing that would re-file a half-entered bill — the create-mode twin of the edit
+    // bug above. `draftDecided` is state rather than a ref precisely so this effect re-runs once
+    // the answer exists.
+    if (!draftDecided) return;
     categorySeededRef.current = true;
+    // A drafted category the trip STILL offers is kept. One it has since removed is not: the CTA
+    // would be disabled on a form that looks complete, with nothing on screen saying why.
+    const drafted = draftCategoryRef.current;
+    if (drafted > 0 && categories.some((c) => c.id === drafted)) return;
     const first = categories[0];
     dispatch({
-      type: "setCategory",
+      type: "__seedCategory",
       categoryId: first.id,
       supportsAlcohol: first.supports_alcohol,
+      name: first.name,
     });
-  }, [categories, isEdit]);
+  }, [categories, isEdit, draftDecided]);
 
-  // The chosen row — the summary rail renders the trip's OWN name for it, not a translated label.
   const selectedCategory = categories.find((c) => c.id === state.categoryId);
-  // The submit gate. It used to ask "has an authoritative category source resolved?", because the
-  // id in state could still be the hardcoded 1/2/3 guess. The honest question now is whether the
-  // selected id is actually one of the trip's SELECTABLE categories — which covers both the cold
-  // deep-link window (list not arrived, nothing selected) and the case where the category was
-  // removed in another tab while this form was open (the server would reject that expense).
+  // The submit gate: is the selected id actually one of the trip's SELECTABLE categories? That
+  // covers both the cold deep-link window (list not arrived, nothing selected) and a category
+  // removed in another tab while this form was open.
   const categoryChosen = selectedCategory !== undefined;
 
-  const {
-    register,
-    handleSubmit,
-    watch,
-    reset,
-    formState: { errors },
-  } = useForm<AddExpenseFormValues>({
-    resolver: zodResolver(addExpenseSchema),
-    defaultValues: { date: state.date, total: "" },
+  // Same-day titles, for the «(2)» duplicate suffix (pattern 12). A separate cache key from the
+  // history feed's infinite query — same prefix, so `invalidateQueries(['history', tripId])` still
+  // refreshes it, but the two never share a cache entry with different shapes.
+  const sameDayQuery = useQuery({
+    queryKey: [...queryKeys.history(tripId), "same-day-titles"],
+    queryFn: () => listExpenses(tripId),
+    enabled: !isEdit && Number.isFinite(tripId),
+  });
+  const sameDayTitles = useMemo(
+    () =>
+      (sameDayQuery.data?.results ?? [])
+        .filter((row) => row.date === state.date && row.status === "active" && row.title !== "")
+        .map((row) => row.title),
+    [sameDayQuery.data, state.date],
+  );
+  useEffect(() => {
+    if (isEdit) return;
+    dispatch({ type: "setExistingTitles", titles: sameDayTitles });
+  }, [sameDayTitles, isEdit]);
+
+  // ── «Как вчера» (Ш0, pattern 16) ──────────────────────────────────────────
+  //
+  // The FULL category list, tombstones included: a bill filed under a category the trip has since
+  // removed still has to resolve its name and its `supports_alcohol` flag, or the accelerator
+  // would silently stop offering the trip's meals the day somebody tidied the category list.
+  const allCategories = useMemo(
+    () => categoriesQuery.data ?? cachedCategories ?? [],
+    [categoriesQuery.data, cachedCategories],
+  );
+
+  // WHICH bill to enrich — deliberately NOT the same question `findLastLike` answers. The feed row
+  // carries {id, category, date, status, created_at} and NOTHING about who ate or drank, so a
+  // suggestion cannot be built from it; the detail has to be fetched. This picks the newest FOOD
+  // bill that is not a tombstone, and asks nothing about the 48-hour window, the participations or
+  // the tie-break — those stay the pure module's, applied to the enriched candidate below. The
+  // feed is ordered `-date,-id` server-side, so "newest" is just the first match.
+  const candidateRow = useMemo(() => {
+    if (isEdit) return null;
+    const rows = sameDayQuery.data?.results ?? [];
+    return (
+      rows.find(
+        (row) =>
+          row.status === "active" &&
+          (allCategories.find((c) => c.id === row.category)?.supports_alcohol ?? false),
+      ) ?? null
+    );
+  }, [isEdit, sameDayQuery.data, allCategories]);
+
+  const candidateQuery = useQuery({
+    queryKey: queryKeys.expense(tripId, candidateRow?.id ?? 0),
+    queryFn: () => getExpense(candidateRow?.id as number),
+    enabled: !isEdit && candidateRow !== null && Number.isFinite(tripId),
   });
 
-  // EDIT: hydrate the whole draft from the recorded expense, ONCE, after BOTH the roster and the
-  // detail have arrived. Both are needed — the participation map is keyed by roster member, so
-  // hydrating against an empty roster would mark everyone excluded.
+  /**
+   * The offer, or null. `findLastLike` makes every real decision here — food, active, ≤48h,
+   * something to copy — over ONE enriched candidate.
+   *
+   * `created_at` comes from the FEED row and everything else from the DETAIL, because the detail
+   * response has no `created_at` at all and the window clock is the moment the bill was WRITTEN,
+   * never its calendar date.
+   */
+  const suggestion = useMemo(() => {
+    const detailData = candidateQuery.data;
+    if (isEdit || candidateRow === null || !detailData) return null;
+    const category = allCategories.find((c) => c.id === detailData.expense.category);
+    return findLastLike(
+      [
+        {
+          id: detailData.expense.id,
+          categoryId: detailData.expense.category,
+          categoryName: category?.name ?? "",
+          categorySupportsAlcohol: category?.supports_alcohol ?? false,
+          status: detailData.expense.status,
+          createdAt: candidateRow.created_at,
+          participations: detailData.participations.map((p) => ({
+            person: p.person,
+            ate: p.ate,
+            drank: p.drank,
+          })),
+          payers: detailData.payments.map((p) => p.payer),
+        },
+      ],
+      new Date(),
+    );
+  }, [isEdit, candidateRow, candidateQuery.data, allCategories]);
+
+  // EDIT: hydrate the whole draft from the recorded expense, ONCE, after the roster AND the detail
+  // AND the category list have arrived. All three are prerequisites (commit f2747ef): without the
+  // category, `supportsAlcohol` defaults false, the eater/dish/alcohol sections vanish, and an
+  // untouched save silently re-splits a bill over people who did not eat.
   const hydratedRef = useRef(false);
+  // The same fact as `hydratedRef`, as STATE: the ref is what the render gate below gets to read
+  // synchronously, and this is what lets the anchor effect run once the hydrated sections actually
+  // exist in the DOM. A ref alone cannot wake an effect.
+  const [hydrated, setHydrated] = useState(false);
   const detail = detailQuery.data;
-  // The CATEGORY LIST is a third prerequisite, and leaving it out was a silent data-corruption
-  // bug rather than a loading glitch. `hydrate` freezes `categorySupportsAlcohol` once; if the
-  // list has not arrived, the recorded category cannot be found and the fallback
-  // (`alcohol_lines.length > 0`) says FALSE for any food bill without wine. That hides steps C/D
-  // and makes toPayload send `ate: true` for every included member — so an untouched save of a
-  // bill where someone did not eat silently re-splits it over everyone, with the field that
-  // changed never shown on screen.
   const categoriesResolved = categoriesQuery.isSuccess || cachedCategories !== undefined;
   useEffect(() => {
     if (!isEdit || hydratedRef.current || members.length === 0 || !detail) return;
     if (!categoriesResolved) return;
     hydratedRef.current = true;
-    // The category may since have been REMOVED, so look it up in the FULL list (tombstones
-    // included): the branch must still render the way the bill was actually entered. Whether it is
-    // still a legal choice is a separate question, answered by `categoryChosen`.
+    // Look the category up in the FULL list (tombstones included): the sections must render the way
+    // the bill was actually entered. Whether it is still a legal CHOICE is `categoryChosen`.
     const recorded = (categoriesQuery.data ?? cachedCategories ?? []).find(
       (c) => c.id === detail.expense.category,
     );
     dispatch({
       type: "hydrate",
       members,
+      minorUnits,
       categoryId: detail.expense.category,
       categorySupportsAlcohol: recorded?.supports_alcohol ?? detail.alcohol_lines.length > 0,
+      categoryName: recorded?.name ?? "",
       title: detail.expense.title,
       date: detail.expense.date,
       total: detail.expense.total,
@@ -283,98 +660,287 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
       alcoholLines: detail.alcohol_lines.map((l) => ({
         mode: l.kind === "volume" ? ("by-volume" as const) : ("by-item" as const),
         unitPrice: l.unit_price,
-        // `qty` is a DecimalField(decimal_places=4), so the server returns a whole by-item COUNT
-        // as "3.0000". The submit guard validates a by-item quantity with /^\d+$/ — correctly, a
-        // count of shots is a whole number — so the string the server itself produced fails it and
-        // an untouched edit of any «Поштучно» line could not be saved at all. Trimming an all-zero
-        // fraction is a FORMAT fix at the boundary, not money math: the value is unchanged, and
-        // the stepper renders a count rather than "3.0000".
-        // by-item: "3.0000" -> "3" (the stepper renders a count). by-volume: "2.0000" -> "2",
-        // "1.5000" -> "1.5" -- trailing zeros only, so the value is untouched and 1.05 survives.
+        // `qty` is a DecimalField(decimal_places=4): the server returns a whole by-item COUNT as
+        // "3.0000", which the submit guard (/^\d+$/) would refuse, so an untouched edit of any
+        // «Поштучно» line could not be saved at all. Trimming an all-zero fraction is a FORMAT fix
+        // at the boundary, not money math — 1.05 survives untouched.
         qty:
           l.kind === "item"
             ? l.qty.replace(/\.0+$/, "")
             : l.qty.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, ""),
       })),
+      // THE READ HALF OF THE DISH CONTRACT IS NOT IN dto.ts YET. `personal_items` is emitted by the
+      // server on every expense (docs/NEXT-STEPS.md §4.1) but `ExpenseDetail` does not declare it,
+      // and zod STRIPS what it was not told about — so this reads `[]` today and starts hydrating
+      // the moment phase 3's schema lands, with no change here. Typed locally rather than asserted
+      // away so the shape is stated where it is consumed.
+      personalItems:
+        (detail as unknown as { personal_items?: { person: number; title?: string; amount: string }[] })
+          .personal_items?.map((i) => ({
+            person: i.person,
+            title: i.title ?? "",
+            amount: i.amount,
+          })) ?? [],
       payers: detail.payments.map((pay) => ({ memberId: pay.payer, amount: pay.amount })),
     });
-    // RHF owns date + total (the live tally reads `watch("total")` and submit uses `values.total`),
-    // so they must be seeded there too, not only in the reducer.
-    reset({ date: detail.expense.date, total: detail.expense.total });
-  }, [isEdit, members, detail, categoriesResolved, categoriesQuery.data, cachedCategories, reset]);
+    setHydrated(true);
+  }, [
+    isEdit,
+    members,
+    detail,
+    categoriesResolved,
+    categoriesQuery.data,
+    cachedCategories,
+    minorUnits,
+  ]);
+
+  // EDIT: «правка из карточки открывает форму с якорем на нужной секции». Runs ONCE, and only
+  // after hydration — the section the card is pointing at may not be rendered at all until then
+  // («Отдельные блюда» exists only once a dish does), so a scroll fired any earlier lands nowhere
+  // and, being a scroll, fails silently. `expandSection` rather than `toggleSection`: an anchor
+  // OPENS a section, and a second link to an already-open one must not fold it shut.
+  const anchoredRef = useRef(false);
+  useEffect(() => {
+    if (!isEdit || anchor === undefined || anchoredRef.current || !hydrated) return;
+    anchoredRef.current = true;
+    if (anchor !== "amount") dispatch({ type: "expandSection", section: anchor });
+    safeScrollToSection(anchor);
+  }, [isEdit, anchor, hydrated]);
+
+  // «Сумма первая, в фокусе при открытии» (Ш1) — the decimal keypad is up before the user decides
+  // anything. The `autoFocus` prop covers the first paint; the effect covers the case where the
+  // amount card mounts behind a still-resolving roster. Once only — refocusing on every render
+  // would fight the finger.
+  const amountRef = useRef<HTMLInputElement | null>(null);
+  const focusedRef = useRef(false);
+  useEffect(() => {
+    if (isEdit || focusedRef.current) return;
+    if (!amountRef.current) return;
+    focusedRef.current = true;
+    amountRef.current.focus();
+  }, [isEdit]);
 
   // A STABLE Idempotency-Key per submit ATTEMPT. Minted once on first submit, reused across retries
-  // (network blip / 5xx) so the server replays (200) instead of duplicating; reset after success.
+  // (network blip / 5xx) so the server replays (200) instead of duplicating; cleared after success.
   const idempotencyKeyRef = useRef<string | null>(null);
 
-  // Per-step inline error text (keyed by the error SurveyStep) + a retry/conflict banner.
-  const [stepError, setStepError] = useState<{ step: ErrorStep; message: string } | null>(null);
+  const [stepError, setStepError] = useState<{ step: SurveyStep; message: string } | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
+  /** EDIT only — «Расход изменён», then the route changes. The create path has the undo toast. */
   const [showToast, setShowToast] = useState(false);
-  // EDIT: the validated body waiting for its audit reason. Holding it here (rather than
-  // re-deriving on confirm) means the sheet confirms exactly what was validated — the survey
-  // cannot be edited behind the open sheet and change what gets sent.
+  /**
+   * CREATE: the bill that was just written, straight from the server's own echo — its id (what an
+   * undo deletes) and its total (what the toast reports). Non-null means the undo window is open:
+   * the toast is up, the CTA is locked so nothing can be written twice, and the route has not
+   * changed yet.
+   */
+  const [written, setWritten] = useState<{ id: number; total: string } | null>(null);
+  /**
+   * A failed «Отменить». Its own state rather than `bannerError`, because that banner is titled
+   * «Не удалось сохранить расход» — the exact opposite of what happened here: the bill IS saved,
+   * and the undo is what did not land.
+   */
+  const [undoError, setUndoError] = useState<string | null>(null);
+  // EDIT: the validated body waiting for its audit reason. Holding it here (rather than re-deriving
+  // on confirm) means the sheet confirms exactly what was validated.
   const [pendingEdit, setPendingEdit] = useState<ReturnType<typeof toPayload> | null>(null);
 
-  const included = includedMembers(state);
-  // FEAT-1: the bill total is owned by RHF (register("total")), NOT the survey reducer, so the live
-  // tally must read the RHF value — `state.total` is never written during entry and stays "", which
-  // pinned the LiveTally / «Итого по чеку» echo at €0.00 and made it read "over" the moment any payer
-  // amount was typed. Submit already recomputes from `values.total`, so only the live echo was wrong.
-  const totalValue = watch("total");
-  const tally = computeTally(totalValue ?? "", state.payers, minorUnits);
+  // THE DRAFT (Ф2 §11). Create mode only — an edit already has a durable record, and a private
+  // unconfirmed copy of it would be a bill that exists in no ledger.
+  //
+  // `touched` is the whole gate: writing before a human has done anything would persist the
+  // MACHINE's own defaults, and restoring those on the next visit would silently retire «Как
+  // вчера» on an empty form. Once touched, content decides — a form emptied back out clears the
+  // slot rather than leaving a blank draft behind to be restored later.
+  //
+  // …AND `written` IS THE SECOND GATE, WHICH IS WHY THIS EFFECT LIVES DOWN HERE AMONG THE STATE IT
+  // READS. «Черновик живёт ДО ЗАПИСИ»: `mutation.onSuccess` clears the slot, but for the five
+  // seconds the undo toast is up only the CTA is locked — every field is still live. One keystroke
+  // in that window used to re-arm the draft with the bill that had JUST been recorded, and leaving
+  // never cleared it again, so the next visit to «Новый расход» restored a bill that was already
+  // in the ledger, pre-filled and enabled — and it would have gone in a second time under a FRESH
+  // Idempotency-Key, which is precisely the guard that cannot catch it. While `written` is set, the
+  // draft slot stays as `onSuccess` left it: empty.
+  //
+  // An UNDO reopens it: `undoMutation.onSuccess` sets `written` back to null, this effect re-runs,
+  // and what is on screen is an unwritten draft again — which is exactly what it was before
+  // «Записать».
+  useEffect(() => {
+    if (isEdit || !Number.isFinite(tripId) || !touched) return;
+    if (written !== null) return;
+    const draft = toDraft(state, tripId);
+    if (draftHasContent(draft)) writeDraft(draft);
+    else clearDraft(tripId);
+  }, [state, touched, isEdit, tripId, written]);
 
-  // Pre-format the tally display strings via Intl (display only — the integers come from computeTally).
-  // Build the decimal string from the integer minor units with NO float arithmetic (CR-03 — the
-  // "never float in the money path" rule covers display helpers that round-trip through IEEE-754).
-  // e.g. minor=18641, minorUnits=2 -> "186.41" exactly (the old `/ 10 ** minorUnits` gave
-  // 186.41000000000001). For a 0-minor-unit currency there is no fraction, so emit no trailing dot.
-  const fmt = (minor: number) => {
-    const sign = minor < 0 ? "-" : "";
-    const digits = String(Math.abs(minor)).padStart(minorUnits + 1, "0");
-    const cut = digits.length - minorUnits;
-    const intPart = digits.slice(0, cut);
-    const fracPart = digits.slice(cut);
-    const decimal = minorUnits > 0 ? `${sign}${intPart}.${fracPart}` : `${sign}${intPart}`;
-    const parts = formatParts(decimal, currency || "EUR", minorUnits);
+  // ── derived, all of it from the pure layer ────────────────────────────────
+  const included = includedMembers(state);
+  const eaterList = eaters(state);
+  const drinkerList = drinkers(state);
+  const totalMinor = totalMinorOf(state);
+  const alcoholMinor = alcoholMinorOf(state);
+  const dishesMinor = dishesMinorOf(state);
+  const balanceInput = payerBalanceInputFor(state);
+  const counter = counterStateFor(balanceInput);
+  // The DISPLAY numbers of the counter (paid / remaining) come from the sanctioned tally over the
+  // RESOLVED payer amounts — the same rows `toPayload` submits, so what the strip says was paid is
+  // what the request will claim. `counterStateFor` and this agree on every combination of
+  // {frozen, live} × {negative, clean}; that agreement is pinned in tally.test.ts.
+  const resolvedPayers = payerAmounts(state);
+  const tally = computeTally(state.total, resolvedPayers, state.minorUnits);
+
+  /**
+   * Money the SERVER sent, for display: «186.40» → «€186.40». Formatting only — the string is
+   * never parsed back into a number this file does anything with. Used by the undo toast, whose
+   * whole point is that it reports what was RECORDED, not what the form thinks it sent.
+   */
+  const fmtWire = (amount: string): string => {
+    const parts = formatParts(amount, currency || "EUR", minorUnits);
     return `${parts.cur}${parts.integer}${parts.fraction}`;
   };
 
+  /** Money for DISPLAY: integer minor units → «€186.40». Never parsed back, never summed. */
+  const fmt = (minor: number): string => {
+    const parts = formatParts(
+      formatMinorUnits(minor, state.minorUnits),
+      currency || "EUR",
+      state.minorUnits,
+    );
+    return `${parts.cur}${parts.integer}${parts.fraction}`;
+  };
+
+  const perParticipantMinor = perHeadMinor(totalMinor, included.length);
+  const perParticipant = perParticipantMinor === null ? null : fmt(perParticipantMinor);
+  const perDrinkerMinor = perHeadMinor(alcoholMinor, drinkerList.length);
+  const perDrinker = perDrinkerMinor === null ? null : fmt(perDrinkerMinor);
+  const sharedFoodMinorValue = sharedFoodMinorOf(state);
+
   /**
-   * The failure vocabulary shared by both modes: a domain 400 routes focus back to the survey step
-   * that caused it, a DRF field 400 does the same best-effort, and everything else becomes a
-   * banner. The typed input is never discarded.
+   * Is «по €27.00 на пившего» ACTUALLY on screen? The figure exists whenever there is alcohol and
+   * somebody drank, but it is drawn only inside the EXPANDED one-number alcohol card — the
+   * collapsed fact row states «Алкоголь — €54.00, пили двое» and no per-head figure at all, and
+   * «Подробно: позиции» draws none either. The disclaimer quotes what the user can see, so it has
+   * to ask the same question the render asks.
+   */
+  const showsPerDrinker =
+    perDrinker !== null &&
+    state.categorySupportsAlcohol &&
+    state.expanded.alcohol &&
+    !state.alcoholDetailed;
+
+  /**
+   * The mint «сходится» sentence under the alcohol / dish sections:
+   * «еда €108.00 на пятерых + отдельно: Юля €24.40 + алкоголь €54.00 на двоих».
+   * Every fragment is optional — a bill with no dish and no alcohol has nothing to reconcile — and
+   * the whole thing is an ОРИЕНТИР built from `sharedFoodMinorOf`, not from a server response.
+   */
+  const reconcileSentence = ((): string | null => {
+    const parts: string[] = [];
+    if (sharedFoodMinorValue > 0 && eaterList.length > 0) {
+      parts.push(`еда ${fmt(sharedFoodMinorValue)} ${headCountPhrase(eaterList.length)}`);
+    }
+    for (const item of state.personalItems) {
+      // One row, through the feature's single parser — never a second private one.
+      const itemMinor = toMinorUnits(item.amount, state.minorUnits);
+      if (itemMinor <= 0) continue;
+      const owner = state.members.find((m) => m.id === item.memberId);
+      parts.push(`отдельно: ${owner?.name ?? "участник"} ${fmt(itemMinor)}`);
+    }
+    if (alcoholMinor > 0 && drinkerList.length > 0) {
+      parts.push(`алкоголь ${fmt(alcoholMinor)} ${headCountPhrase(drinkerList.length)}`);
+    }
+    return parts.length > 0 ? parts.join(" + ") : null;
+  })();
+
+  /**
+   * THE SUBJECT OF THE ОРИЕНТИР DISCLAIMER — and, because it is `null` when there is none, the
+   * gate that decides whether the disclaimer is drawn at all.
+   *
+   * IT USED TO BE GATED ON `perParticipant` ALONE, WHICH IS THE PARTICIPANT ESTIMATE, WHICH IS
+   * NON-NULL ONLY WHILE THE TOTAL IS POSITIVE. The alcohol caption and the mint sentence are gated
+   * on the ALCOHOL amount instead, so clearing «Сумма по чеку» with «54.00» and two drinkers
+   * already entered left «по €27.00 на пившего» and «алкоголь €54.00 на двоих» on screen with NO
+   * disclaimer under them — the client presenting its own money as authoritative, which is the one
+   * thing CLAUDE.md's core value forbids. The gate is now ANY client estimate, not one of them.
+   *
+   * TWO ENTRIES COVER ALL THREE FIGURES, and that is a proof rather than a shortcut:
+   *   · «по €31.07» — the participants fact row and the CTA subtext, both live off `perParticipant`.
+   *   · «по €27.00 на пившего» — the expanded alcohol card (see `showsPerDrinker`).
+   *   · the mint «еда … + отдельно: … + алкоголь …» sentence divides nothing itself. Its only
+   *     COMPUTED figure is the shared-food remainder, which needs `total > alcohol + dishes ≥ 0`,
+   *     hence a positive total and at least one participant — i.e. `perParticipant` is non-null
+   *     wherever it appears. Its alcohol fragment needs a drinker, so `perDrinker` covers that one.
+   *     What is left is «отдельно: Юля €24.40», which is the price the user typed, echoed back.
+   *
+   * The wording is the artboard's, per figure — the disclaimer names the estimate it is about.
+   */
+  const estimateOnScreen: string | null =
+    perParticipant !== null
+      ? `по ${perParticipant}`
+      : showsPerDrinker
+        ? `по ${perDrinker} на пившего`
+        : null;
+
+  // ── error vocabulary ──────────────────────────────────────────────────────
+
+  function clearErrors() {
+    setStepError(null);
+    setBannerError(null);
+    setConflict(false);
+    setUndoError(null);
+  }
+
+  /** Reveal a step's error: expand the section that owns it and show the message there. */
+  function revealStep(step: SurveyStep, message: string) {
+    const section = sectionForStep(step);
+    if (section) dispatch({ type: "expandSection", section });
+    setStepError({ step, message });
+  }
+
+  /**
+   * SCROLL AFTER THE RENDER, NEVER DURING IT. The anchor a rejection points at may not be in the
+   * DOM when the rejection arrives — «Отдельные блюда» is rendered only when a dish exists OR a
+   * DISH error is on screen, so `querySelector('[data-step~="DISH"]')` inside the handler that
+   * SETS that error finds nothing and the scroll is silently skipped. Reacting to the state change
+   * instead means the element the user must look at exists by the time we look for it. Every
+   * `setStepError` builds a fresh object, so the same rejection twice still scrolls twice.
+   */
+  useEffect(() => {
+    if (stepError === null) return;
+    safeScrollToStep(stepError.step);
+  }, [stepError]);
+
+  /**
+   * The failure vocabulary shared by both modes: a domain 400 routes focus back to the section that
+   * caused it, a DRF field 400 does the same best-effort, and everything else becomes a banner. The
+   * typed input is never discarded.
    */
   function onSurveyError(e: unknown) {
     const ui = toUiError(e);
     if (ui.kind === "domain") {
-      // A blank audit reason is refused by the server on an edit. It cannot route to a survey step
-      // (it belongs to the confirm sheet, not the form), so it gets its own banner.
+      // A blank audit reason is refused by the server on an edit. It belongs to the confirm sheet,
+      // not to a form section, so it gets its own banner.
       if (ui.code === "AUDIT_ACTOR_REASON_REQUIRED") {
         setBannerError("Нужна причина правки — откройте «Сохранить изменения» и укажите её.");
         return;
       }
-      // Otherwise route focus back to its survey step. AMBIGUOUS_MULTI_PAYER_NETTING maps to step G
-      // (payer) — RECOVERABLE, we NEVER auto-decompose the split (rejected v2 anti-feature; the
-      // server is the arbiter).
       const step = domainCodeToStep(ui.code);
       if (step) {
-        setStepError({ step, message: ui.detail || stepMessageFor(ui.code) });
-        safeScrollToStep(step);
+        // The server's own `detail` wins when it has one — pinned by EditExpensePage.test.tsx, and
+        // deliberately left that way (docs/NEXT-STEPS.md §4.5 records the trade-off).
+        revealStep(step, ui.detail || stepMessageFor(ui.code));
       } else {
         setBannerError(ui.detail || "Не удалось сохранить расход");
       }
       return;
     }
     if (ui.kind === "fields") {
-      // A DRF field 400 → map each field to its step (best-effort), else a generic banner.
       for (const [key, msgs] of Object.entries(ui.fields)) {
         const msg = Array.isArray(msgs) ? msgs.join(" ") : String(msgs);
         const step = fieldToStep(key);
         if (step) {
-          setStepError({ step, message: msg });
-          safeScrollToStep(step);
+          revealStep(step, msg);
           return;
         }
       }
@@ -382,7 +948,6 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
       return;
     }
     if (ui.kind === "conflict") {
-      // Same-key / different-payload (or already-disabled) → a conflict banner, NOT a field error.
       setConflict(true);
       return;
     }
@@ -390,42 +955,96 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
       setBannerError("У вас нет доступа к этой поездке");
       return;
     }
-    // 5xx / network (and the 401 fallback — the axios interceptor handles the real refresh/redirect)
+    // 5xx / network (and the 401 fallback — the axios interceptor owns the real refresh/redirect)
     // → retryable banner; the typed input is preserved and, on create, the SAME key is reused.
     setBannerError("Сервер не ответил. Введённое сохранено — попробуйте ещё раз.");
   }
 
-  const mutation = useMutation({
-    mutationFn: (body: ReturnType<typeof toPayload>) =>
-      createExpense(body, idempotencyKeyRef.current ?? newIdempotencyKey()),
-    onSuccess: async () => {
-      // The split/breakdown/balances are all server-owned — invalidate so every dependent view
-      // re-fetches. Never compute the split locally.
-      await Promise.all([
+  /** Every server-owned view this trip has. Both mutations and the undo re-fetch the same set. */
+  const invalidateTripViews = useCallback(
+    () =>
+      Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.trip(tripId) }),
-      ]);
+      ]),
+    [queryClient, tripId],
+  );
+
+  const mutation = useMutation({
+    mutationFn: (body: ReturnType<typeof toPayload>) =>
+      createExpense(body, idempotencyKeyRef.current ?? newIdempotencyKey()),
+    onSuccess: async (created) => {
+      // The split/breakdown/balances are server-owned — invalidate so every dependent view
+      // re-fetches. Never compute the split locally.
+      await invalidateTripViews();
       idempotencyKeyRef.current = null; // next attempt mints a fresh key
-      setShowToast(true);
-      window.setTimeout(() => navigate(`/trips/${tripId}/balances`), TOAST_BEFORE_NAV_MS);
+      // «черновик живёт ДО ЗАПИСИ» — this is the record, so the draft's job is done.
+      clearDraft(tripId);
+      // The undo window opens (Ш6). Both values are the SERVER's echo of what it stored: the id is
+      // what «Отменить» deletes, and the total is what the toast reports — reading either off the
+      // form would let the toast claim something the ledger does not say.
+      setWritten({ id: created.expense.id, total: created.expense.total });
     },
     onError: onSurveyError,
   });
 
-  // EDIT: a full-replace PUT. No Idempotency-Key — the request is idempotent by construction
-  // (a replay writes the same end state), so the only guard needed is "do not fire twice at once",
-  // which the disabled button provides. Failure handling is shared with create via `onSurveyError`.
+  /**
+   * «Отменить» (Ш6 / pattern 15) — a REAL audited soft-delete of the record that was just written,
+   * with the system reason and the feed-hide request (undoDelete.ts owns both).
+   *
+   * A 409 is treated as DONE, not as a failure: the only way to get one here is a delete that
+   * already landed (the response was lost, or the button was tapped on two devices), and telling
+   * the user their undo failed when the bill is gone would send them hunting for a row that is not
+   * there. Everything else keeps the toast up with a banner, because an undo that silently
+   * "succeeds" while the bill stays in the ledger is the one outcome worse than no undo at all.
+   */
+  const undoMutation = useMutation({
+    mutationFn: (id: number) => undoExpense(id),
+    onMutate: () => setUndoError(null),
+    onSuccess: async () => {
+      await invalidateTripViews();
+      setUndoError(null);
+      setWritten(null);
+      // The bill is out of the ledger, so what is still on screen is an unwritten draft again —
+      // and it must survive leaving this screen exactly as it did before «Записать».
+      if (!isEdit && Number.isFinite(tripId)) {
+        const draft = toDraft(state, tripId);
+        if (draftHasContent(draft)) writeDraft(draft);
+      }
+    },
+    onError: (e) => {
+      if (toUiError(e).kind === "conflict") {
+        setUndoError(null);
+        setWritten(null);
+        return;
+      }
+      setUndoError(
+        "Расход остался записан. Попробуйте ещё раз — или удалите его из истории, там он с причиной.",
+      );
+    },
+  });
+
+  /**
+   * The route change waits for the toast. It is the ONLY place a successful create navigates, so
+   * an undo that is in flight — or one that failed and put a banner on screen — can never be
+   * unmounted out from under itself. `useCallback` because `Toast` keys its auto-dismiss timer on
+   * this identity: a fresh closure every render would restart the five seconds on every render.
+   */
+  const leaveAfterWrite = useCallback(() => {
+    setWritten(null);
+    navigate(`/trips/${tripId}/balances`);
+  }, [navigate, tripId]);
+
+  // EDIT: a full-replace PUT. No Idempotency-Key — the request is idempotent by construction, so
+  // the only guard needed is "do not fire twice at once", which the disabled button provides.
   const editMutation = useMutation({
     mutationFn: (args: { body: ReturnType<typeof toPayload>; reason: string }) =>
       editExpense(expenseId as number, args.body, args.reason),
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.trip(tripId) }),
+        invalidateTripViews(),
         queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId as number) }),
       ]);
       setPendingEdit(null);
@@ -436,117 +1055,620 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
       );
     },
     onError: (e) => {
-      // Where the user can fix it decides where they stay.
-      //
-      // A rejection that belongs to a SURVEY STEP (payers that do not add up, a missing drinker)
-      // is fixed behind the sheet, so the sheet closes and focus moves to that step. Everything
-      // else — a rejected reason, a network blip, a 5xx — is fixed or retried from the sheet
-      // itself, and closing it would throw away the reason just typed.
+      // Where the user can fix it decides where they stay. A rejection that belongs to a SECTION is
+      // fixed behind the sheet, so the sheet closes; everything else — a rejected reason, a network
+      // blip — is retried from the sheet, and closing it would throw away the reason just typed.
       const ui = toUiError(e);
-      const belongsToAStep =
+      const belongsToASection =
         (ui.kind === "domain" && ui.code !== "AUDIT_ACTOR_REASON_REQUIRED") || ui.kind === "fields";
-      if (belongsToAStep) setPendingEdit(null);
+      if (belongsToASection) setPendingEdit(null);
       onSurveyError(e);
     },
   });
 
-  function clearErrors() {
-    setStepError(null);
-    setBannerError(null);
-    setConflict(false);
-  }
+  // ── submit ────────────────────────────────────────────────────────────────
 
-  function submit(values: AddExpenseFormValues) {
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
     clearErrors();
 
-    // Never submit without a real, chosen category (WR-04's successor). On a cold deep-link the
-    // list is still in flight and nothing is selected; the button is already disabled, so this is
-    // the belt-and-braces half — it guarantees `category: 0` can never reach the server.
+    // THE PENDING TOTAL EDIT ENDS HERE, BEFORE ANYTHING IS CHECKED OR SENT.
+    //
+    // `setTotal` deliberately reconciles NOTHING — a keystroke-by-keystroke clamp is what used to
+    // destroy money while a total was being retyped (186.40 → «1» → 130.00 zeroed the alcohol on
+    // the way through). The bound «блюда + алкоголь ≤ суммы чека» is applied when the edit is
+    // COMMITTED instead: on blur, or by the reducer's own gate the moment any other control is
+    // touched. Submit is the one remaining exit that neither of those covers — Enter in the amount
+    // field submits the form without ever blurring it — so it commits here.
+    //
+    // A FUNCTION CALL AND a dispatch, and both are needed. `dispatch` cannot help the payload: the
+    // closure's `state` is this render's, and the new one does not exist until the next. So the
+    // guards and `toPayload` read `committed`, and the dispatch is what puts the corrected numbers
+    // and the reconcile notice ON SCREEN — the user must be able to see what was sent.
+    const committed = commitTotalEdit(state);
+    if (committed !== state) dispatch({ type: "commitTotal" });
+    const submittedPayers = payerAmounts(committed);
+    const submittedTally = computeTally(committed.total, submittedPayers, committed.minorUnits);
+
+    // Never submit without a real, chosen category. On a cold deep-link the list is still in flight
+    // and nothing is selected; the button is already disabled, so this is the belt-and-braces half
+    // that guarantees `category: 0` can never reach the server.
     if (!categoryChosen) {
       setBannerError("Выберите категорию — список поездки ещё загружается.");
       return;
     }
 
-    // Re-validate the tally (the single client check). If the payers don't sum to the total exactly,
-    // reveal the payer field-error and scroll to step G — submit NOTHING, preserve all input.
-    const liveTally = computeTally(values.total, state.payers, minorUnits);
-    if (liveTally.status !== "exact") {
-      setStepError({
-        step: "G",
-        // `reconcilable` is false only when a row is not a usable amount (a typed/pasted minus).
-        // Such a bill can still ADD UP once the row is floored, so «не сходится» would be the wrong
-        // thing to say about it — the row itself is the problem, and that is the copy below.
-        message: liveTally.reconcilable
-          ? "Сумма плательщиков не сходится с итогом. Поправьте суммы — введённое сохранено."
-          : "Проверьте суммы плательщиков: число без минуса и без лишних знаков после запятой.",
-      });
-      safeScrollToStep("G");
+    // The two scalars, through the same zod schema as v1 (€0.00 comped is VALID, never an error).
+    const parsed = addExpenseSchema.safeParse({ date: committed.date, total: committed.total });
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      revealStep("A", issue?.message ?? "Проверьте сумму и дату.");
       return;
     }
 
-    // FE-ADD-EXPENSE-2: the tally TRUNCATES fractions, so an over-precise ("2.001") payer amount
-    // still passes the exact check above yet 400s server-side. (A NEGATIVE one no longer reaches
-    // here at all: the tally reports "invalid", and the branch above says so precisely.) Validate
-    // the free-typed money strings CLIENT-SIDE so the problem is a calm step error, not a raw 400.
-    if (state.payers.some((p) => !isValidMoney(p.amount, minorUnits))) {
-      setStepError({
-        step: "G",
-        message: "Проверьте суммы плательщиков: число без минуса и без лишних знаков после запятой.",
-      });
-      safeScrollToStep("G");
+    // THE DISH GUARDS, in section order. An empty or zero price is refused here rather than sent:
+    // the engine answers PERSONAL_ITEM_NOT_POSITIVE and DRF answers «A valid number is required» —
+    // both in English, both after a round trip, for something the form can see.
+    const dishes = committed.personalItems.filter((i) => committed.included[i.memberId]);
+    if (dishes.some((i) => !isPositiveMoney(i.amount, committed.minorUnits))) {
+      revealStep(
+        "DISH",
+        "Укажите цену отдельного блюда: число больше нуля, без лишних знаков после запятой.",
+      );
       return;
     }
-    if (state.categorySupportsAlcohol && state.alcohol) {
-      const badAlcohol = state.alcoholLines.some(
-        (l) =>
-          !isValidMoney(l.unitPrice, minorUnits) ||
-          !isValidMoney(l.qty, l.mode === "by-volume" ? 4 : 0),
-      );
+
+    // THE ALCOHOL GUARDS. One number in «Сумма алкоголя из счёта», or the per-item rows.
+    if (committed.categorySupportsAlcohol && committed.alcohol) {
+      const badAlcohol = committed.alcoholDetailed
+        ? committed.alcoholLines.some(
+            (l) =>
+              !isValidMoney(l.unitPrice, committed.minorUnits) ||
+              !isValidMoney(l.qty, l.mode === "by-volume" ? 4 : 0),
+          )
+        : !isValidMoney(committed.alcoholTotal, committed.minorUnits);
       if (badAlcohol) {
-        setStepError({
-          step: "F",
-          message:
-            "Проверьте цену и количество алкоголя: число без минуса и без лишних знаков после запятой.",
-        });
-        safeScrollToStep("F");
+        revealStep(
+          "F",
+          "Проверьте сумму алкоголя: число без минуса и без лишних знаков после запятой.",
+        );
         return;
       }
     }
 
-    // Build the real composite body. The RHF values (date/total) are authoritative for those fields;
-    // the reducer owns the category, participations, alcohol and payments. `state.categoryId` is a
-    // real fetched id by construction (see `categoryChosen`), so there is nothing to re-resolve.
-    const body = toPayload({ ...state, date: values.date, total: values.total }, tripId);
+    // THE PAYER GUARDS. `tally` is the single sanctioned client arithmetic and it is re-run here on
+    // the RESOLVED rows, so the elastic primary is checked as submitted. It differs from the visible
+    // counter in exactly one place, deliberately: a €0.00 comped bill reads «введите сумму счёта»
+    // (audit 15 — mint must never light on 0 = 0) but IS submittable, exactly as in v1.
+    if (submittedTally.status !== "exact") {
+      revealStep(
+        "G",
+        submittedTally.reconcilable
+          ? "Сумма плательщиков не сходится с итогом. Поправьте суммы — введённое сохранено."
+          : "Проверьте суммы плательщиков: число без минуса и без лишних знаков после запятой.",
+      );
+      return;
+    }
+    // FE-ADD-EXPENSE-2: the tally TRUNCATES fractions, so an over-precise «2.001» passes the exact
+    // check above and still 400s server-side. (A NEGATIVE no longer reaches here: the tally reports
+    // "invalid" and the branch above says so precisely.)
+    if (submittedPayers.some((p) => !isValidMoney(p.amount, committed.minorUnits))) {
+      revealStep(
+        "G",
+        "Проверьте суммы плательщиков: число без минуса и без лишних знаков после запятой.",
+      );
+      return;
+    }
+
+    const body = toPayload(committed, tripId);
 
     if (isEdit) {
       // An edit is accountable: hold the validated body and ask for the reason. Nothing is sent
-      // until the sheet is confirmed, so «Сохранить» here is genuinely reversible.
+      // until the sheet is confirmed.
       setPendingEdit(body);
       return;
     }
 
-    // Mint the stable per-attempt idempotency key ONCE (reused across retries of this attempt).
     if (idempotencyKeyRef.current === null) {
       idempotencyKeyRef.current = newIdempotencyKey();
     }
     mutation.mutate(body);
   }
 
-  // One action carries both halves — the id that goes into the payload and the alcohol flag that
-  // reveals steps C–F — so they can never disagree about which category is selected.
+  // ── section handlers ──────────────────────────────────────────────────────
+
   function onCategory(category: CategoryT) {
+    // One action carries all three halves — the id that goes into the payload, the alcohol flag
+    // that reveals «Ели»/блюда/алкоголь, and the NAME the auto-title regenerates from — so they can
+    // never disagree about which category is selected.
     dispatch({
       type: "setCategory",
       categoryId: category.id,
       supportsAlcohol: category.supports_alcohol,
+      name: category.name,
     });
   }
 
-  const payerErr = stepError?.step === "G" ? stepError.message : null;
-  const saving = mutation.isPending || editMutation.isPending;
+  /**
+   * Opening «Алкоголь» IS «в счёте есть алкоголь» — that is the tap the count table calls
+   * «включить», and v2 has no separate Да/Нет gate any more. Closing it again turns alcohol back OFF
+   * only when nothing was entered: once there are drinkers or a sum, the collapsed row states the
+   * fact («Алкоголь — €54.00, пили двое») and collapsing is just tidying, not deletion.
+   */
+  function toggleAlcoholSection() {
+    const opening = !state.expanded.alcohol;
+    dispatch({ type: "toggleSection", section: "alcohol" });
+    if (opening) {
+      if (!state.alcohol) dispatch({ type: "setAlcohol", on: true });
+      return;
+    }
+    const empty =
+      !state.alcoholDetailed && alcoholMinor === 0 && drinkerList.length === 0;
+    if (empty && state.alcohol) dispatch({ type: "setAlcohol", on: false });
+  }
 
-  // What the CONFIRM SHEET shows. Only failures the user can act on without leaving it: a rejected
-  // reason, or a request that never landed. Step-level rejections already closed the sheet.
+  /**
+   * «Применить» — the ONLY thing that changes state from the accelerator («не автодефолт: без тапа
+   * ничего не применяется»). `applyLastLike` copies category, eaters, drinkers and payer and
+   * carries every amount string through untouched.
+   *
+   * The follow-up `setCategory` is not redundant. `applyLastLike` deliberately declares no
+   * `categoryName` — it is a pure module that knows nothing about the trip's category list — so
+   * without this the chip row would move to the copied category while the auto-title still headed
+   * with the previous one's name. Dispatched SECOND so it works on the applied state, and it
+   * regenerates the title as any category tap does.
+   */
+  function applyAccelerator() {
+    if (suggestion === null) return;
+    dispatch({ type: "__replace", state: applyLastLike(state, suggestion), touched: true });
+    dispatch({
+      type: "setCategory",
+      categoryId: suggestion.categoryId,
+      supportsAlcohol: suggestion.categorySupportsAlcohol,
+      name: suggestion.categoryName,
+    });
+  }
+
+  /**
+   * WHO THE PAYER `<select>`s MAY NAME — the participants, PLUS anyone a payer row already names.
+   *
+   * `included` alone is wrong on the EDIT path, and the shape is a real one on this trip: a payer
+   * node can front a bill they were not at (three couples, one spouse settles for the pair). The
+   * server stores that as a payment with no participation row, and `hydrate` reads absence of a row
+   * as «did not take part» (it must — that is what keeps a member added AFTER the bill from
+   * silently joining it). The payer row is then copied verbatim from the wire, so the select held a
+   * value that matched no `<option>`: the browser painted the FIRST name in the list while the
+   * state still held the real one, and the row's avatar and `aria-label` went blank. Saving from
+   * there would move a recorded payment onto whoever happened to be first.
+   *
+   * The union, and not a re-point of the row: a foreign payer here is a SERVER FACT about a bill
+   * that already exists, not something the user typed by mistake. Re-pointing it would rewrite the
+   * ledger the moment the form opened. (Create mode is unaffected — `toggleIncluded` re-points a
+   * payer row whose member is excluded, so nothing off the participant list can ever be named
+   * there and this list equals `included`.)
+   */
+  const payerOptions = state.members.filter(
+    (m) => state.included[m.id] === true || state.payers.rows.some((r) => r.memberId === m.id),
+  );
+
+  const coPayerIndices = state.payers.rows
+    .map((_, i) => i)
+    .filter((i) => i !== state.payers.primaryIndex);
+
+  // ── the blocks, in the artboards' fixed order ─────────────────────────────
+
+  const errorFor = (step: string | undefined): string | null =>
+    step !== undefined && stepError !== null && step.split(" ").includes(stepError.step)
+      ? stepError.message
+      : null;
+
+  interface FormBlock {
+    key: SectionKey;
+    /** The `data-step` anchor(s) a domain rejection scrolls to. Space-separated; `~=` matches. */
+    step?: string;
+    expanded: boolean;
+    node: ReactNode;
+  }
+
+  const blocks: FormBlock[] = [];
+
+  // ── Участвуют ──
+  blocks.push({
+    key: "participants",
+    step: "B",
+    expanded: state.expanded.participants,
+    node: state.expanded.participants ? (
+      <SectionCard
+        title="Кто участвует"
+        suffix={`· ${included.length} из ${state.members.length}`}
+        onToggle={() => dispatch({ type: "toggleSection", section: "participants" })}
+        panelId="ae-participants"
+      >
+        <p className={styles.sectionHelp}>Все включены — снимите того, кого расход не касается</p>
+        <FaceToggleRow
+          label="Кто участвует"
+          members={state.members}
+          selected={state.included}
+          onToggle={(id) => dispatch({ type: "toggleIncluded", memberId: id })}
+          withNames
+        />
+      </SectionCard>
+    ) : (
+      <FactRow
+        expanded={false}
+        controls="ae-participants"
+        onToggle={() => dispatch({ type: "toggleSection", section: "participants" })}
+      >
+        Участвуют{" "}
+        <b>
+          {included.length === state.members.length
+            ? `все ${state.members.length}`
+            : `${included.length} из ${state.members.length}`}
+        </b>
+        {perParticipant !== null ? ` · по ${perParticipant}` : null}
+      </FactRow>
+    ),
+  });
+
+  // ── Ели (only where a drinker/eater split is possible at all) ──
+  if (state.categorySupportsAlcohol) {
+    blocks.push({
+      key: "eaters",
+      expanded: state.expanded.eaters,
+      node: state.expanded.eaters ? (
+        <SectionCard
+          title="Кто ел общее"
+          suffix={`· ${eaterList.length} из ${included.length}`}
+          onToggle={() => dispatch({ type: "toggleSection", section: "eaters" })}
+          panelId="ae-eaters"
+        >
+          <p className={styles.sectionHelp}>
+            Снимите того, кто общее не ел — ему можно добавить отдельное блюдо
+          </p>
+          <FaceToggleRow
+            label="Кто ел общее"
+            members={included}
+            selected={state.ate}
+            onToggle={(id) => dispatch({ type: "toggleAte", memberId: id })}
+            withNames
+          />
+        </SectionCard>
+      ) : (
+        <FactRow
+          expanded={false}
+          controls="ae-eaters"
+          onToggle={() => dispatch({ type: "toggleSection", section: "eaters" })}
+        >
+          {/* «Ели 5 из 6 — без Юли» is drawn with the name in the GENITIVE. Declining a Russian
+              name client-side is wrong for a large share of real names (and the roster records no
+              gender), so the row states the count and the expanded section says exactly who. */}
+          Ели{" "}
+          <b>
+            {eaterList.length === included.length
+              ? `все ${included.length}`
+              : `${eaterList.length} из ${included.length}`}
+          </b>
+        </FactRow>
+      ),
+    });
+  }
+
+  // ── Отдельные блюда (conditional — «появляется только когда с кого-то снята галочка «ел»») ──
+  // ALSO rendered whenever a DISH rejection is on screen: PERSONAL_ITEM_UNKNOWN_PERSON is exactly
+  // the case where the owner is no longer a candidate, and an error with no anchor is silence.
+  if (showPersonalItems(state) || stepError?.step === "DISH") {
+    blocks.push({
+      key: "dishes",
+      step: "DISH",
+      expanded: state.expanded.dishes,
+      node: state.expanded.dishes ? (
+        <PersonalItemsSection
+          items={state.personalItems}
+          members={state.members}
+          onTitleChange={(id, title) => dispatch({ type: "setPersonalItemTitle", id, title })}
+          onEraseTitle={(id) => dispatch({ type: "setPersonalItemTitle", id, title: "" })}
+          onAmountChange={(id, amount) => dispatch({ type: "setPersonalItemAmount", id, amount })}
+          onAdd={() => dispatch({ type: "addPersonalItem" })}
+          onRemove={(id) => dispatch({ type: "removePersonalItem", id })}
+          onToggle={() => dispatch({ type: "toggleSection", section: "dishes" })}
+          reconcile={reconcileSentence}
+          panelId="ae-dishes"
+        />
+      ) : (
+        <FactRow
+          expanded={false}
+          controls="ae-dishes"
+          onToggle={() => dispatch({ type: "toggleSection", section: "dishes" })}
+        >
+          Отдельные блюда — <b>{dishesMinor > 0 ? fmt(dishesMinor) : "нет"}</b>
+        </FactRow>
+      ),
+    });
+  }
+
+  // ── Алкоголь ──
+  if (state.categorySupportsAlcohol) {
+    const alcoholFacts: string[] = [];
+    if (alcoholMinor > 0) alcoholFacts.push(fmt(alcoholMinor));
+    if (drinkerList.length >= 2) {
+      alcoholFacts.push(`пили ${collectiveCount(drinkerList.length)}`);
+    } else if (drinkerList.length === 1) {
+      alcoholFacts.push(headCountPhrase(1));
+    }
+    const alcoholFact = state.alcohol ? (alcoholFacts.join(", ") || "есть") : "нет";
+
+    blocks.push({
+      key: "alcohol",
+      // TWO steps, one card: ALCOHOL_EXCEEDS_TOTAL routes to "E" and ALCOHOL_REQUIRES_DRINKER /
+      // ALCOHOL_LINE_INVALID to "F". `safeScrollToStep` matches with `~=`, so both find this.
+      step: "E F",
+      expanded: state.expanded.alcohol,
+      node: !state.expanded.alcohol ? (
+        <FactRow expanded={false} controls="ae-alcohol" onToggle={toggleAlcoholSection}>
+          Алкоголь — <b>{alcoholFact}</b>
+        </FactRow>
+      ) : state.alcoholDetailed ? (
+        // «Подробно: позиции» — the classic цена × литры / поштучно rows. The one-number field is
+        // what the artboard draws; this is the door out of it that §6 of the brief requires, and it
+        // is rendered here rather than in formSections.tsx because the repeater is page state, not a
+        // presentational section.
+        <SectionCard
+          title="Алкоголь в счёте"
+          suffix="· позиции"
+          onToggle={toggleAlcoholSection}
+          panelId="ae-alcohol"
+        >
+          <p className={styles.sectionHelp}>Кто пил — делим алкоголь только между ними</p>
+          <FaceToggleRow
+            label="Кто пил"
+            members={included}
+            selected={state.drank}
+            onToggle={(id) => dispatch({ type: "toggleDrank", memberId: id })}
+          />
+          {state.alcoholLines.map((line, index) => (
+            <div className={styles.dishRow} key={line.id}>
+              <Segmented
+                options={[
+                  { value: "by-volume", label: "По объёму" },
+                  { value: "by-item", label: "Поштучно" },
+                ]}
+                value={line.mode}
+                onChange={(mode) => dispatch({ type: "setAlcoholLineMode", id: line.id, mode })}
+                aria-label={`Тип позиции ${index + 1}`}
+              />
+              <input
+                className={styles.dishPrice}
+                type="text"
+                inputMode="decimal"
+                value={line.unitPrice}
+                aria-label={`Цена позиции ${index + 1}`}
+                onChange={(e) =>
+                  dispatch({
+                    type: "setAlcoholLineField",
+                    id: line.id,
+                    field: "unitPrice",
+                    value: e.target.value,
+                  })
+                }
+              />
+              <input
+                className={styles.dishPrice}
+                type="text"
+                inputMode="decimal"
+                value={line.qty}
+                aria-label={
+                  line.mode === "by-volume"
+                    ? `Литры позиции ${index + 1}`
+                    : `Количество позиции ${index + 1}`
+                }
+                onChange={(e) =>
+                  dispatch({
+                    type: "setAlcoholLineField",
+                    id: line.id,
+                    field: "qty",
+                    value: e.target.value,
+                  })
+                }
+              />
+              {state.alcoholLines.length > 1 ? (
+                <button
+                  type="button"
+                  className={styles.rowRemove}
+                  aria-label={`Убрать позицию ${index + 1}`}
+                  onClick={() => dispatch({ type: "removeAlcoholLine", id: line.id })}
+                >
+                  ×
+                </button>
+              ) : null}
+            </div>
+          ))}
+          <button
+            type="button"
+            className={styles.addLink}
+            onClick={() => dispatch({ type: "addAlcoholLine" })}
+          >
+            Ещё позиция
+          </button>
+          <button
+            type="button"
+            className={styles.detailsLink}
+            onClick={() => dispatch({ type: "setAlcoholDetailed", on: false })}
+          >
+            Сумма одним числом
+          </button>
+        </SectionCard>
+      ) : (
+        <AlcoholSection
+          members={included}
+          drank={state.drank}
+          onToggleDrinker={(id) => dispatch({ type: "toggleDrank", memberId: id })}
+          amount={state.alcoholTotal}
+          onAmountChange={(amount) => dispatch({ type: "setAlcoholTotal", amount })}
+          perDrinker={perDrinker ?? undefined}
+          onOpenDetails={() => dispatch({ type: "setAlcoholDetailed", on: true })}
+          onToggle={toggleAlcoholSection}
+          reconcile={reconcileSentence}
+          panelId="ae-alcohol"
+        />
+      ),
+    });
+  }
+
+  // ── Платил ──
+  const primaryRow = state.payers.rows[state.payers.primaryIndex];
+  const primaryMember = state.members.find((m) => m.id === primaryRow?.memberId);
+  const payerFact = ((): ReactNode => {
+    const amount = totalMinor > 0 ? ` ${fmt(tally.paidMinor)}` : "";
+    if (state.payers.rows.length === 1) {
+      const you = primaryMember?.id === viewerMemberId ? " (вы)" : "";
+      return (
+        <>
+          Платил{" "}
+          <b>
+            {primaryMember?.name ?? "—"}
+            {you}
+          </b>{" "}
+          · вся сумма{amount}
+        </>
+      );
+    }
+    return (
+      <>
+        Платили <b>{collectiveCount(state.payers.rows.length)}</b>
+        {amount ? ` ·${amount}` : null}
+      </>
+    );
+  })();
+
+  blocks.push({
+    key: "payers",
+    step: "G",
+    expanded: state.expanded.payers,
+    node: state.expanded.payers ? (
+      <PayerSection
+        members={payerOptions}
+        primaryMemberId={primaryRow?.memberId ?? 0}
+        primaryAmount={payerAmountFor(state, state.payers.primaryIndex)}
+        onPrimaryAmountChange={(amount) =>
+          dispatch({ type: "setPayerAmount", index: state.payers.primaryIndex, amount })
+        }
+        onPrimaryMemberChange={(memberId) =>
+          dispatch({ type: "setPayerMember", index: state.payers.primaryIndex, memberId })
+        }
+        frozen={state.payers.frozen}
+        coPayers={coPayerIndices.map((i) => ({
+          memberId: state.payers.rows[i].memberId,
+          amount: payerAmountFor(state, i),
+        }))}
+        // PayerSection reports co-payer edits by CO-PAYER index; the reducer speaks payer-ROW
+        // indices. The translation happens here, at the seam that holds both orders.
+        onCoPayerMemberChange={(index, memberId) =>
+          dispatch({ type: "setPayerMember", index: coPayerIndices[index], memberId })
+        }
+        onCoPayerAmountChange={(index, amount) =>
+          dispatch({ type: "setPayerAmount", index: coPayerIndices[index], amount })
+        }
+        onRemoveCoPayer={(index) => dispatch({ type: "removePayer", index: coPayerIndices[index] })}
+        onAddCoPayer={() => dispatch({ type: "addPayer" })}
+        onToggle={() => dispatch({ type: "toggleSection", section: "payers" })}
+        billLabel={totalMinor > 0 ? `· счёт ${fmt(totalMinor)}` : undefined}
+        counter={
+          <PaymentCounter
+            state={counter}
+            paid={fmt(tally.paidMinor)}
+            total={fmt(tally.totalMinor)}
+            remaining={fmt(Math.abs(tally.remainingMinor))}
+            onLevelUp={
+              shouldOfferLevelUp(balanceInput)
+                ? () => dispatch({ type: "levelUpPayers" })
+                : undefined
+            }
+          />
+        }
+        panelId="ae-payers"
+      />
+    ) : (
+      <FactRow
+        expanded={false}
+        controls="ae-payers"
+        onToggle={() => dispatch({ type: "toggleSection", section: "payers" })}
+        leading={
+          primaryMember ? (
+            <Avatar
+              size="sm"
+              name={primaryMember.name}
+              personId={primaryMember.id}
+              payer={primaryMember.isPayerNode}
+              aria-hidden
+            />
+          ) : undefined
+        }
+      >
+        {payerFact}
+      </FactRow>
+    ),
+  });
+
+  // Consecutive COLLAPSED rows share one card with hairline dividers (pattern 3); an expanded
+  // section, and any row carrying an error, stands alone.
+  const renderedBlocks: ReactNode[] = [];
+  let group: FormBlock[] = [];
+  const wrap = (b: FormBlock) => {
+    const message = errorFor(b.step);
+    return (
+      // `data-step` is where a domain REJECTION scrolls; `data-section` is where an edit ANCHOR
+      // does. Two vocabularies, one element — see `safeScrollToSection`.
+      <div key={b.key} data-step={b.step} data-section={b.key}>
+        {b.node}
+        {message !== null ? (
+          <span className="field-error" role="alert" style={{ marginTop: "var(--sp-2)" }}>
+            {message}
+          </span>
+        ) : null}
+      </div>
+    );
+  };
+  const flushGroup = () => {
+    if (group.length === 0) return;
+    renderedBlocks.push(
+      <FactRowCard key={`group-${group[0].key}`}>{group.map(wrap)}</FactRowCard>,
+    );
+    group = [];
+  };
+  for (const b of blocks) {
+    if (!b.expanded && errorFor(b.step) === null) group.push(b);
+    else {
+      flushGroup();
+      renderedBlocks.push(wrap(b));
+    }
+  }
+  flushGroup();
+
+  // ── CTA ───────────────────────────────────────────────────────────────────
+
+  const saving = mutation.isPending || editMutation.isPending;
+  const hasAmount = state.total.trim() !== "";
+  const ctaLabel = saving
+    ? "Сохраняю…"
+    : isEdit
+      ? "Сохранить изменения"
+      : hasAmount
+        ? `Записать ${fmt(totalMinor)}`
+        : "Записать расход";
+  // «сегодня · на шестерых · по €31.07» — live: the date word, the head count and the estimate all
+  // track the form. Only rendered once there is something true to say.
+  const ctaSubtext =
+    perParticipant !== null
+      ? `${dateWordFor(state)} · ${headCountPhrase(included.length)} · по ${perParticipant}`
+      : null;
+
+  // EDIT: the recorded category may since have been REMOVED. It stays visible and the sections still
+  // render as entered, but it is no longer a legal target — say so plainly instead of letting the
+  // user hit a 400 on submit.
+  const recordedCategoryGone =
+    isEdit && state.categoryId > 0 && !categoryChosen && categoriesQuery.isSuccess;
+
+  // What the CONFIRM SHEET shows. Only failures the user can act on without leaving it.
   const editSheetError = ((): string | null => {
     if (!editMutation.isError) return null;
     const ui = toUiError(editMutation.error);
@@ -556,24 +1678,13 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
     return "Проверьте соединение и попробуйте ещё раз — причина сохранена.";
   })();
 
-  // EDIT: the recorded category may since have been REMOVED. It stays visible in the summary and
-  // the branch still renders as entered, but it is no longer a legal target, so say so plainly
-  // instead of letting the user hit a 400 on submit.
-  const recordedCategoryGone =
-    isEdit && state.categoryId > 0 && !categoryChosen && categoriesQuery.isSuccess;
-
-  // EDIT: hold the form until BOTH the expense and the roster are in. Rendering the survey early
-  // would show `initialSurveyState`'s all-included default — a participant set the user did not
-  // enter, on a screen whose whole job is to preserve what they did.
-  // C6: the gate below waits for the expense AND the roster AND the categories. Any of the three
-  // failing used to leave «Загружаем расход…» on screen forever, because the only exit was a
-  // successful hydrate. Treat a failure of any of them as an error state with a way out.
+  // EDIT: hold the form until the expense AND the roster AND the categories are in. Rendering early
+  // would show the all-included default — a participant set the user did not enter, on a screen
+  // whose whole job is to preserve what they did.
   const editLoadFailed =
     isEdit &&
     !hydratedRef.current &&
-    (detailQuery.isError ||
-      categoriesQuery.isError ||
-      (!tripLoading && members.length === 0));
+    (detailQuery.isError || categoriesQuery.isError || (!tripLoading && members.length === 0));
 
   if (isEdit && !hydratedRef.current) {
     return (
@@ -641,313 +1752,188 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
         </Banner>
       ) : null}
 
-      <form onSubmit={handleSubmit(submit)} noValidate>
-        <div className={`ae-layout ${styles.aeLayout}`}>
-          {/* LEFT — the survey column */}
-          <div className="ae-main">
-            {/* A — category + date + total */}
-            <StepCard
-              step="A"
-              question="Что за расход?"
-              hint={
-                // The tiles ARE the trip's fetched categories now, so there is a real (brief) window
-                // with none to show — say so rather than rendering a bare empty grid. The "none at
-                // all" case is not reachable through the API (a trip's last category cannot be
-                // removed), but a blank step with no explanation would be the worst way to find out.
-                categories.length > 0
-                  ? "Категория задаёт, какие шаги появятся ниже."
-                  : categoriesQuery.isSuccess
-                    ? "В поездке нет ни одной категории — добавьте её в настройках."
-                    : "Загружаем категории поездки…"
-              }
-              done={categoryChosen}
-            >
-              <CategoryGrid
-                categories={categories}
-                value={state.categoryId}
-                onChange={onCategory}
-                manageHref={`/trips/${tripId}/settings`}
-              />
-              {/* UX-08 — the bill's name. Optional and uncontrolled by RHF (there is nothing to
-                  validate): without it every history row read «Еда · 2026-08-20 · €120.00», so
-                  after a week nobody could find "that dinner at the taverna" or tell two
-                  identical-looking rows apart. Placed directly under the category, because that is
-                  where the user is already thinking about what this bill WAS. */}
-              <Field htmlFor="f-title" label="Название (необязательно)">
-                <Input
-                  id="f-title"
-                  type="text"
-                  autoComplete="off"
-                  maxLength={120}
-                  placeholder="напр. Таверна у порта"
-                  value={state.title}
-                  onChange={(e) => dispatch({ type: "setTitle", title: e.target.value })}
-                />
-              </Field>
-              <div className="two-col" style={{ marginTop: "var(--sp-4)" }}>
-                <Field htmlFor="f-date" label="Дата" error={errors.date?.message}>
-                  <input
-                    id="f-date"
-                    type="date"
-                    className={`input${errors.date ? " input-error" : ""}`}
-                    aria-invalid={errors.date != null || undefined}
-                    {...register("date")}
-                  />
-                </Field>
-                <Field htmlFor="f-total" label="Сумма по чеку" error={errors.total?.message}>
-                  <Input
-                    id="f-total"
-                    type="text"
-                    inputMode="decimal"
-                    money
-                    placeholder="0.00"
-                    invalid={errors.total != null}
-                    {...register("total")}
-                  />
-                </Field>
-              </div>
-              <div className="step-hint">{currency || "EUR"} · итого по счёту</div>
-            </StepCard>
-
-            {/* B — participants (all pre-selected; toggle off to exclude) */}
-            <StepCard
-              step="B"
-              question="Кто участвует?"
-              hint="Все включены. Снимите того, кого расход не касается — он платит €0."
-              done={included.length > 0}
-            >
-              <div className="chip-wrap" role="group" aria-label="Участники">
-                {members.map((m) => {
-                  const on = state.included[m.id];
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      className={`chip ${on ? "is-on" : "is-off"}`}
-                      role="switch"
-                      aria-checked={on}
-                      onClick={() => dispatch({ type: "toggleIncluded", memberId: m.id })}
-                    >
-                      {/* Ф1 §3 — the same duet the person wears everywhere else. The chip predates
-                          the Avatar primitive and hand-rolled the span; it now goes through the
-                          primitive so the colour cannot drift from the balances screen. */}
-                      <Avatar
-                        size="sm"
-                        payer={m.isPayerNode}
-                        personId={m.id}
-                        aria-hidden="true"
-                      >
-                        {m.name.slice(0, 2)}
-                      </Avatar>
-                      <span className="nm">{m.name}</span>
-                      {on ? (
-                        <svg
-                          className="check"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth={1.75}
-                          width={16}
-                          height={16}
-                          aria-hidden="true"
-                        >
-                          <path d="M5 12l4 4L19 7" />
-                        </svg>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            </StepCard>
-
-            {/* C — кто ел (only where a drinker/eater split is possible; hidden branch truly absent) */}
-            {state.categorySupportsAlcohol ? (
-              <StepCard
-                step="C"
-                question="Кто ел?"
-                hint="По умолчанию ели все участники."
-                done
-              >
-                <PersonSwitchList
-                  members={members}
-                  included={state.included}
-                  values={state.ate}
-                  onToggle={(id) => dispatch({ type: "toggleAte", memberId: id })}
-                />
-              </StepCard>
-            ) : null}
-
-            {/* D — alcohol gate (only for a category that supports alcohol) */}
-            {state.categorySupportsAlcohol ? (
-              <StepCard
-                step="D"
-                question="Алкоголь в счёте?"
-                hint="Делится отдельно — только между пившими."
-              >
-              <div className="gate">
-                <div>
-                  <div className="gate-q">Есть алкоголь?</div>
-                  <div className="step-hint">Делим его только между теми, кто пил.</div>
+      <form onSubmit={submit} noValidate>
+        <div className={styles.aeLayout}>
+          <div className={styles.formBody}>
+            {/* ── «Как вчера» (Ш0) — the FIRST element of the form body, above the amount card.
+                Pattern 16's prose says «над категориями»; the artboard is the rendered truth.
+                It stands down the moment the form is touched: «в пустой форме» is its own
+                precondition, and re-applying over an entry in progress would rewrite a table the
+                user has already adjusted. ── */}
+            {!isEdit && !touched && suggestion !== null ? (
+              <div className={styles.accelRow}>
+                <div className={styles.accelText}>
+                  <span className={styles.accelTitle}>Как вчера</span>
+                  <span className={styles.accelSub}>
+                    {describeLastLike(suggestion, state.members)}
+                  </span>
                 </div>
-                <div className="segmented" role="group" aria-label="Алкоголь в счёте">
-                  <button
-                    type="button"
-                    className={state.alcohol ? undefined : "active"}
-                    aria-pressed={!state.alcohol}
-                    onClick={() => dispatch({ type: "setAlcohol", on: false })}
-                  >
-                    Нет
-                  </button>
-                  <button
-                    type="button"
-                    className={state.alcohol ? "active" : undefined}
-                    aria-pressed={state.alcohol}
-                    onClick={() => dispatch({ type: "setAlcohol", on: true })}
-                  >
-                    Да
-                  </button>
-                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className={styles.accelBtn}
+                  onClick={applyAccelerator}
+                >
+                  Применить
+                </Button>
               </div>
-              </StepCard>
             ) : null}
 
-            {/* E — кто пил (alcohol only; the category supports it + gate on) */}
-            {state.categorySupportsAlcohol && state.alcohol ? (
-              <StepCard
-                step="E"
-                question="Кто пил?"
-                hint="Независимо от того, кто ел — отдельный слой."
-                done
-              >
-                <PersonSwitchList
-                  members={members}
-                  included={state.included}
-                  values={state.drank}
-                  onToggle={(id) => dispatch({ type: "toggleDrank", memberId: id })}
-                />
-              </StepCard>
-            ) : null}
+            {/* ── The reconcile notice: what the form moved BY ITSELF, and whose ──
+                Always mounted, even with nothing to say: it owns a `role="status"` live region,
+                and a live region that appears together with its first message is routinely missed
+                by screen readers. `.noticeLive:empty` keeps the idle one out of the layout. It sits
+                above «Сумма по чеку» because the correction that triggers it is made THERE, and
+                because one reconcile can move the alcohol, a dish and a payer row at once — no
+                single section owns it. ── */}
+            <ReconcileNotice
+              report={state.adjustments}
+              members={state.members}
+              payerRows={state.payers.rows}
+              dishes={state.personalItems}
+              currency={currency || "EUR"}
+              minorUnits={state.minorUnits}
+              onDismiss={() => dispatch({ type: "dismissAdjustments" })}
+            />
 
-            {/* F — alcohol lines + trust anchor (alcohol only; the category supports it + gate on) */}
-            {state.categorySupportsAlcohol && state.alcohol ? (
-              <StepCard
-                step="F"
-                question="Алкогольные позиции"
-                hint="По объёму (цена × литры) или поштучно (цена × количество)."
-                done
-              >
-                <AlcoholLineList
-                  lines={state.alcoholLines}
-                  onMode={(id, mode) => dispatch({ type: "setAlcoholLineMode", id, mode })}
-                  onUnitPrice={(id, value) =>
-                    dispatch({ type: "setAlcoholLineField", id, field: "unitPrice", value })
-                  }
-                  onQty={(id, value) => dispatch({ type: "setAlcoholLineField", id, field: "qty", value })}
-                  onRemove={(id) => dispatch({ type: "removeAlcoholLine", id })}
-                  onAdd={() => dispatch({ type: "addAlcoholLine" })}
-                />
-                <div style={{ marginTop: "var(--sp-3)" }}>
-                  <TrustAnchor />
-                </div>
-              </StepCard>
-            ) : null}
-
-            {/* G — кто платил + live tally + payer field-error */}
-            <StepCard
-              step="G"
-              question="Кто платил?"
-              hint="По умолчанию — один плательщик на весь счёт. Можно разбить."
-              done={tally.status === "exact"}
+            {/* ── Сумма ──
+                `onBlur` on the WRAPPER is the commit hook. React's synthetic blur is `focusout`,
+                so it bubbles: attention leaving the amount field — for the title, the date opener,
+                a section below, anywhere — ends the total edit and applies «блюда + алкоголь ≤
+                суммы чека» once, with a report. During the edit the reducer touches nothing, which
+                is what stopped a retyped total from destroying the numbers already entered.
+                `commitTotalEdit` is idempotent and returns its state by reference when nothing
+                moved, so the extra blurs inside this card cost exactly nothing. ── */}
+            <div
+              data-step="A"
+              data-section="amount"
+              onBlur={() => dispatch({ type: "commitTotal" })}
             >
-              <PayerRowList
-                payers={state.payers}
-                options={included}
-                invalid={payerErr != null && tally.status !== "exact"}
-                onMember={(index, memberId) => dispatch({ type: "setPayerMember", index, memberId })}
-                onAmount={(index, amount) => dispatch({ type: "setPayerAmount", index, amount })}
-                onRemove={(index) => dispatch({ type: "removePayer", index })}
-                onAdd={() => dispatch({ type: "addPayer" })}
+              <AmountCard
+                value={state.total}
+                onChange={(total) => dispatch({ type: "setTotal", total })}
+                currency={currency || "EUR"}
+                invalid={stepError?.step === "A"}
+                inputRef={amountRef}
+                autoFocus={!isEdit}
+                dateWord={dateWordFor(state)}
+                dateExpanded={state.expanded.date}
+                onOpenDate={() => dispatch({ type: "toggleSection", section: "date" })}
+                datePanelId={state.expanded.date ? "ae-date" : undefined}
+                title={state.autoTitle.text}
+                titleEdited={state.autoTitle.edited}
+                onTitleChange={(title) => dispatch({ type: "setTitle", title })}
+                onEraseTitle={() => dispatch({ type: "eraseTitle" })}
               />
-              <LiveTally
-                tally={tally}
-                paidText={fmt(tally.paidMinor)}
-                totalText={fmt(tally.totalMinor)}
-                remainingText={fmt(Math.abs(tally.remainingMinor))}
-              />
-              {payerErr != null ? (
+              {errorFor("A") !== null ? (
                 <span className="field-error" role="alert" style={{ marginTop: "var(--sp-2)" }}>
-                  {payerErr}
+                  {errorFor("A")}
                 </span>
               ) : null}
-            </StepCard>
+            </div>
+
+            {/* ── Дата (pattern 17, opened from the amount card) ── */}
+            {state.expanded.date ? (
+              <div data-section="date">
+                <DatePanel
+                  id="ae-date"
+                  preset={state.datePreset}
+                  onPreset={(preset) => dispatch({ type: "setDatePreset", preset })}
+                  date={state.date}
+                  onDate={(date) => dispatch({ type: "setDatePreset", preset: "custom", date })}
+                  showMeals={state.categorySupportsAlcohol}
+                  meal={state.meal}
+                  onMeal={(meal) => dispatch({ type: "setMeal", meal })}
+                />
+              </div>
+            ) : null}
+
+            {/* ── Категории ── */}
+            <CategoryChips
+              categories={categories}
+              value={state.categoryId}
+              onChange={onCategory}
+              addHref={`/trips/${tripId}/settings`}
+            />
+
+            {/* ── Участвуют → Ели → Отдельные блюда → Алкоголь → Платил ── */}
+            {renderedBlocks}
+
+            {/* NO client estimate EVER stands alone — «по €31.07» when there is a bill, «по €27.00
+                на пившего» when there is only alcohol. See `estimateOnScreen` for why those two
+                cover every client-computed figure this screen can draw. */}
+            {estimateOnScreen !== null ? (
+              <p className={styles.disclaimer}>
+                «{estimateOnScreen}» — ориентир; точные доли посчитает сервер
+              </p>
+            ) : null}
 
             {conflict ? (
-              <Banner kind="error" title="Похоже, расход уже сохранён" className={styles.banner}>
+              <Banner kind="error" title="Похоже, расход уже сохранён">
                 Этот расход мог быть записан в прошлой попытке. Обновите балансы — если он там есть,
                 повторять не нужно.
               </Banner>
             ) : null}
-            {bannerError != null ? (
-              <Banner kind="error" title="Не удалось сохранить расход" className={styles.banner}>
+            {bannerError !== null ? (
+              <Banner kind="error" title="Не удалось сохранить расход">
                 {bannerError}
+              </Banner>
+            ) : null}
+            {undoError !== null ? (
+              <Banner kind="error" title="Отмена не прошла">
+                {undoError}
               </Banner>
             ) : null}
           </div>
 
-          {/* RIGHT — sticky summary rail + the real submit (desktop) */}
-          <aside className="ae-rail" aria-label="Сводка расхода">
-            <div className="card card-pad">
-              <div className="t-kicker" style={{ marginBottom: "var(--sp-3)" }}>
-                Сводка
-              </div>
-              <div className="sum-row">
-                <span>Категория</span>
-                <b>{selectedCategory?.name ?? "—"}</b>
-              </div>
-              <div className="sum-row">
-                <span>Участников</span>
-                <b>
-                  {included.length} из {members.length}
-                </b>
-              </div>
-              <hr className="divider" style={{ margin: "var(--sp-3) 0" }} />
-              <div className="sum-row total">
-                <span>Итого по чеку</span>
-                <b>{fmt(tally.totalMinor)}</b>
-              </div>
-            </div>
+          {/* ── CTA: sticky on a phone, the right-hand rail on a desktop ── */}
+          <div className={styles.formFooter}>
             <Button
+              className={styles.cta}
               type="submit"
               variant="primary"
               block
-              size="lg"
-              disabled={saving || !categoryChosen}
+              // …and locked while the undo window is open: the bill is already in the ledger, and
+              // the second tap would write it again under a fresh idempotency key.
+              disabled={saving || !categoryChosen || !hasAmount || written !== null}
             >
-              {submitLabel(isEdit, saving)}
+              {ctaLabel}
             </Button>
-            <p className="hint" style={{ textAlign: "center", marginTop: "var(--sp-1)" }}>
-              Клиент не считает деньги — суммы подтверждает сервер
-            </p>
-          </aside>
-        </div>
-
-        {/* H — sticky submit bar (mobile) */}
-        <div className="submit-bar">
-          <Button
-            type="submit"
-            variant="primary"
-            block
-            disabled={saving || !categoryChosen}
-          >
-            {submitLabel(isEdit, saving)}
-          </Button>
+            {ctaSubtext !== null ? <p className={styles.ctaSub}>{ctaSubtext}</p> : null}
+          </div>
         </div>
       </form>
 
-      {showToast ? (
+      {/* ── Ш6 / pattern 15 — «Записано · €186.40» + «Отменить», five seconds ──
+          The bill is ALREADY on the server; this is not a five-second buffer. The amount is the
+          server's own echo, and the route change is `leaveAfterWrite`, fired by the toast's own
+          timer — which is disabled outright while an undo is in flight or has failed, so the
+          screen can never navigate away from an error the user has to read. */}
+      {written !== null ? (
+        <div className={styles.toastHost}>
+          <Toast
+            duration={undoMutation.isPending || undoMutation.isError ? 0 : UNDO_TOAST_MS}
+            onDismiss={leaveAfterWrite}
+            trailing={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={undoMutation.isPending}
+                onClick={() => undoMutation.mutate(written.id)}
+              >
+                {undoMutation.isPending ? "Отменяю…" : "Отменить"}
+              </Button>
+            }
+          >
+            {`Записано · ${fmtWire(written.total)}`}
+          </Toast>
+        </div>
+      ) : showToast ? (
         <div className={styles.toastHost}>
           <div className="toast" role="status">
-            {isEdit ? EDIT_SUCCESS_TOAST : SUCCESS_TOAST}
+            {EDIT_SUCCESS_TOAST}
           </div>
         </div>
       ) : null}
@@ -959,9 +1945,8 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
         saving={editMutation.isPending}
         error={editSheetError}
         onClose={() => {
-          // Also clear the MUTATION, not just the draft: `editSheetError` reads
-          // `editMutation.isError`, which survives the close, so reopening showed the previous
-          // attempt's failure over a form the user had not submitted yet.
+          // Clear the MUTATION as well as the draft: `editSheetError` reads `editMutation.isError`,
+          // which survives the close, so reopening showed the previous attempt's failure.
           editMutation.reset();
           setPendingEdit(null);
         }}
@@ -973,12 +1958,6 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
   );
 }
 
-/** The submit button's label — the same control, named for what it will actually do. */
-function submitLabel(isEdit: boolean, saving: boolean): string {
-  if (saving) return "Сохраняю…";
-  return isEdit ? "Сохранить изменения" : "Добавить расход";
-}
-
 /** `/trips/:tripId/expenses/new` — the create mode (EXP-02). */
 export function AddExpensePage() {
   return <ExpenseSurveyPage />;
@@ -988,25 +1967,38 @@ export function AddExpensePage() {
  * `/trips/:tripId/expenses/:expenseId/edit` — the edit mode (UX-04).
  *
  * A non-numeric `:expenseId` yields NaN, which would disable the detail query and leave the screen
- * on its loading state forever; bounce it to the trip list instead, matching the sibling guards on
- * ExpenseDetailPage and the trip layout.
+ * on its loading state forever; bounce it to the history list instead.
+ *
+ * `?section=` is the «правка из карточки» anchor. A QUERY PARAMETER rather than a hash: the hash
+ * is the browser's own scroll-to-id mechanism, and handing it a section name that is not an
+ * element id would either do nothing or fight this screen's own smooth scroll. The vocabulary is
+ * {@link AnchorSection}; anything else is ignored and the form opens at the top.
  */
 export function EditExpensePage() {
   const { tripId, expenseId } = useParams<{ tripId: string; expenseId: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const id = Number(expenseId);
   useEffect(() => {
     if (!Number.isFinite(id)) navigate(`/trips/${tripId}/history`, { replace: true });
   }, [id, tripId, navigate]);
   if (!Number.isFinite(id)) return null;
-  return <ExpenseSurveyPage expenseId={id} />;
+  return <ExpenseSurveyPage expenseId={id} anchor={parseAnchor(searchParams.get("section"))} />;
 }
 
-/** A human message for a domain code with no server `detail`. */
+/**
+ * A human message for a domain code with no server `detail`.
+ *
+ * The three Ф2 dish sentences are the reason this list matters more than it did: without them the
+ * engine's English detail («personal item owner 6 has no participation row…») was the only thing on
+ * screen, and now that the codes resolve to a step there would otherwise be nothing at all.
+ */
 function stepMessageFor(code: string): string {
   switch (code) {
     case "AMBIGUOUS_MULTI_PAYER_NETTING":
-      return "Несколько должников и несколько получателей — упростите, кто кому платит, и повторите.";
+      // docs/NEXT-STEPS.md §4.4: a dish can flip a bill that used to net fine into this state, so
+      // the copy names the way OUT, not just the shape of the problem.
+      return "Несколько должников и несколько получателей — упростите: пусть счёт оплатит один человек, или уберите отдельное блюдо.";
     case "PAYMENTS_SUM_MISMATCH":
       return "Сумма плательщиков не сходится с итогом. Поправьте суммы — введённое сохранено.";
     case "PAYMENT_AMOUNT_NOT_POSITIVE":
@@ -1015,9 +2007,7 @@ function stepMessageFor(code: string): string {
       return "В счёте есть алкоголь — отметьте хотя бы одного, кто пил.";
     case "ALCOHOL_EXCEEDS_TOTAL":
       return "Алкоголь не может быть дороже всего счёта.";
-    // Ф2 «Отдельные блюда» — the three personal-line-item rejections. Without these the engine's
-    // English detail was the only thing on screen («personal item owner 6 has no participation
-    // row…»); they route to the dish section via domainCodeToStep.
+    // Ф2 «Отдельные блюда» — the three personal-line-item rejections.
     case "PERSONAL_ITEM_NOT_POSITIVE":
       return "У отдельного блюда цена должна быть больше нуля.";
     case "PERSONAL_ITEM_UNKNOWN_PERSON":
@@ -1025,7 +2015,7 @@ function stepMessageFor(code: string): string {
     case "PERSONAL_EXCEEDS_TOTAL":
       return "Отдельные блюда и алкоголь вместе не могут быть дороже всего счёта.";
     case "FOOD_REQUIRES_EATER":
-      return "Отметьте хотя бы одного, кто ел.";
+      return "Отметьте хотя бы одного, кто ел общее.";
     case "NO_PARTICIPANTS":
       return "Выберите хотя бы одного участника.";
     case "NEGATIVE_TOTAL":
@@ -1035,8 +2025,8 @@ function stepMessageFor(code: string): string {
   }
 }
 
-/** Map a DRF serializer field name onto its survey step (best-effort). */
-function fieldToStep(field: string): ErrorStep | undefined {
+/** Map a DRF serializer field name onto its section anchor (best-effort). */
+function fieldToStep(field: string): SurveyStep | undefined {
   switch (field) {
     case "total":
       return "A";

@@ -85,13 +85,18 @@ describe("routes.tsx — 05-12 wiring smoke", () => {
   it("mounts the edit survey at /trips/:tripId/expenses/:expenseId/edit (UX-04)", async () => {
     renderAt(`/trips/${greek.TRIP_ID}/expenses/${greek.EXPENSE_IDS.taverna}/edit`);
 
-    // The SAME survey component as /expenses/new, in edit mode — the page-head names the mode, and
-    // the recorded bill's title proves it hydrated rather than rendering a blank survey.
+    // The SAME form component as /expenses/new, in edit mode — the page-head names the mode, and
+    // the recorded bill's title proves it hydrated rather than rendering a blank form.
+    //
+    // Ф2 NOTE (out-of-unit, minimal): the v2 form moved the title into the amount card, where it is
+    // the auto-title field (pattern 12) labelled «Название расхода» — the v1 «Название
+    // (необязательно)» field no longer exists. Only the LABEL changed here; the claim is the same
+    // one the test always made, that this route hydrates the recorded bill instead of a blank form.
     expect(await screen.findByRole("heading", { name: "Изменить расход" })).toBeInTheDocument();
     await waitFor(() =>
-      expect(
-        (screen.getByLabelText("Название (необязательно)") as HTMLInputElement).value,
-      ).toBe("Ужин в таверне"),
+      expect((screen.getByLabelText("Название расхода") as HTMLInputElement).value).toBe(
+        "Ужин в таверне",
+      ),
     );
   });
 
