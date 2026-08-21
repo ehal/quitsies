@@ -10,17 +10,32 @@
 // group photo — a wallet with four dependents shows the first two and a «+2» counter rather than
 // pushing the amount off the row.
 //
-// Presentation only: names in, avatars out. It never sees an amount.
+// It takes person IDS as well as names, and passes them to <Avatar> as `personId`: Ф1 keys each
+// avatar's duet colour on `hash(id) % 8` so the same person is the same colour on every phone in
+// the group. Names alone would have left every wallet duet grey — which is exactly what a colour
+// meant for scanning must not be. Ids are optional: a placeholder pair (a draft participant with
+// no server id) still renders, neutral, rather than inventing a colour for a person who does not
+// exist yet.
+//
+// Presentation only: names and ids in, avatars out. It never sees an amount.
 
 import { Avatar } from "./Avatar";
 import type { AvatarSize } from "./Avatar";
 import { pluralRu } from "../lib/plural";
 
+/** One person in the stack. `id` drives the duet colour; omit it for a placeholder. */
+export interface PairMember {
+  id?: string | number;
+  name: string;
+}
+
 export interface AvatarPairProps {
   /** The wallet owner — gets the accent payer ring and leads the stack. */
   payerName: string;
+  /** The wallet owner's person id — the duet colour. Omit for a placeholder avatar. */
+  payerId?: string | number;
   /** The people who settle through them, in display order. May be empty (a self-settling payer). */
-  dependentNames?: string[];
+  dependents?: PairMember[];
   /** Avatar size passed through to every disc in the stack. */
   size?: AvatarSize;
   /** How many dependent discs to draw before collapsing the rest into a «+N» counter. */
@@ -55,14 +70,15 @@ function toAccusative(name: string): string {
 
 export function AvatarPair({
   payerName,
-  dependentNames = [],
+  payerId,
+  dependents = [],
   size,
   maxDependents = 2,
   className,
 }: AvatarPairProps) {
-  const shown = dependentNames.slice(0, maxDependents);
-  const hidden = dependentNames.length - shown.length;
-  const everyone = [payerName, ...dependentNames].join(", ");
+  const shown = dependents.slice(0, maxDependents);
+  const hidden = dependents.length - shown.length;
+  const everyone = [payerName, ...dependents.map((d) => d.name)].join(", ");
 
   return (
     <span
@@ -70,11 +86,17 @@ export function AvatarPair({
       role="img"
       aria-label={everyone}
     >
-      <Avatar payer size={size} name={payerName} aria-hidden="true" />
+      <Avatar payer size={size} name={payerName} personId={payerId} aria-hidden="true" />
       {/* Keyed by position, not by name: display names are free text with no uniqueness rule, and
           two «Аня» in one wallet would collide and drop a disc. */}
-      {shown.map((name, i) => (
-        <Avatar key={i} size={size} name={name} aria-hidden="true" />
+      {shown.map((member, i) => (
+        <Avatar
+          key={i}
+          size={size}
+          name={member.name}
+          personId={member.id}
+          aria-hidden="true"
+        />
       ))}
       {hidden > 0 ? (
         <span className="avatar avatar-more" aria-hidden="true">

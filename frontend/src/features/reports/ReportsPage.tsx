@@ -505,7 +505,8 @@ function PersonPanel({
               leading={
                 <AvatarPair
                   payerName={p.display_name}
-                  dependentNames={deps.map((d) => d.display_name)}
+                  payerId={p.id}
+                  dependents={deps.map((d) => ({ id: d.id, name: d.display_name }))}
                   size="sm"
                 />
               }

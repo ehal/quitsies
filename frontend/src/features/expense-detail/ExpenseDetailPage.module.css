@@ -407,7 +407,10 @@
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: oklch(22% 0.011 48 / 0.72);
+  /* Deliberately theme-INVARIANT (hence a token of its own rather than --scrim): a receipt photo
+     needs a dark surround to be read against in either theme, and the light --scrim at .34 would
+     leave the page showing through. */
+  background: var(--scrim-strong);
   display: grid;
   place-items: center;
   padding: var(--sp-6);

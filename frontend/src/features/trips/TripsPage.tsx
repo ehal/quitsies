@@ -67,6 +67,9 @@ export function TripsPage() {
   });
 
   const goCreate = () => navigate(CREATE_ROUTE);
+  // Drives the desktop page-head action below: the empty state owns the CTA when there is nothing
+  // to list, so the head must not add a second one.
+  const hasTrips = (query.data?.length ?? 0) > 0;
 
   return (
     <AppShell
@@ -74,15 +77,29 @@ export function TripsPage() {
       active="trips"
       title="Мои поездки"
       subtitle="Все ваши поездки"
+      // Desktop only: the full-width button below is hidden at >=1024 (a full-width primary
+      // across a 1000px column is a wall), and until now nothing replaced it — the desktop trip
+      // list had no way to create a trip at all once it had one.
+      //
+      // ONLY when there are trips. The empty state's own CTA is the screen's single call to
+      // action at every width, and a second identical primary 100px above it would just make a
+      // first-time visitor pick between two buttons that do the same thing.
+      titleAction={
+        hasTrips ? (
+          <Button variant="primary" onClick={goCreate}>
+            <Icon name="add" size={18} /> Создать поездку
+          </Button>
+        ) : undefined
+      }
       accountName="Аккаунт"
       accountEmail={user?.email}
       onLogout={signOut.run}
     >
-      {/* mobile head (kicker + display title); desktop uses the AppShell page-head above */}
+      {/* mobile head (display title); desktop uses the AppShell page-head above.
+          Ф1: the «Trip Budget Planner» kicker above the title is gone. The header right above it
+          now carries the sign and the word «Quitsies», and the brand name twice in 40 vertical
+          pixels is not branding, it is a stutter. */}
       <div className={styles.tripsHead}>
-        <p className="t-kicker" style={{ marginBottom: 6 }}>
-          Trip Budget Planner
-        </p>
         <h1 className="t-display">Мои&nbsp;поездки</h1>
       </div>
 

@@ -20,7 +20,7 @@
 // comparison), and the mint foot is a server-guaranteed trust line, not a client sum.
 
 import { AvatarPair, Money, Reconcile, settlesForLabel } from "../../components";
-import type { MoneyKind } from "../../components";
+import type { MoneyKind, PairMember } from "../../components";
 import { peopleWord, walletsWord } from "../../lib/plural";
 
 /** A payer node's net position as returned by the server (the string is authoritative). */
@@ -29,8 +29,8 @@ export interface PayerNet {
   payer: number;
   /** Display name. */
   name: string;
-  /** The people who settle through them, in display order (may be empty). */
-  dependents: string[];
+  /** The people who settle through them, in display order (may be empty). Ids drive the duets. */
+  dependents: PairMember[];
   /** Signed net balance — a decimal STRING from `per_payer[].balance` (e.g. "142.50", "-118.00"). */
   balance: string;
   /** True for the authenticated viewer's payer cell. */
@@ -136,9 +136,11 @@ export function BalanceAnswerCard({
               const kind = signKind(p.balance);
               return (
                 <div className="pn" key={p.payer}>
-                  <AvatarPair payerName={p.name} dependentNames={p.dependents} />
+                  <AvatarPair payerName={p.name} payerId={p.payer} dependents={p.dependents} />
                   <span className="pn-name">{p.isViewer ? `${p.name} · вы` : p.name}</span>
-                  <span className="pn-for">{settlesForLabel(p.dependents)}</span>
+                  <span className="pn-for">
+                    {settlesForLabel(p.dependents.map((d) => d.name))}
+                  </span>
                   <Money
                     value={p.balance}
                     currency={currency}

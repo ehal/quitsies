@@ -21,6 +21,10 @@ export interface TransferRowProps {
   debtorName: string;
   /** Resolved creditor display name (the wallet that is owed). */
   creditorName: string;
+  /** Debtor's person id — the duet colour (Ф1). */
+  debtorId?: string | number;
+  /** Creditor's person id — the duet colour (Ф1). */
+  creditorId?: string | number;
   /** The amount owed — a decimal STRING from `edges[].amount`. */
   amount: string;
   /** ISO-4217 currency code for the trip. */
@@ -34,6 +38,8 @@ export interface TransferRowProps {
 export function TransferRow({
   debtorName,
   creditorName,
+  debtorId,
+  creditorId,
   amount,
   currency,
   minorUnits,
@@ -42,9 +48,9 @@ export function TransferRow({
   const body = (
     <>
       <span className="pair" aria-hidden="true">
-        <Avatar name={debtorName} />
+        <Avatar name={debtorName} personId={debtorId} />
         <Icon name="arrow" size={15} className="pair-arrow" />
-        <Avatar name={creditorName} />
+        <Avatar name={creditorName} personId={creditorId} />
       </span>
       <span className="tr-claim">
         <b>{debtorName}</b> <span aria-hidden="true">→</span> <b>{creditorName}</b>

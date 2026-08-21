@@ -73,9 +73,11 @@ function nameResolver(persons: PersonT[]): (id: number) => string {
   return (id: number) => byId.get(id) ?? `#${id}`;
 }
 
-/** The names of everyone who settles through `payerId`, in trip order (presentation only). */
-function dependentsOf(persons: PersonT[], payerId: number): string[] {
-  return persons.filter((p) => p.settled_by === payerId).map((p) => p.display_name);
+/** Everyone who settles through `payerId`, in trip order. Ids ride along for the duet colours. */
+function dependentsOf(persons: PersonT[], payerId: number) {
+  return persons
+    .filter((p) => p.settled_by === payerId)
+    .map((p) => ({ id: p.id, name: p.display_name }));
 }
 
 /**
@@ -275,6 +277,8 @@ function BalancesNormal({
                   key={`${edge.debtor}-${edge.creditor}-${i}`}
                   debtorName={nameOf(edge.debtor)}
                   creditorName={nameOf(edge.creditor)}
+                  debtorId={edge.debtor}
+                  creditorId={edge.creditor}
                   amount={edge.amount}
                   currency={currency}
                   minorUnits={minorUnits}

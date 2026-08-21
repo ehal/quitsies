@@ -1,8 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="Trip Budget">
-  <!-- The app's own «balances» glyph (components/Icon.tsx) on the brand coral.
-       #E05D40 is --accent, oklch(64% 0.170 34), converted to sRGB. -->
-  <rect width="24" height="24" rx="5.3" fill="#E05D40"/>
-  <g fill="none" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" transform="translate(12 12) scale(0.62) translate(-12 -12)">
-    <path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="Quitsies">
+  <!-- The «Донат» sign on the brand tile (Ф1). Geometry: src/components/BrandMark.tsx.
+       Colours: --brand-* in tokens.build.json, converted to sRGB — an SVG favicon has to be
+       self-contained, so the values are baked, not var()-referenced. Regenerate both this file
+       and the PNGs with `python scripts/gen_brand_icons.py`. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1.732" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#E86947"/>
+      <stop offset="1" stop-color="#D0513B"/>
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="12.5" fill="url(#tile)"/>
+  <g transform="translate(24 24) scale(0.64) translate(-24 -24)">
+    <path d="M36.9 16.25A15.5 15.5 0 1 1 28.8 9.4L25.7 17.9A6.5 6.5 0 1 0 29.1 20.75Z" fill="#FFFFFF"/>
+    <path d="M32 5.6A15.5 15.5 0 0 1 40.1 12.45L32.3 16.95A6.5 6.5 0 0 0 28.9 14.1Z" fill="#FFDECD" fill-opacity="0.85"/>
+    <path d="M32.2 37.3L36.8 32.7L44.5 44.5Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>
   </g>
 </svg>

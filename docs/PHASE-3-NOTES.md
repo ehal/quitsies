@@ -1,7 +1,8 @@
 # Ф3 · Экраны чтения — что сделано и что нужно знать при слиянии
 
-Ветка `phase-3-read-screens`, база — `93e937b` (та же, что у Ф1 и Ф2). Удалённого репозитория нет,
-поэтому PR не создаётся: описание фазы — в шести коммитах ветки.
+Ветка `phase-3-read-screens`. Отрезана от `93e937b`, **влита в неё текущая `master` уже с Ф1**
+(merge-коммит ниже) — так что ветка готова к слиянию как есть. Удалённого репозитория нет, поэтому
+PR не создаётся: описание фазы — в коммитах ветки.
 
 ```
 b71cfaf  feat(api): serve the numbers the read screens were about to compute themselves
@@ -12,7 +13,7 @@ f047f0e  feat(reports): one row per thing, and a headline the server computed (R
 6bab336  fix(read-screens): six things the browser showed that the tests could not
 ```
 
-Гейты на момент завершения: `pytest` — 660 зелёных, `vitest` — 498 зелёных, `tsc -b` чисто,
+Гейты на момент завершения: `pytest` — 660 зелёных, `vitest` — 599 зелёных (включая тесты Ф1), `tsc -b` чисто,
 import-linter (`domain purity`, `only expenses.services imports the engine`) — оба контракта целы,
 `npm run build` собирается, все новые классы попадают в прод-CSS.
 
@@ -93,19 +94,28 @@ import-linter (`domain purity`, `only expenses.services imports the engine`) —
 
 ## 3. Что осталось за границей фазы
 
-- **Тёмная тема** проверена вручную (палитра из README подставлена в `:root` через devtools) —
-  всё переключается, потому что в CSS фазы нет ни одного литерального цвета. Настоящие
-  dark-токены приносит Ф1.
-- **Цветные аватарки** (дуэты по человеку) — тоже Ф1: `AvatarPair` composes существующий `Avatar`,
-  цвет придёт оттуда сам.
+- **Тёмная тема и дуэты аватарок приехали с Ф1** и подключены: `AvatarPair` принимает `payerId` и
+  `dependents: {id, name}[]` и отдаёт их в `<Avatar personId>`, `TransferRow` — `debtorId`/
+  `creditorId`, таблица долей — `personId` по строке. Долг, записанный здесь до слияния, закрыт;
+  тест `AvatarPair.test.tsx` пришпиливает и наличие дуэта, и его отсутствие у плейсхолдера.
 - **Действия в шапке карточки** (карандаш + «⋯» из макета R07) не сделаны: промпт Ф3 просит
   «Действия» внизу страницы, а слот действий в шапке — это `AppShell`, территория Ф1.
+- **`components/DebtEdge.tsx` больше никем не рендерится** — балансы перешли на `TransferRow`.
+  Компонент оставлен в барреле (Ф1 только что добавила ему `debtorId`/`creditorId`), но если он
+  не понадобится Ф2 в шторке оплаты, его стоит удалить.
 
 ## 4. Поверхность конфликтов при слиянии
 
+**С Ф1 уже разрешено** (merge-коммит в ветке): четыре конфликта, все одного вида — Ф1 добавляла
+`personId` в те строки, которые Ф3 переписала целиком. Взята версия Ф3, намерение Ф1 применено
+руками поверх. Остальное (CSS-модули, `components/index.ts`, `AllSettled`) слилось само, включая
+два темо-зависимых фикса Ф1, которые сами нашли новые имена классов (`.rep-track`, `.lightbox`).
+
+Ниже — то, что остаётся актуальным для **Ф2**:
+
 | Файл | Кто ещё трогает | Чем разойдётся |
 |---|---|---|
-| `frontend/src/styles/tokens.css`, `design-system.css` | Ф1 | Ф3 **не трогала ни один из них** — новая вёрстка живёт в отдельном `styles/read-screens.css` |
+| `frontend/src/styles/tokens.css`, `design-system.css` | Ф1 | Ф3 **не трогала ни один из них** — новая вёрстка живёт в отдельном `styles/read-screens.css`; слияние с Ф1 прошло без конфликтов |
 | `frontend/src/components/index.ts` | Ф1, Ф2 | добавлены экспорты `AvatarPair`, `EmptyArt`, три `EMPTY_NO_*`, `TOAST_DURATION_MS` |
 | `frontend/src/components/Toast.tsx` | Ф2 (undo) | дефолтная выдержка 2400 → 5000 мс |
 | `frontend/src/components/Skeleton.tsx` | — | добавлены варианты `answer-card` / `history-row` / `bars` |

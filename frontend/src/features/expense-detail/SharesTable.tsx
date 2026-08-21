@@ -99,7 +99,9 @@ export function SharesTable({ breakdown, total, persons, currency, minorUnits }:
   const nameOf = nameResolver(persons);
   const payerIds = new Set(persons.filter((p) => p.settled_by === null).map((p) => p.id));
   const dependentsOf = (payerId: number) =>
-    persons.filter((p) => p.settled_by === payerId).map((p) => p.display_name);
+    persons
+      .filter((p) => p.settled_by === payerId)
+      .map((p) => ({ id: p.id, name: p.display_name }));
 
   const perIndividual = breakdown.per_individual;
   const perPayerCharge = breakdown.per_payer_charge;
@@ -203,7 +205,7 @@ export function SharesTable({ breakdown, total, persons, currency, minorUnits }:
                   <tr key={row.person}>
                     <td>
                       <span className="who-cell">
-                        <Avatar size="sm" name={nameOf(row.person)} />
+                        <Avatar size="sm" name={nameOf(row.person)} personId={row.person} />
                         <span className="nm">{nameOf(row.person)}</span>
                         {/* Marked with a WORD, on the row that already names them — instead of a
                             second table listing the same people under «Кто пил». */}
@@ -264,9 +266,9 @@ export function SharesTable({ breakdown, total, persons, currency, minorUnits }:
               const deps = payerIds.has(payer) ? dependentsOf(payer) : [];
               return (
                 <div className="ru-row" key={payer}>
-                  <AvatarPair payerName={name} dependentNames={deps} size="sm" />
+                  <AvatarPair payerName={name} payerId={payer} dependents={deps} size="sm" />
                   <span className="ru-main">
-                    <span className="ru-name">{pairName(name, deps)}</span>
+                    <span className="ru-name">{pairName(name, deps.map((d) => d.name))}</span>
                     {/* ONE rule for both halves: a clause appears when the server gave us the
                         figure behind it, and is silent otherwise. Nothing is asserted from an
                         absence — «ничего не досталось» read as a fact about the trip when it was

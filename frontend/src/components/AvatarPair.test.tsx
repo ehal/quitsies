@@ -44,12 +44,12 @@ describe("headCount", () => {
 
 describe("AvatarPair", () => {
   it("names everyone in the stack once, as a single labelled image", () => {
-    render(<AvatarPair payerName="Женя" dependentNames={["Галя"]} />);
+    render(<AvatarPair payerName="Женя" payerId={11} dependents={[{ id: 12, name: "Галя" }]} />);
     expect(screen.getByRole("img", { name: "Женя, Галя" })).toBeInTheDocument();
   });
 
   it("marks the wallet owner with the payer ring and puts them first", () => {
-    const { container } = render(<AvatarPair payerName="Женя" dependentNames={["Галя"]} />);
+    const { container } = render(<AvatarPair payerName="Женя" payerId={11} dependents={[{ id: 12, name: "Галя" }]} />);
     const discs = container.querySelectorAll(".avatar");
     expect(discs.length).toBe(2);
     expect(discs[0].className).toContain("payer");
@@ -58,13 +58,45 @@ describe("AvatarPair", () => {
 
   it("collapses a crowded wallet into a «+N» counter rather than shrinking the row", () => {
     const { container } = render(
-      <AvatarPair payerName="Женя" dependentNames={["Галя", "Вика", "Юля", "Ася"]} />,
+      <AvatarPair
+        payerName="Женя"
+        payerId={11}
+        dependents={[
+          { id: 12, name: "Галя" },
+          { id: 14, name: "Вика" },
+          { id: 16, name: "Юля" },
+          { id: 18, name: "Ася" },
+        ]}
+      />,
     );
     // payer + 2 dependents + the counter
     expect(container.querySelectorAll(".avatar").length).toBe(4);
     expect(container.querySelector(".avatar-more")?.textContent).toBe("+2");
     // The accessible name still names everybody — the collapse is visual only.
     expect(screen.getByRole("img", { name: "Женя, Галя, Вика, Юля, Ася" })).toBeInTheDocument();
+  });
+
+  it("gives every disc its duet, which is the whole reason ids are threaded through", () => {
+    // Ф1 keys the colour on hash(personId) % 8. Passing only names — which is what this component
+    // did on its own branch, before Ф1 landed — leaves every wallet pair grey on балансы, the
+    // card and отчёты: a colour meant for scanning, rendered as no colour at all.
+    const { container } = render(
+      <AvatarPair payerName="Женя" payerId={11} dependents={[{ id: 12, name: "Галя" }]} />,
+    );
+    const discs = Array.from(container.querySelectorAll(".avatar"));
+    for (const disc of discs) {
+      expect(disc.className).toContain("duet");
+      expect(disc.className).toMatch(/duet-[1-8]/);
+    }
+    // Two different people land on two different classes here (11 and 12 do not collide).
+    expect(discs[0].className).not.toBe(discs[1].className);
+  });
+
+  it("stays neutral for a placeholder pair with no ids — a colour would be a lie", () => {
+    const { container } = render(<AvatarPair payerName="Черновик" dependents={[{ name: "?" }]} />);
+    for (const disc of Array.from(container.querySelectorAll(".avatar"))) {
+      expect(disc.className).not.toContain("duet");
+    }
   });
 
   it("draws a lone self-settling payer as one ringed disc", () => {

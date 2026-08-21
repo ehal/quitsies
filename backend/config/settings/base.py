@@ -1,4 +1,4 @@
-"""Base Django settings for the Trip Budget Planner backend.
+"""Base Django settings for the Quitsies backend.
 
 Env-driven via django-environ. Secrets (SECRET_KEY, DB creds) are read from the
 environment only; commit ``.env.example`` (no real values), never ``.env`` (T-02-01).
@@ -237,7 +237,7 @@ AUTHENTICATION_BACKENDS = [
 ]
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Trip Budget Planner API",
+    "TITLE": "Quitsies API",
     "DESCRIPTION": "Shared-expense tracker for group trips.",
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,

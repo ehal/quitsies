@@ -1,0 +1,105 @@
+{
+  "$schema": "https://design-tokens.org/schema.json",
+  "$description": "DARK OVERLAY — the SECOND set of values for the SAME token names (Ф1). Source of record: design_handoff_quitsies/mockups/«Редизайн - тёмная тема.dc.html», artboard D0 (light→dark table) cross-checked against the D1/D2 screens, which are what actually renders. Only tokens whose value CHANGES with the theme live here: radii, spacing, type and motion are theme-invariant and are emitted once, in :root, from tokens.build.json. Consumed by style-dictionary.config.mjs, which appends [data-theme=\"dark\"] and the prefers-color-scheme block to the generated tokens.css.",
+
+  "color": {
+    "$type": "color",
+    "semantic": {
+      "$description": "Not an inversion: a hand-set second value per name. Depth in the dark theme comes from LIGHTNESS STEPS (bg 17.5 → sunken 19.5 → surface 21.5 → raised 25), not from shadow — shadows do not read on a dark canvas.",
+
+      "bg":             { "$value": "oklch(17.5% 0.008 60)", "$type": "color", "$description": "Warm near-black, not #000 — same hue family as the cream light canvas" },
+      "surface":        { "$value": "oklch(21.5% 0.010 60)", "$type": "color", "$description": "Cards sit +4L above the canvas — hierarchy by lightness, not by shadow" },
+      "surface-sunken": { "$value": "oklch(19.5% 0.009 60)", "$type": "color", "$description": "Between canvas and card (wells, skeletons, inset cells)" },
+      "surface-raised": { "$value": "oklch(25% 0.011 60)",   "$type": "color", "$description": "Sheets, popovers, toasts — the top step" },
+
+      "fg":             { "$value": "oklch(93% 0.008 75)",   "$type": "color", "$description": "Warm near-white; deliberately not 100% — fewer halos on OLED" },
+      "fg-muted":       { "$value": "oklch(73% 0.010 70)",   "$type": "color", "$description": "Secondary text, ~7:1 on surface" },
+      "fg-subtle":      { "$value": "oklch(64% 0.012 66)",   "$type": "color", "$description": "Captions/placeholders — holds ≥4.5:1 on surface, same discipline as light" },
+
+      "border":         { "$value": "oklch(29% 0.012 60)",   "$type": "color", "$description": "Hairlines a step lighter than the surfaces they divide" },
+      "border-strong":  { "$value": "oklch(37% 0.014 62)",   "$type": "color", "$description": "Input outlines and unselected chips. D0 says 37% and the D1/D2 screens draw inputs with exactly oklch(37% 0.014 62); the package README's 33% is the SHEET's top hairline, not this token." },
+
+      "accent":         { "$value": "oklch(72% 0.140 38)",   "$type": "color", "$description": "Lighter and calmer so it does not vibrate; text in it clears 4.5:1 on bg" },
+      "accent-hover":   { "$value": "oklch(76% 0.145 40)",   "$type": "color", "$description": "Dark inverts the light ramp — hover goes UP in lightness, not down" },
+      "accent-press":   { "$value": "oklch(80% 0.150 42)",   "$type": "color", "$description": "One further step up, continuing the hover direction" },
+      "accent-weak":    { "$value": "oklch(27% 0.045 40)",   "$type": "color", "$description": "Peach plates (banners, selected chips, active nav)" },
+      "accent-ring":    { "$value": "oklch(72% 0.140 38 / 0.25)", "$type": "color", "$description": "Focus ring, verbatim from the D2 amount field" },
+      "on-accent":      { "$value": "oklch(17% 0.015 45)",   "$type": "color", "$description": "On the lifted coral white falls to ~2:1 — button text goes DARK (~7:1)" },
+
+      "credit":         { "$value": "oklch(78% 0.100 165)",  "$type": "color", "$description": "«+ получает» — light mint on a dark plate; the sign and the word carry the meaning too" },
+      "credit-weak":    { "$value": "oklch(24.5% 0.035 170)", "$type": "color" },
+      "debit":          { "$value": "oklch(80% 0.100 70)",   "$type": "color", "$description": "«− отдаёт» — warm amber, hue kept apart from coral and mint for colour-vision deficiency" },
+      "debit-weak":     { "$value": "oklch(26.5% 0.040 65)", "$type": "color" },
+      "danger":         { "$value": "oklch(72% 0.150 25)",   "$type": "color" },
+      "danger-weak":    { "$value": "oklch(25.5% 0.050 25)", "$type": "color" },
+      "danger-ring":    { "$value": "oklch(72% 0.150 25 / 0.22)", "$type": "color" },
+
+      "toast-bg":       { "$value": "oklch(25% 0.011 60)",   "$type": "color", "$description": "The raised step, not an inversion: a near-white toast would be the brightest thing on a dark screen" },
+      "toast-fg":       { "$value": "oklch(93% 0.008 75)",   "$type": "color" },
+
+      "scrim":          { "$value": "oklch(8% 0.005 60 / 0.55)", "$type": "color", "$description": "D0: dark scrim is 8% at .55 (light is 23% at .34) — a light-theme scrim over a dark app barely darkens anything" },
+      "skeleton-hi":    { "$value": "oklch(25% 0.011 60)",   "$type": "color", "$description": "One step above the dark surface-sunken, so the shimmer still travels without flashing white" }
+    }
+  },
+
+  "duet": {
+    "$type": "color",
+    "$description": "The same 8 duets, dark. Same hue family, inverted lightness: the gradient runs 45–48% → 32–34% (a dark plate a person's face would sit on) and the initials go light (~88–90%). Six of the eight are read verbatim off the D1/D2 screens (Же/Га/То/Ви/Ти/Юл); 7 and 8 do not appear on a dark artboard and follow the same construction from their light values — see the note on each.",
+    "1": {
+      "$description": "терракота — D1/D2 «Же»",
+      "a": { "$value": "oklch(48% 0.070 35)", "$type": "color" },
+      "b": { "$value": "oklch(34% 0.055 35)", "$type": "color" },
+      "c": { "$value": "oklch(90% 0.040 40)", "$type": "color" }
+    },
+    "2": {
+      "$description": "роза — D1 «Га»",
+      "a": { "$value": "oklch(46% 0.060 345)", "$type": "color" },
+      "b": { "$value": "oklch(33% 0.050 345)", "$type": "color" },
+      "c": { "$value": "oklch(89% 0.035 350)", "$type": "color" }
+    },
+    "3": {
+      "$description": "серо-синий — D1 «То»",
+      "a": { "$value": "oklch(45% 0.050 255)", "$type": "color" },
+      "b": { "$value": "oklch(32% 0.040 255)", "$type": "color" },
+      "c": { "$value": "oklch(88% 0.030 250)", "$type": "color" }
+    },
+    "4": {
+      "$description": "эвкалипт — D1 «Ви»",
+      "a": { "$value": "oklch(45% 0.055 170)", "$type": "color" },
+      "b": { "$value": "oklch(32% 0.045 170)", "$type": "color" },
+      "c": { "$value": "oklch(88% 0.040 165)", "$type": "color" }
+    },
+    "5": {
+      "$description": "олива — D1 «Ти»",
+      "a": { "$value": "oklch(47% 0.055 105)", "$type": "color" },
+      "b": { "$value": "oklch(33% 0.045 105)", "$type": "color" },
+      "c": { "$value": "oklch(89% 0.040 95)", "$type": "color" }
+    },
+    "6": {
+      "$description": "лаванда — D1 «Юл»",
+      "a": { "$value": "oklch(46% 0.050 285)", "$type": "color" },
+      "b": { "$value": "oklch(33% 0.040 285)", "$type": "color" },
+      "c": { "$value": "oklch(88% 0.035 290)", "$type": "color" }
+    },
+    "7": {
+      "$description": "глина — not on a dark artboard; built like duet 5 (its nearest neighbour in lightness): a takes light-b's chroma/hue at 47%, b drops ~14L and 0.015C, c takes light-a's hue at 89%",
+      "a": { "$value": "oklch(47% 0.070 62)", "$type": "color" },
+      "b": { "$value": "oklch(33% 0.055 62)", "$type": "color" },
+      "c": { "$value": "oklch(89% 0.040 70)", "$type": "color" }
+    },
+    "8": {
+      "$description": "шалфей — not on a dark artboard; built like duet 3, whose light values it almost matches",
+      "a": { "$value": "oklch(45% 0.050 205)", "$type": "color" },
+      "b": { "$value": "oklch(32% 0.040 205)", "$type": "color" },
+      "c": { "$value": "oklch(88% 0.030 200)", "$type": "color" }
+    }
+  },
+
+  "shadow": {
+    "$type": "shadow",
+    "$description": "D0: «тени в темноте не читаются — глубину дают surface-ступени и хейрлайны». So the dark shadows keep the light geometry but swap the warm-grey base for a near-black one at a deeper alpha: they are visible under a lifted sheet and effectively invisible under a resting card, which is the physically honest result.",
+    "e1": { "$type": "shadow", "$value": "0 1px 2px oklch(4% 0.004 60 / 0.40), 0 1px 3px oklch(4% 0.004 60 / 0.32)" },
+    "e2": { "$type": "shadow", "$value": "0 4px 14px -3px oklch(4% 0.004 60 / 0.55), 0 2px 6px -2px oklch(4% 0.004 60 / 0.40)" },
+    "e3": { "$type": "shadow", "$value": "0 16px 40px -12px oklch(4% 0.004 60 / 0.70), 0 4px 12px -6px oklch(4% 0.004 60 / 0.50)" }
+  }
+}

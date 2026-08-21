@@ -128,7 +128,7 @@ export function PersonSwitchList({ members, included, values, onToggle }: Person
         const inc = included[m.id];
         return (
           <div key={m.id} className={`person-row${inc ? "" : " excluded"}`}>
-            <Avatar size="sm" payer={m.isPayerNode} name={m.name} />
+            <Avatar size="sm" payer={m.isPayerNode} name={m.name} personId={m.id} />
             <span className="nm">{m.name}</span>
             {inc ? (
               <button
@@ -351,7 +351,11 @@ export function PayerRow({
   const selected = options.find((m) => m.id === row.memberId);
   return (
     <div className="payer-row">
-      <Avatar payer={selected?.isPayerNode ?? false} name={selected?.name ?? "?"} />
+      <Avatar
+        payer={selected?.isPayerNode ?? false}
+        name={selected?.name ?? "?"}
+        personId={selected?.id}
+      />
       <select
         className="select payer-sel"
         aria-label="Кто платил"

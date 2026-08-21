@@ -6,13 +6,24 @@
  * the auth screen without importing another feature's module.
  */
 
+/* Ф1: these rules referenced --color-bg / --color-text-muted / --space-4, which this project has
+   never generated — every one of them fell through to its hardcoded light fallback (#fff, #667),
+   so the whole screen was a light-theme island that the dark theme could not touch. Same values,
+   real token names. */
 .wrap {
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: var(--space-4, 16px);
-  background: var(--color-bg, #fff);
+  align-content: center;
+  gap: var(--sp-5);
+  padding: var(--sp-4);
+  background: var(--bg);
+}
+
+.brand {
+  display: grid;
+  place-items: center;
 }
 
 .card {
@@ -21,30 +32,30 @@
 }
 
 .kicker {
-  color: var(--color-text-muted, #667);
+  color: var(--fg-muted);
   font-size: 0.875rem;
-  margin: 0 0 var(--space-2, 8px);
+  margin: 0 0 var(--sp-2);
 }
 
 .tripName {
-  margin: 0 0 var(--space-2, 8px);
+  margin: 0 0 var(--sp-2);
   font-size: 1.5rem;
   line-height: 1.2;
 }
 
 .slot {
-  margin: 0 0 var(--space-4, 16px);
-  color: var(--color-text-muted, #667);
+  margin: 0 0 var(--sp-4);
+  color: var(--fg-muted);
 }
 
 .actions {
   display: grid;
-  gap: var(--space-2, 8px);
-  margin-top: var(--space-4, 16px);
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
 }
 
 .foot {
-  margin-top: var(--space-4, 16px);
+  margin-top: var(--sp-4);
   font-size: 0.8125rem;
-  color: var(--color-text-muted, #667);
+  color: var(--fg-subtle);
 }

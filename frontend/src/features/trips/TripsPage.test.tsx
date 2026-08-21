@@ -15,7 +15,7 @@
 // GET /api/auth/user/ handler resolves the ['me'] probe). A fresh QueryClient per render isolates
 // the ['trips'] + ['me'] caches; retry:false makes a 500 resolve to isError immediately.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -65,8 +65,10 @@ describe("TripsPage — empty (first run)", () => {
     expect(document.querySelector('[data-state="normal"]')).toBeNull();
     expect(document.querySelector('[data-state="loading"]')).toBeNull();
 
-    // The CTA navigates to the create flow.
-    await user.click(screen.getByRole("button", { name: /Создать поездку/ }));
+    // The CTA navigates to the create flow. Scoped to the empty state on purpose: the shell's
+    // desktop page-head carries a second «Создать поездку» (see the create-action block below),
+    // and an unscoped query would match both.
+    await user.click(within(empty as HTMLElement).getByRole("button", { name: /Создать поездку/ }));
     expect(await screen.findByText("CREATE TRIP SCREEN")).toBeInTheDocument();
   });
 });
@@ -149,9 +151,49 @@ describe("TripsPage — the create action", () => {
 
     renderTrips();
 
-    const cta = await screen.findByRole("button", { name: /Создать поездку/ });
+    // BOTH chromes are in the DOM at once (CSS picks one per breakpoint), so the CTA is queried
+    // per chrome rather than globally.
+    const normal = (await screen.findByRole("link", { name: new RegExp(greek.trip.name) }))
+      .closest('[data-state="normal"]') as HTMLElement;
+    const cta = within(normal).getByRole("button", { name: /Создать поездку/ });
     // `.btn-block` is the design system's full-width modifier — the audit's «вне зоны большого
     // пальца» complaint was about a small right-aligned button, so the width IS the fix.
     expect(cta.className).toContain("btn-block");
+  });
+
+  it("does NOT double up on an empty list — the empty state owns the only CTA", async () => {
+    // The page-head action and the empty state's CTA are both primary and both say the same
+    // thing; on a desktop first run they landed ~100px apart, asking a brand-new visitor to
+    // choose between two identical buttons.
+    server.use(
+      http.get("*/api/trips/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
+
+    renderTrips();
+
+    await screen.findByText("Пока нет поездок");
+    expect(screen.getAllByRole("button", { name: /Создать поездку/ })).toHaveLength(1);
+  });
+
+  it("also offers it in the desktop page-head, where the full-width one is hidden", async () => {
+    // The mobile CTA is `display: none` at >=1024 (a full-width primary across a 1000px column is
+    // a wall) and for a long time NOTHING replaced it: a desktop user who already had one trip
+    // could not create a second. Only the empty state still had a CTA, which is why it survived.
+    server.use(
+      http.get("*/api/trips/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [greek.trip] }),
+      ),
+    );
+
+    renderTrips();
+
+    await screen.findByRole("link", { name: new RegExp(greek.trip.name) });
+    const head = document.querySelector(".page-head") as HTMLElement;
+    expect(head).not.toBeNull();
+    const cta = within(head).getByRole("button", { name: /Создать поездку/ });
+    // Not full-width here — it sits beside the heading.
+    expect(cta.className).not.toContain("btn-block");
   });
 });

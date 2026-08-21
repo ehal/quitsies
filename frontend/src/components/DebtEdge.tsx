@@ -29,6 +29,10 @@ export interface DebtEdgeProps {
   debtorName: string;
   /** Resolved creditor display name (the payer node who is owed). */
   creditorName: string;
+  /** The debtor's person id → its avatar duet colour (Ф1). */
+  debtorId?: string | number;
+  /** The creditor's person id → its avatar duet colour (Ф1). */
+  creditorId?: string | number;
   /** The amount owed — a decimal STRING from `edges[].amount`. */
   amount: string;
   /** ISO-4217 currency code for the trip. */
@@ -51,6 +55,8 @@ export interface DebtEdgeProps {
 export function DebtEdge({
   debtorName,
   creditorName,
+  debtorId,
+  creditorId,
   amount,
   currency,
   minorUnits,
@@ -63,11 +69,11 @@ export function DebtEdge({
     <div className={["edge-row", className].filter(Boolean).join(" ")}>
       <div className="edge-top">
         <div className="pair">
-          <Avatar name={debtorName} aria-label={debtorName}>
+          <Avatar name={debtorName} personId={debtorId} aria-label={debtorName}>
             {debtorInitials}
           </Avatar>
           <Icon name="arrow" size={18} aria-hidden />
-          <Avatar payer name={creditorName} aria-label={creditorName}>
+          <Avatar payer name={creditorName} personId={creditorId} aria-label={creditorName}>
             {creditorInitials}
           </Avatar>
         </div>

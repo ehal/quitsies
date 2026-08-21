@@ -196,6 +196,9 @@
   font-size: 22px;
   font-weight: 800;
   letter-spacing: -0.025em;
+  /* It inherited body's 1.5, which at 26px/800 leaves «Никто никому не / должен» floating apart.
+     1.15 matches .t-title, the display scale this heading belongs to. */
+  line-height: 1.15;
   margin-bottom: var(--sp-2);
 }
 :global(.settled-hero) p {
@@ -216,6 +219,22 @@
 :global(.settled-chips) :global(.avatar) {
   margin-left: -6px;
   box-shadow: 0 0 0 3px var(--surface);
+}
+/* Ф1: box-shadow is ONE property, so the separator above was silently replacing the payer ring
+   (`.avatar.payer`) rather than adding to it — and every chip in this stack IS a payer node, so
+   the accent ring was missing from the one screen that celebrates them. Restated here as the
+   full stack: gap, ring, then a second gap that keeps the neighbour overlapping this one from
+   eating the ring. */
+:global(.settled-chips) :global(.avatar.payer) {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 3.5px var(--accent),
+    0 0 0 5px var(--surface);
+  /* The outer separator grew from 3px to 5px to clear the accent ring, and a box-shadow spread
+     reaches PAST the box — so at the old -6px the neighbour ate 16px of this avatar instead of
+     12px and clipped the second initial, which is the exact failure the -6px was measured to
+     avoid. Overlap is `margin + 2 x spread`: -2 + 10 keeps it at the same 12px. */
+  margin-left: -2px;
 }
 :global(.settled-chips) :global(.avatar):first-child {
   margin-left: 0;
