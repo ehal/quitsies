@@ -8,6 +8,8 @@ surface under a single ``api/auth/`` prefix:
     GET    /api/auth/user/                  -> the authenticated user (UserDetailsSerializer)
     POST   /api/auth/token/refresh/         -> mints a fresh access token from the refresh cookie
     POST   /api/auth/registration/          -> email-only registration (RegisterSerializer)
+    POST   /api/auth/user/photo/            -> set the caller's profile photo (multipart, Ф4)
+    DELETE /api/auth/user/photo/            -> clear it (back to the duet fallback)
 
 Cookie wiring (httpOnly, SameSite, blacklist-on-logout) is configured by ``REST_AUTH`` /
 ``SIMPLE_JWT`` in settings (02-01); these views are the proven dj-rest-auth library views
@@ -21,6 +23,7 @@ from .views import (
     ThrottledLoginView,
     ThrottledRegisterView,
     ThrottledTokenRefreshView,
+    UserPhotoUploadView,
 )
 
 urlpatterns = [
@@ -36,6 +39,10 @@ urlpatterns = [
     # through to dj_rest_auth's own re_path(r"login/?$") library view (the looser 30/min dj_rest_auth
     # scope), letting a credential-stuffer drop the slash to triple the login budget. Anchored
     # optional-slash regexes win BOTH forms for our throttled views.
+    # Ф4: the profile photo, on the "me" surface. Declared BEFORE the `user/?$` route because
+    # that pattern is anchored and would not match this longer path anyway — the order here is
+    # for the reader, so the two halves of /api/auth/user/ sit together.
+    re_path(r"^user/photo/?$", UserPhotoUploadView.as_view(), name="user-photo-upload"),
     re_path(r"^user/?$", CsrfSeedingUserDetailsView.as_view()),
     # Rate-limited auth overrides (CONFIG-INFRA-1) — declared BEFORE the wholesale includes so they
     # win URL resolution (both slash and no-slash) for login/registration/token-refresh. No `name=`

@@ -26,6 +26,8 @@ from dj_rest_auth.registration.serializers import (
 )
 from rest_framework import serializers
 
+from .services import photo_url_for
+
 User = get_user_model()
 
 
@@ -67,14 +69,55 @@ class RegisterSerializer(BaseRegisterSerializer):
         }
 
 
+class UserPhotoUploadSerializer(serializers.Serializer):
+    """The multipart profile-photo body — a single binary ``file`` field (Ф4).
+
+    A PLAIN ``Serializer``, mirroring ``ReceiptUploadSerializer``: its only job is to prove a
+    ``file`` field is present so a missing one is a clean 400 from ``is_valid``. The
+    AUTHORITATIVE validation (size cap / verify / sniff / pixel cap / decode / re-encode) is
+    ``services.sanitize_avatar`` — single-sourced there so every surface hits the same gate and
+    it can be tested without a request.
+    """
+
+    file = serializers.FileField()
+
+
 class UserDetailsSerializer(serializers.ModelSerializer):
     """The authenticated user's representation (``/api/auth/user/``).
 
     Explicit ``fields`` only — never ``__all__`` — so writable surface cannot leak
     privilege fields (e.g. ``is_staff``/``is_superuser``) via mass assignment.
+
+    Ф4 adds the two profile fields. ``display_name`` is the ONE writable field on this
+    serializer: the profile screen PATCHes it here (dj-rest-auth's ``UserDetailsView`` is a
+    ``RetrieveUpdateAPIView``, so PUT/PATCH already route to it) and everything else stays
+    read-only, including ``email`` — changing the login identifier is an account-recovery flow
+    with its own verification step, not a text field.
+
+    ``photo_url`` is READ-ONLY and derived: the photo is written by ``UserPhotoView`` through a
+    multipart endpoint (a binary cannot ride in this JSON body) and read back as the auth-gated
+    serve URL, never a storage path. ``None`` means "no photo" — the client falls back to the
+    Ф1 duet, which is a permanent valid state and not a missing value to fill in.
     """
+
+    photo_url = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "email"]
-        read_only_fields = ["id", "email"]
+        fields = ["id", "email", "display_name", "photo_url"]
+        read_only_fields = ["id", "email", "photo_url"]
+
+    def get_photo_url(self, obj):
+        """The auth-gated ``/api/users/<id>/photo/?v=…`` URL, or ``None``."""
+        return photo_url_for(obj)
+
+    def validate_display_name(self, value):
+        """Trim, and accept blank as a real value (mirrors ``PersonSerializer`` but inverted).
+
+        A Person's ``display_name`` must not be blank — a participant with no name is unreadable
+        on a balances row. An ACCOUNT's may be: registration never asks for one, so blank is the
+        state every account starts in, and a person clearing the field is asking to go back to
+        being identified by their e-mail rather than committing a data-quality error. What is NOT
+        accepted is whitespace masquerading as a name, hence the strip.
+        """
+        return (value or "").strip()

@@ -21,11 +21,13 @@ export type IconName =
   | "check" // checkmark — reconcile seal / net-foot
   | "check-circle" // checkmark in a circle — confirmed / trust anchor
   | "chevron-left" // back chevron — form-back header
+  | "chevron-right" // forward chevron — a row that opens another screen
   | "chevron-updown" // trip switcher caret
   | "close" // × — close / remove / cancel
   | "cog" // settings — trip settings
   | "info" // info circle — info banner
   | "alert" // alert circle — error banner
+  | "camera" // camera — the "change photo" badge on the profile avatar (Ф4)
   | "luggage"; // suitcase glyph — trip avatar placeholder
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, "ref"> {
@@ -75,6 +77,9 @@ const PATHS: Record<IconName, React.ReactNode> = {
   ),
   // design/balances.html L131/322 — back chevron
   "chevron-left": <path d="M15 18l-6-6 6-6" />,
+  // The mirror of chevron-left. Ф4 needed one for the «Профиль ›» row in trip settings, and
+  // pointing the back arrow forwards would have been a glyph that means the opposite thing.
+  "chevron-right": <path d="M9 18l6-6-6-6" />,
   // design/balances.html L114 — up/down caret (trip switch)
   "chevron-updown": <path d="M8 9l4-4 4 4M8 15l4 4 4-4" />,
   // design/add-expense.html — × (close / remove / cancel)
@@ -98,6 +103,15 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 8v5M12 16h.01" />
+    </>
+  ),
+  // Профиль и аватарки, артборд P1/P2 — the badge on the 96px avatar. Stroked like every
+  // other glyph here (the file's `svg { stroke-width: 1.75 }` rule sizes it), so it holds at
+  // the 16px it is actually drawn at.
+  camera: (
+    <>
+      <path d="M4 8h3l2-3h6l2 3h3v12H4z" />
+      <circle cx="12" cy="13" r="3.5" />
     </>
   ),
   // design/balances.html L112 — suitcase / trip placeholder

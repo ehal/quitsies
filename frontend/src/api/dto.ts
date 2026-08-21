@@ -38,9 +38,16 @@ export const Trip = z.object({
   created_at: z.string(),
 });
 
-// GET /api/persons/?trip=:id — PersonSerializer fields = [id,trip,display_name,user,settled_by,status].
-// user nullable (managed login-less person, MEMBER-01); settled_by nullable (null = self-settling
-// payer node, CC-21).
+// GET /api/persons/?trip=:id — PersonSerializer fields = [id,trip,display_name,user,settled_by,
+// status,photo_url]. user nullable (managed login-less person, MEMBER-01); settled_by nullable
+// (null = self-settling payer node, CC-21).
+//
+// `photo_url` (Ф4) is the whole photo cascade in one field: the roster is where every screen
+// resolves a participant, so a photo hung here reaches balances, shares, chips, the roster and the
+// reports without any of them learning that photos exist. It is null for a managed participant
+// (no account -> no photo, by product rule) and starts resolving the moment that participant is
+// claimed. `.nullable().default(null)` rather than a bare nullable: a cached response from before
+// this field existed must still parse rather than blank the screen.
 export const Person = z.object({
   id: z.number(),
   trip: z.number(),
@@ -48,6 +55,7 @@ export const Person = z.object({
   user: z.number().nullable(),
   settled_by: z.number().nullable(),
   status: StatusEnum,
+  photo_url: z.string().nullable().default(null),
 });
 
 // History list rows + restore body — ExpenseReadSerializer fields
@@ -333,8 +341,19 @@ export const TripSetupResult = z.object({
 });
 
 // POST /api/auth/login/ response — dj-rest-auth JWT body (also delivered as httpOnly cookies).
-// GET /api/auth/user/ returns just the { id, email } user object.
-export const User = z.object({ id: z.number(), email: z.string() });
+// GET /api/auth/user/ returns the UserDetailsSerializer object.
+//
+// Ф4 added the two profile fields. Both carry `.default(...)`: the LOGIN response body is built by
+// dj-rest-auth from the same serializer, but a session restored from a cache written before this
+// field existed would otherwise fail `.parse()` and log the user out — a hard failure over a
+// decorative field. `display_name` is "" (never null — the server stores a blank string, so the
+// UI needs no null branch); `photo_url` is null, which is the real, permanent "no photo" state.
+export const User = z.object({
+  id: z.number(),
+  email: z.string(),
+  display_name: z.string().default(""),
+  photo_url: z.string().nullable().default(null),
+});
 export const Jwt = z.object({
   access: z.string(),
   refresh: z.string(),

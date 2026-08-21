@@ -19,9 +19,23 @@ refresh-aware bootstrap needs so its subsequent ``POST /auth/token/refresh/`` ca
 from dj_rest_auth.jwt_auth import get_refresh_view
 from dj_rest_auth.registration.views import RegisterView
 from dj_rest_auth.views import LoginView, UserDetailsView
+from django.contrib.auth import get_user_model
+from django.db.models import Q
+from django.http import FileResponse
+from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
+from drf_spectacular.utils import extend_schema
+from rest_framework.parsers import MultiPartParser
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
+
+from .serializers import UserDetailsSerializer, UserPhotoUploadSerializer
+from .services import clear_user_photo, set_user_photo
+
+User = get_user_model()
 
 
 @method_decorator(ensure_csrf_cookie, name="dispatch")
@@ -63,3 +77,92 @@ class ThrottledTokenRefreshView(get_refresh_view()):
 
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "refresh"
+
+
+# =========================================================================== #
+# Ф4 — the profile photo: one write endpoint on "me", one auth-gated read endpoint per user.
+#
+# THIN views over ``apps.accounts.services`` (CLAUDE.md "thin views -> fat services"): all image
+# validation, the square-crop/resize derivative, the storage naming and the old-file cleanup live
+# in the service, so the bot and the future mobile app reach the identical gate.
+# =========================================================================== #
+class UserPhotoUploadView(APIView):
+    """``POST/DELETE /api/auth/user/photo/`` — set or clear the CALLER'S OWN profile photo.
+
+    THERE IS NO ``user`` PARAMETER, and that is the authorization design rather than an omission:
+    the subject is always ``request.user``, so "may I change this person's photo?" is a question
+    that cannot be asked, let alone answered wrongly. It mirrors ``claim_person`` ("you may only
+    claim yourself") — consent is structural, not checked.
+
+    ``POST`` takes multipart ``file`` and returns the full ``UserDetailsSerializer`` body, so the
+    client gets the new ``photo_url`` (with its fresh cache-busting suffix) in the same round trip
+    and can repaint without a follow-up GET. ``DELETE`` clears it and returns the same shape, for
+    the same reason. A rejected image surfaces as the uniform ``400 {code, detail}`` via the
+    global handler — no ``try/except`` here.
+    """
+
+    parser_classes = [MultiPartParser]
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "avatar"
+
+    @extend_schema(
+        request={"multipart/form-data": UserPhotoUploadSerializer},
+        responses=UserDetailsSerializer,
+    )
+    def post(self, request):
+        """Validate that a ``file`` field is present, then hand it to the authoritative gate."""
+        s = UserPhotoUploadSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        user = set_user_photo(user=request.user, uploaded_file=s.validated_data["file"])
+        return Response(UserDetailsSerializer(user).data)
+
+    @extend_schema(responses=UserDetailsSerializer)
+    def delete(self, request):
+        """Remove the photo — the avatar falls back to the Ф1 duet. Idempotent (200 either way)."""
+        user = clear_user_photo(user=request.user)
+        return Response(UserDetailsSerializer(user).data)
+
+
+class UserPhotoView(APIView):
+    """``GET /api/users/{pk}/photo/`` — stream a user's photo to someone entitled to see it.
+
+    THE GATE: you may see a photo if it is YOURS, or if you and its owner share at least one trip.
+    That is the narrowest rule that still makes the feature work — the photo has to render on the
+    balances of every trip you are both in — and it is expressed as a queryset filter rather than
+    an ``if``, so "not entitled" and "does not exist" are the same branch: a 404 leaks nothing
+    about which accounts exist (the T-04-11 pattern the receipt endpoint set).
+
+    The URL is keyed on the USER id, not on a photo id, because that is the only identifier a
+    Person row can hand a client. The cache-busting ``?v=`` suffix that ``photo_url_for`` appends
+    is deliberately NOT validated here: it exists to make the URL change when the bytes change,
+    and refusing a stale one would only break the very cache entries it is there to retire.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        """Stream the stored JPEG. Not-yours-and-not-a-trip-mate, or no photo -> 404."""
+        owner = get_object_or_404(
+            User.objects.filter(
+                Q(pk=request.user.pk) | Q(memberships__trip__memberships__user=request.user)
+            )
+            .exclude(photo="")
+            .distinct(),
+            pk=pk,
+        )
+        # Always JPEG: ``sanitize_avatar`` re-encodes every upload, so unlike the receipt endpoint
+        # there is no stored-extension lookup to get wrong.
+        resp = FileResponse(owner.photo.open("rb"), content_type="image/jpeg")
+        resp["Content-Disposition"] = f'inline; filename="avatar-{owner.pk}.jpg"'
+        # Belt-and-braces for inline user content served same-origin to an authed session; the
+        # bytes are already Pillow-re-encoded, so this closes the sniffing angle too (WR-03).
+        resp["X-Content-Type-Options"] = "nosniff"
+        # PRIVATE, and cacheable for a day. Private because the response was authorized for one
+        # session and must never be replayed to another viewer by an intermediary; a day because
+        # the URL itself carries a ``?v=`` derived from the stored filename, so replacing the
+        # photo produces a DIFFERENT url rather than stale bytes at the same one. Without this the
+        # busiest screen in the app (a balances list of six avatars) re-fetches every face on
+        # every navigation.
+        resp["Cache-Control"] = "private, max-age=86400"
+        return resp

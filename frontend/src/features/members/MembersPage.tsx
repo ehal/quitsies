@@ -26,7 +26,7 @@ import { useSession } from "../../app/SessionProvider";
 import { toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
 import { useLogout } from "../../lib/useLogout";
-import { AppShell, Banner, Button, Card, Row, Skeleton, Tag, Toast } from "../../components";
+import { AppShell, Avatar, Banner, Button, Card, Row, Skeleton, Tag, Toast } from "../../components";
 import styles from "./MembersPage.module.css";
 
 const TRIPS_ROUTE = "/trips";
@@ -171,6 +171,10 @@ export function MembersPage() {
               {unclaimed.map((p) => (
                 <Row
                   key={p.id}
+                  // Ф4 §P3 lists «участники» among the cascade surfaces and this screen had no
+                  // avatars at all — which made it the one roster where you could not tell people
+                  // apart at a glance, on the screen whose whole job is «кто из них я».
+                  leading={<Avatar size="sm" name={p.display_name} personId={p.id} />}
                   title={p.display_name}
                   trailing={
                     <Button
@@ -201,6 +205,7 @@ export function MembersPage() {
           {persons.map((p) => (
             <Row
               key={p.id}
+              leading={<Avatar size="sm" name={p.display_name} personId={p.id} />}
               title={p.display_name}
               trailing={
                 p.user === null ? (

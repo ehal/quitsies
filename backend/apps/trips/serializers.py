@@ -13,6 +13,7 @@ convention is documented here so Phase-3 serializers follow it.
 
 from rest_framework import serializers
 
+from apps.accounts.services import photo_url_for
 from apps.common.constants import ALLOWED_CURRENCIES
 from domain.errors import DomainValidationError
 
@@ -80,12 +81,27 @@ class PersonSerializer(serializers.ModelSerializer):
     re-runs the service-layer ``validate_overlay()`` against the *scoped* trip on BOTH create
     and update (PATCH/PUT), translating the engine's ``DomainValidationError`` into a DRF 400
     so a bad reference is never persisted.
+
+    ``photo_url`` (Ф4) IS THE WHOLE PHOTO CASCADE. Every screen in the SPA resolves a participant
+    the same way — id -> this row -> name — so hanging the photo on the same row makes it appear
+    on balances, shares, chips, the roster and the reports at once, without any of those screens
+    learning that photos exist. It reads through ``person.user``: a managed participant (no
+    account) has no photo BY CONSTRUCTION, which is the product rule («никто не назначает чужие
+    лица»), and the moment that participant is claimed — or accepts an invite — the same
+    expression starts returning the claimer's photo for every historical row that references
+    them (Ф4 §P4), with no backfill and no migration.
+
+    N+1 WARNING: this traverses ``person.user``, so any queryset feeding this serializer must
+    ``select_related("user")`` — ``PersonViewSet.queryset`` does, and a new caller that forgets
+    turns one roster fetch into one query per participant.
     """
+
+    photo_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Person
         # EXPLICIT fields — never "__all__".
-        fields = ["id", "trip", "display_name", "user", "settled_by", "status"]
+        fields = ["id", "trip", "display_name", "user", "settled_by", "status", "photo_url"]
         # ``user`` is READ-ONLY (MEMBER-02). It used to be writable, which meant any member could
         # POST/PATCH an arbitrary registered account onto a Person in their own trip — attaching a
         # stranger to your roster with no consent from that account. That is exactly what CR-03
@@ -93,7 +109,11 @@ class PersonSerializer(serializers.ModelSerializer):
         # the flat Person endpoint simply never got the same treatment. The account link is now set
         # ONLY by ``services.claim_person`` (you may claim yourself) or by accepting an invitation
         # (you consent by accepting) — both of which attach the REQUESTING user and nobody else.
-        read_only_fields = ["id", "trip", "user", "status"]
+        read_only_fields = ["id", "trip", "user", "status", "photo_url"]
+
+    def get_photo_url(self, obj):
+        """The linked account's auth-gated photo URL, or ``None`` (no account / no photo)."""
+        return photo_url_for(obj.user) if obj.user_id else None
 
     def validate_display_name(self, value):
         """Reject whitespace-only / blank display names (IN-04 data-quality guard)."""

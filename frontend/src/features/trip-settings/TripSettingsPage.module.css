@@ -38,3 +38,23 @@
   font-size: 14px;
   cursor: pointer;
 }
+
+/* Ф4 — the «Профиль ›» row. `.row` gives the height, padding and divider; this only makes the
+   anchor behave like the block it looks like and gives it a keyboard ring of its own (the design
+   system only defines :focus-visible for .btn). */
+.profileRow {
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+}
+.profileRow :global(.row-title) {
+  font-weight: 600;
+}
+.profileRow:hover {
+  background: var(--surface-sunken);
+}
+.profileRow:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+  border-radius: var(--r-md);
+}

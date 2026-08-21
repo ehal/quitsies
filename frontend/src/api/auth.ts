@@ -6,6 +6,9 @@
 //   GET  /api/auth/user/          -> User {id,email}          (the ProtectedRoute "am I logged in?")
 //   POST /api/auth/token/refresh/ -> mints a fresh access cookie from the refresh cookie
 //   POST /api/auth/registration/  {email,password1,password2} -> Jwt (+ cookies); email-only (no display field)
+//   PATCH  /api/auth/user/        {display_name}             -> User   (the profile name, Ф4)
+//   POST   /api/auth/user/photo/  multipart, field "file"    -> User   (the profile photo, Ф4)
+//   DELETE /api/auth/user/photo/  -> User (photo_url back to null)
 //
 // Every response that carries a body is zod-parsed at the boundary ("don't trust the wire",
 // T-05-09). The tokens themselves live only in httpOnly cookies — never read/stored in JS.
@@ -73,4 +76,59 @@ export async function register(payload: {
 }): Promise<JwtT> {
   const res = await api.post("/auth/registration/", payload);
   return Jwt.parse(res.data);
+}
+
+
+// --------------------------------------------------------------------------- //
+// Ф4 — the profile surface. All three return the FULL user object, so one response repaints the
+// screen (and the ['me'] cache) with no follow-up GET.
+// --------------------------------------------------------------------------- //
+
+/**
+ * PATCH /api/auth/user/ — rename the account. `display_name` is the only writable field on that
+ * endpoint; `email` is read-only server-side (changing a login identifier is a verification flow,
+ * not a text field), so there is deliberately no wrapper for it here.
+ *
+ * An empty string is a legitimate value, not a validation failure: it means "identify me by my
+ * e-mail", which is the state every account is created in.
+ */
+export async function updateProfile(patch: { display_name: string }): Promise<UserT> {
+  const res = await api.patch("/auth/user/", patch);
+  return User.parse(res.data);
+}
+
+/** The multipart field name the upload endpoint reads (UserPhotoUploadSerializer field "file"). */
+const PHOTO_FILE_FIELD = "file";
+
+/**
+ * POST /api/auth/user/photo/ — set the caller's own photo (multipart, field `file`).
+ *
+ * The blob has already been cropped and re-encoded to a 512x512 JPEG by lib/photo.ts; the server
+ * re-does that work regardless (it is the authority, and the client is one of three surfaces), so
+ * this is about upload size and about showing the right square before sending, not about trust.
+ *
+ * `onProgress` drives the ring around the avatar (Ф4 §P2). It reports a FRACTION 0..1 and only
+ * when the browser gives a total — on a request with no computable length axios reports no
+ * percentage, and inventing one would animate a lie.
+ */
+export async function uploadProfilePhoto(
+  blob: Blob,
+  onProgress?: (fraction: number) => void,
+): Promise<UserT> {
+  const form = new FormData();
+  // A filename is required for the browser to send this part as a file rather than a text field;
+  // the server ignores it entirely and generates its own storage key.
+  form.append(PHOTO_FILE_FIELD, blob, "avatar.jpg");
+  const res = await api.post("/auth/user/photo/", form, {
+    onUploadProgress: (e) => {
+      if (onProgress && e.total) onProgress(Math.min(1, e.loaded / e.total));
+    },
+  });
+  return User.parse(res.data);
+}
+
+/** DELETE /api/auth/user/photo/ — drop the photo; the avatar falls back to the Ф1 duet. */
+export async function deleteProfilePhoto(): Promise<UserT> {
+  const res = await api.delete("/auth/user/photo/");
+  return User.parse(res.data);
 }
