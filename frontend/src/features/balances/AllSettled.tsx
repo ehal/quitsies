@@ -32,7 +32,7 @@ function initialsOf(name: string): string {
 
 export function AllSettled({ payers }: AllSettledProps) {
   return (
-    <Card className="settled-card">
+    <Card>
       <div className="settled-hero">
         {/* Calm teal check seal — decorative line-SVG, never an emoji (UI-SPEC). */}
         <svg

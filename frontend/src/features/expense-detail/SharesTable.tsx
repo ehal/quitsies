@@ -105,8 +105,11 @@ export function SharesTable({ breakdown, total, persons, currency, minorUnits }:
 
   const ate = breakdown.ate ?? [];
   const drank = breakdown.drank ?? [];
-  const paid = breakdown.paid ?? [];
   const drankSet = new Set(drank);
+  // An ABSENT list is not an empty one: absent means the server did not tell us who fronted
+  // what, and the row then says nothing about payment rather than asserting «не платил».
+  const paidKnown = Array.isArray(breakdown.paid);
+  const paid = breakdown.paid ?? [];
 
   const story: SplitLine[] = buildSplitStory({
     foodComponent: breakdown.food_component ?? "0",
@@ -131,7 +134,21 @@ export function SharesTable({ breakdown, total, persons, currency, minorUnits }:
 
   // What each wallet fronted, for the «заплатил €186.40» half of the roll-up row.
   const paidByPayer = new Map(paid.map((row) => [row.id, row.amount]));
+  const chargeByPayer = new Map(perPayerCharge.map((row) => [row.payer, row.amount]));
   const balanceByPayer = new Map(perPayerBalance.map((row) => [row.payer, row.amount]));
+
+  // A section headed "one row per wallet" has to list every wallet. Iterating the CHARGE list
+  // alone drops the case the engine documents (CC-18 / CC-61): someone who paid for a meal they
+  // did not eat carries a balance and no charge — so the person who fronted the bill vanished
+  // from the roll-up, and the balances left on screen visibly stopped netting to zero. Ascending
+  // id matches the server's own ordering of all three lists.
+  const walletIds = [
+    ...new Set([
+      ...perPayerCharge.map((r) => r.payer),
+      ...perPayerBalance.map((r) => r.payer),
+      ...paid.map((r) => r.id),
+    ]),
+  ].sort((a, b) => a - b);
 
   return (
     <div className="shares-math">
@@ -234,33 +251,44 @@ export function SharesTable({ breakdown, total, persons, currency, minorUnits }:
           <span className="sec-count">доли пар — одной строкой</span>
         </div>
 
-        {hasRows(perPayerCharge) ? (
+        {walletIds.length > 0 ? (
           <div className="card list-card rollup">
-            {perPayerCharge.map((row) => {
-              const name = nameOf(row.payer);
-              const balance = balanceByPayer.get(row.payer);
+            {walletIds.map((payer) => {
+              const name = nameOf(payer);
+              const charge = chargeByPayer.get(payer);
+              const balance = balanceByPayer.get(payer);
               const kind = balance ? balanceKind(balance) : "settled";
-              const fronted = paidByPayer.get(row.payer);
+              const fronted = paidByPayer.get(payer);
+              const deps = payerIds.has(payer) ? dependentsOf(payer) : [];
               return (
-                <div className="ru-row" key={row.payer}>
-                  <AvatarPair
-                    payerName={name}
-                    dependentNames={payerIds.has(row.payer) ? dependentsOf(row.payer) : []}
-                    size="sm"
-                  />
+                <div className="ru-row" key={payer}>
+                  <AvatarPair payerName={name} dependentNames={deps} size="sm" />
                   <span className="ru-main">
-                    <span className="ru-name">{pairName(name, dependentsOf(row.payer))}</span>
+                    <span className="ru-name">{pairName(name, deps)}</span>
                     <span className="ru-sub">
-                      доля <Money value={row.amount} currency={currency} minorUnits={minorUnits} />
-                      {" · "}
-                      {fronted && !isZeroAmount(fronted) ? (
+                      {/* Each clause appears only when the server gave us the figure behind it —
+                          an absent charge is «this wallet consumed nothing on this bill», which
+                          is not the same as a €0.00 the server actually sent. */}
+                      {charge !== undefined ? (
                         <>
-                          заплатил{" "}
-                          <Money value={fronted} currency={currency} minorUnits={minorUnits} />
+                          доля <Money value={charge} currency={currency} minorUnits={minorUnits} />
                         </>
                       ) : (
-                        "не платил"
+                        "ничего не досталось"
                       )}
+                      {paidKnown ? (
+                        <>
+                          {" · "}
+                          {fronted && !isZeroAmount(fronted) ? (
+                            <>
+                              заплатил{" "}
+                              <Money value={fronted} currency={currency} minorUnits={minorUnits} />
+                            </>
+                          ) : (
+                            "не платил"
+                          )}
+                        </>
+                      ) : null}
                     </span>
                   </span>
                   {balance ? (

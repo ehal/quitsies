@@ -12,7 +12,7 @@ f047f0e  feat(reports): one row per thing, and a headline the server computed (R
 6bab336  fix(read-screens): six things the browser showed that the tests could not
 ```
 
-Гейты на момент завершения: `pytest` — 660 зелёных, `vitest` — 493 зелёных, `tsc -b` чисто,
+Гейты на момент завершения: `pytest` — 660 зелёных, `vitest` — 498 зелёных, `tsc -b` чисто,
 import-linter (`domain purity`, `only expenses.services imports the engine`) — оба контракта целы,
 `npm run build` собирается, все новые классы попадают в прод-CSS.
 

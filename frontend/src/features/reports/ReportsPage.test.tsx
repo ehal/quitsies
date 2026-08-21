@@ -290,6 +290,20 @@ describe("ReportsPage — a partial failure", () => {
     expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy();
     expect((container.textContent ?? "").replace(/\s+/g, " ")).toContain("доля группы");
   });
+
+  it("says nothing on «По категориям», where no net position is shown at all", async () => {
+    // An alert claiming something is missing, over a report that is entirely intact, is worse
+    // than silence: it teaches the reader to distrust a screen that is telling the truth.
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => new HttpResponse(null, { status: 500 })),
+    );
+
+    const { container } = renderReports("cat");
+    await waitFor(() => expect(container.querySelector('[data-panel="cat"]')).toBeTruthy());
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Итог не загрузился")).not.toBeInTheDocument();
+  });
 });
 
 describe("ReportsPage — URL-driven tabs", () => {

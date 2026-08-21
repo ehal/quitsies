@@ -254,6 +254,30 @@ describe("ExpenseDetailPage — «Как разделили»", () => {
 // The header: nothing is said twice                                            //
 // --------------------------------------------------------------------------- //
 describe("ExpenseDetailPage — the header", () => {
+  it("names one person per payer, however many payment rows they left", async () => {
+    // The engine aggregates repeat payments from one person (CC-63 — «two card taps»), so a
+    // one-to-one map over the rows rendered «платили Женя и Женя».
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          payments: [
+            { payer: greek.PERSON_IDS.zhenya, amount: "100.00" },
+            { payer: greek.PERSON_IDS.zhenya, amount: "86.40" },
+          ],
+        }),
+      ),
+    );
+
+    const { container } = renderDetail();
+    await screen.findByRole("heading", { name: "Как разделили" });
+
+    const meta = (container.querySelector(".head-meta") as HTMLElement).textContent ?? "";
+    expect(meta).toContain("платил Женя");
+    expect(meta).not.toContain("Женя и Женя");
+  });
+
+
   it("leads with the bill's own name and lets the meta line carry the category", async () => {
     const { container } = renderDetail();
     await screen.findByRole("heading", { name: "Как разделили" });
@@ -469,6 +493,102 @@ describe("ExpenseDetailPage — the wallet that paid", () => {
     expect((container.querySelector(".head-meta") as HTMLElement).textContent).toContain(
       "платил Галя (через Женю)",
     );
+  });
+});
+
+describe("ExpenseDetailPage — a duplicated participation row", () => {
+  it("counts DISTINCT people in the sentence, matching what the engine divided by", async () => {
+    // Nothing stops the same person arriving twice (no unique constraint on (expense, person)).
+    // The server-side per-head nominal was fixed to divide by a set; the sentence's «на двоих»
+    // and the alcohol name list are built client-side and had to follow.
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          participations: [
+            { person: greek.PERSON_IDS.zhenya, ate: true, drank: true },
+            { person: greek.PERSON_IDS.zhenya, ate: true, drank: true },
+            { person: greek.PERSON_IDS.galya, ate: true, drank: false },
+          ],
+          breakdown: {
+            ...greek.tavernaDetail.breakdown,
+            food_component: "132.40",
+            food_per_eater: "66.20",
+            alcohol_component: "54.00",
+            alcohol_per_drinker: "54.00",
+          },
+        }),
+      ),
+    );
+
+    const { container } = renderDetail();
+    await screen.findByRole("heading", { name: "Как разделили" });
+
+    const story = (container.querySelector(".split-story")?.textContent ?? "").replace(/\s+/g, " ");
+    // Two distinct eaters, not three rows…
+    expect(story).toContain("на двоих");
+    // …and one drinker named once, not «Женя и Женя».
+    expect(story).not.toContain("Женя и Женя");
+  });
+});
+
+describe("ExpenseDetailPage — a wallet the server said nothing about", () => {
+  it("omits the payment clause entirely when the server sent no per_payer_paid", async () => {
+    // Deploy skew: a new bundle against a server that has the components but not per_payer_paid.
+    // Collapsing the absent list to an empty one would print «не платил» on EVERY wallet — the
+    // same self-contradiction beside «получает» that reading the person-keyed rows produced.
+    const { per_payer_paid: _dropped, ...breakdownWithoutPaid } = greek.tavernaDetail.breakdown;
+    void _dropped;
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({ ...greek.tavernaDetail, breakdown: breakdownWithoutPaid }),
+      ),
+    );
+
+    const { container } = renderDetail();
+    await screen.findByRole("heading", { name: "Между плательщиками" });
+
+    const rollup = (container.querySelector(".rollup") as HTMLElement).textContent ?? "";
+    expect(rollup).toContain("доля");
+    expect(rollup).not.toContain("не платил");
+    expect(rollup).not.toContain("заплатил");
+  });
+
+  it("lists a wallet that paid but consumed nothing — «одна строка на кошелёк» means every one", async () => {
+    // CC-18 / CC-61: someone can front a meal they did not eat. Iterating the charge list alone
+    // dropped them, so the person who paid the bill was missing from the roll-up and the balances
+    // left on screen visibly stopped netting to zero.
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          breakdown: {
+            ...greek.tavernaDetail.breakdown,
+            per_individual: [{ person: greek.PERSON_IDS.tolya, amount: "186.40" }],
+            per_payer_charge: [{ payer: greek.PERSON_IDS.tolya, amount: "186.40" }],
+            per_payer_balance: [
+              { payer: greek.PERSON_IDS.zhenya, amount: "186.40" },
+              { payer: greek.PERSON_IDS.tolya, amount: "-186.40" },
+            ],
+            per_payer_paid: [{ payer: greek.PERSON_IDS.zhenya, amount: "186.40" }],
+          },
+        }),
+      ),
+    );
+
+    const { container } = renderDetail();
+    await screen.findByRole("heading", { name: "Между плательщиками" });
+
+    const rows = Array.from(
+      (container.querySelector(".rollup") as HTMLElement).querySelectorAll(".ru-row"),
+    );
+    expect(rows).toHaveLength(2);
+    const zhenya = rows.find((r) => r.textContent?.includes("Женя и Галя")) as HTMLElement;
+    const text = (zhenya.textContent ?? "").replace(/\s+/g, " ");
+    // No charge to report, but the payment and the credit are both there.
+    expect(text).toContain("ничего не досталось");
+    expect(text).toContain("заплатил");
+    expect(text).toContain("получает");
   });
 });
 

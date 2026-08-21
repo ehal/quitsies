@@ -25,7 +25,7 @@ import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { formatDayCompact } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
-import { participantsWord } from "../../lib/plural";
+import { participantsWord, peopleWord } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
@@ -272,11 +272,20 @@ function DetailBody({
   const breakdown: SharesBreakdown = {
     ...result.breakdown,
     personal_component: result.breakdown.personal_component ?? null,
-    ate: result.participations.filter((p) => p.ate).map((p) => p.person),
-    drank: result.participations.filter((p) => p.drank).map((p) => p.person),
+    // DISTINCT people, matching what `split_expense` divides over and what `food_per_eater`
+    // was just fixed to divide by. Counting the rows instead let a duplicated participation
+    // render «на двоих — по €100.00» over a share table with one €100.00 row, and
+    // «Юля и Юля» in the alcohol sentence.
+    ate: [...new Set(result.participations.filter((p) => p.ate).map((p) => p.person))],
+    drank: [...new Set(result.participations.filter((p) => p.drank).map((p) => p.person))],
     // The WALLET-keyed figure (per_payer_paid), never the person-keyed `payments` rows — the
     // roll-up rows below are payer nodes, and a dependent's payment lives under their payer.
-    paid: (result.breakdown.per_payer_paid ?? []).map((p) => ({ id: p.payer, amount: p.amount })),
+    //
+    // `undefined` is passed through DELIBERATELY when the server omitted the field: an absent
+    // list means "we do not know who fronted what", and collapsing it to `[]` would make every
+    // wallet read «не платил» — the same self-contradiction beside «получает» that reading the
+    // person-keyed rows produced, just reached from a deploy skew instead.
+    paid: result.breakdown.per_payer_paid?.map((p) => ({ id: p.payer, amount: p.amount })),
     // Ф2's personal line items, normalised to the `person` key the rest of the breakdown uses.
     // The DTO accepts either spelling, because Ф2 owns which one the server sends; an item that
     // names neither is dropped rather than rendered against «#undefined».
@@ -420,7 +429,11 @@ function DetailBody({
  */
 function payerSentence(result: ExpenseDetailT, persons: PersonT[]): string | null {
   const byId = new Map(persons.map((p) => [p.id, p]));
-  const payers = result.payments.map((p) => byId.get(p.payer)).filter((p): p is PersonT => !!p);
+  // DISTINCT people: the engine explicitly supports one person paying in several rows — two card
+  // taps aggregate to one payer (CC-63) — and a one-to-one map rendered «платили Женя и Женя».
+  const payers = [...new Set(result.payments.map((p) => p.payer))]
+    .map((id) => byId.get(id))
+    .filter((p): p is PersonT => !!p);
   if (payers.length === 0) return null;
 
   const verb = payers.length === 1 ? "платил" : "платили";
@@ -430,7 +443,9 @@ function payerSentence(result: ExpenseDetailT, persons: PersonT[]): string | nul
   });
   if (names.length === 1) return `${verb} ${names[0]}`;
   if (names.length === 2) return `${verb} ${names[0]} и ${names[1]}`;
-  return `${verb} ${names[0]} и ещё ${names.length - 1}`;
+  // A count needs its noun — «и ещё 2» reads as a truncation, not as two people.
+  const rest = names.length - 1;
+  return `${verb} ${names[0]} и ещё ${rest} ${peopleWord(rest)}`;
 }
 
 /** «Женя» → «Женю», «Галя» → «Галю». Anything else is left alone (a mangled name is worse). */

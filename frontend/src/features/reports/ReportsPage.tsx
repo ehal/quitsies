@@ -1,6 +1,6 @@
 // ReportsPage.tsx — where the trip's money went (route /trips/:tripId/reports, RPT-01 + RPT-02).
 //
-// The screen leads with ONE number — «ПОТРАЧЕНО ЗА ПОЕЗДКУ €450.20 · 4 счёта · 6 участников» — and
+// The screen leads with ONE number — «ПОТРАЧЕНО ЗА ПОЕЗДКУ €450.20 · 5 счетов · 6 участников» — and
 // then offers two ways to break it down, chosen by a URL-driven segmented control:
 //
 //   • ПО КАТЕГОРИЯМ (RPT-01): one row per category — glyph, name, amount, a proportion bar, and a
@@ -199,7 +199,9 @@ export function ReportsPage() {
           the «По людям» rows quietly showed «—» in the Итог column as if the trip were simply
           unresolved — a missing net paired with a real spend figure reads as a fact, not a gap.
           Say it, and offer the retry; the same rule History applies to its settlements feed. */}
-      {state !== "loading" && state !== "error" && balancesQuery.isError ? (
+      {/* …and only on the tab that shows it: «По категориям» renders no net position at all, so
+          announcing a gap there would raise an alert over a report that is entirely intact. */}
+      {tab === "ppl" && state !== "loading" && state !== "error" && balancesQuery.isError ? (
         <Banner
           kind="error"
           title="Итог не загрузился"
