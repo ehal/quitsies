@@ -255,6 +255,43 @@ describe("ShoppingListPage — ticking", () => {
     expect(window.localStorage.getItem(`quitsies.shopping.queue.${LIST_ID}`)).toContain("7001");
   });
 
+  it("sends the queued tick when the network comes back", async () => {
+    // The acceptance criterion, end to end: «офлайн-галочки доезжают после восстановления сети».
+    let patches = 0;
+    let online = false;
+    server.use(
+      http.patch("*/api/shopping/items/:id/", async ({ params, request }) => {
+        if (!online) return HttpResponse.error();
+        patches += 1;
+        const body = (await request.json()) as { is_checked: boolean; state_at: string };
+        const existing = greek.supermarketItems.find((row) => row.id === Number(params.id))!;
+        return HttpResponse.json({
+          ...existing,
+          is_checked: body.is_checked,
+          checked_by_person: greek.PERSON_IDS.zhenya,
+          checked_at: body.state_at,
+          state_at: body.state_at,
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderList();
+    await user.click(await screen.findByRole("checkbox", { name: /Оливки/ }));
+    expect(await screen.findByText(/Нет сети/)).toBeInTheDocument();
+    expect(patches).toBe(0);
+
+    online = true;
+    window.dispatchEvent(new Event("online"));
+
+    await waitFor(() => expect(patches).toBe(1));
+    await waitFor(() => expect(screen.queryByText(/Нет сети/)).toBeNull());
+    expect(screen.getByRole("checkbox", { name: /Оливки/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  });
+
   it("drops a REJECTED tick and says why, instead of retrying it forever", async () => {
     server.use(
       http.patch("*/api/shopping/items/:id/", () =>
@@ -450,6 +487,23 @@ describe("ShoppingListPage — checkout", () => {
     await user.click(within(sheet).getByRole("checkbox", { name: /Хлеб/ }));
 
     expect(await screen.findByText(/6 некупленных пунктов переедут/)).toBeInTheDocument();
+  });
+
+  it("summarises the bill under the CTA, with the alcohol sum as money", async () => {
+    const user = await openCheckout();
+    // Before any alcohol is named, the line says only what is certain.
+    expect(screen.getByText(/Магазин · участвуют все 6/)).toBeInTheDocument();
+    expect(screen.queryByText(/алкоголь/)).toBeNull();
+
+    await user.type(screen.getByLabelText("Сумма по чеку"), "64.30");
+    await user.type(screen.getByLabelText("Сумма алкоголя"), "9.60");
+    await user.click(drinkers().getByRole("switch", { name: "Женя" }));
+    await user.click(drinkers().getByRole("switch", { name: "Толя" }));
+
+    const sub = await screen.findByText(/алкоголь/);
+    // The amount is rendered by <Money> (currency symbol included), not pasted into a template.
+    expect(sub.querySelector(".money")).not.toBeNull();
+    expect(sub.textContent?.replace(/\s+/g, " ")).toMatch(/алкоголь .*9.*60 на двоих/);
   });
 
   it("creates the expense and opens its card", async () => {

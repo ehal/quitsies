@@ -15,7 +15,7 @@
 //     floating point, and the server enforces the same rule independently
 //     (ALCOHOL_EXCEEDS_TOTAL) — this only makes the rejection arrive before the request does.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 
@@ -148,16 +148,10 @@ export function CheckoutSheet({
     },
   });
 
-  const ctaSub = useMemo(() => {
-    const parts = [
-      "Магазин",
-      `участвуют все ${persons.length}`,
-      (alcoholMinor ?? 0) > 0 && drinkers.length > 0
-        ? `алкоголь ${dot(alcoholTotal)} ${naCollective(drinkers.length)}`
-        : null,
-    ].filter(Boolean);
-    return parts.join(" · ");
-  }, [persons.length, alcoholMinor, alcoholTotal, drinkers.length]);
+  // «Магазин · участвуют все 6 · алкоголь €9.60 на двоих». The amount goes through <Money> like every
+  // other amount in the app rather than being pasted into a template with a hand-typed € — the
+  // currency symbol is the trip's, and Intl is what knows how to spell it.
+  const showAlcoholInSub = (alcoholMinor ?? 0) > 0 && drinkers.length > 0;
 
   return (
     <Sheet open={open} onClose={onClose} aria-label="Мы на кассе">
@@ -398,7 +392,16 @@ export function CheckoutSheet({
             "Создать расход"
           )}
         </Button>
-        <div className="checkout-sub">{ctaSub}</div>
+        <div className="checkout-sub">
+          {`Магазин · участвуют все ${persons.length}`}
+          {showAlcoholInSub ? (
+            <>
+              {" · алкоголь "}
+              <Money value={dot(alcoholTotal)} currency={currency} />
+              {` ${naCollective(drinkers.length)}`}
+            </>
+          ) : null}
+        </div>
       </div>
     </Sheet>
   );

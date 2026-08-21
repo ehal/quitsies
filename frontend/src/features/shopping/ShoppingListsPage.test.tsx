@@ -81,6 +81,17 @@ describe("ShoppingListsPage", () => {
     expect(await screen.findByText(/9 пунктов ждут покупки/)).toBeInTheDocument();
   });
 
+  it("agrees the verb with the count, not just the noun", async () => {
+    server.use(
+      http.get("*/api/shopping/lists/", () =>
+        HttpResponse.json([{ ...greek.shoppingListCards[0], total_count: 3, open_count: 1 }]),
+      ),
+    );
+    renderLists();
+    // «1 пункт ждёт» — a template that only inflects the noun would say «1 пункт ждут».
+    expect(await screen.findByText(/1 пункт ждёт покупки/)).toBeInTheDocument();
+  });
+
   it("opens a list when a card is tapped", async () => {
     const user = userEvent.setup();
     renderLists();

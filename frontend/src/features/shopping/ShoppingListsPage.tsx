@@ -20,7 +20,7 @@ import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import { formatDayCompact } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
-import { itemsWord, participantsWord } from "../../lib/plural";
+import { itemsWord, participantsWord, pluralRu } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { tripHrefFor } from "../../lib/tripNav";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
@@ -126,7 +126,9 @@ export function ShoppingListsPage() {
       title="Покупки"
       subtitle={
         openTotal > 0
-          ? `${openTotal} ${itemsWord(openTotal)} ждут покупки · синхронизируется у всех`
+          ? // The VERB agrees as well as the noun: «1 пункт ждёт», «2 пункта ждут». A template
+            // that only inflects the noun is the tell that a sentence was assembled, not written.
+            `${openTotal} ${itemsWord(openTotal)} ${pluralRu(openTotal, "ждёт", "ждут", "ждут")} покупки · синхронизируется у всех`
           : "Общие списки — синхронизируется у всех"
       }
       tripName={trip?.name}

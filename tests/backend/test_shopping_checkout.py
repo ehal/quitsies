@@ -374,6 +374,10 @@ def test_alcohol_with_nobody_to_drink_it_is_the_engines_rejection_and_persists_n
     shopping_list.refresh_from_db()
     assert shopping_list.archived_at is None, "a rejected checkout archives nothing"
     assert ShoppingList.objects.filter(trip=trip).count() == 1, "and carries nothing over"
+    # ... and it does not leave the category alcohol-capable either. That flip is the one side
+    # effect of a checkout that outlives the expense it was made for, so "persists nothing" has to
+    # cover it explicitly rather than by trusting the atomic block from a distance.
+    assert not Category.objects.filter(trip=trip, name="Магазин").exists()
 
 
 def test_alcohol_over_the_receipt_is_rejected_and_persists_nothing(authenticated_client, user):
