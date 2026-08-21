@@ -30,6 +30,7 @@ from apps.trips.models import Category
 from domain.errors import (
     NEGATIVE_TOTAL,
     PAYMENT_AMOUNT_NOT_POSITIVE,
+    PERSONAL_ITEM_NOT_POSITIVE,
     DomainValidationError,
 )
 
@@ -93,6 +94,52 @@ class _PaymentField(serializers.Serializer):
         return value
 
 
+class _PersonalItemField(serializers.Serializer):
+    """One participant's own dish on a shared bill (Ф2 «Отдельные блюда»).
+
+    ``person`` names the OWNER — the wire key mirrors ``_ParticipationField.person`` rather than
+    the brief's prose "member_id", so the whole composite payload keeps ONE name for a person id
+    (participations use ``person``, payments use ``payer`` because a payer is a different role).
+
+    ``title`` is DISPLAY-ONLY (decision D1) and exists on this boundary + the ORM row only: the
+    engine DTO ``domain.PersonalItemInput`` carries ``person_id`` + ``amount_minor`` and nothing
+    else, so a label can never perturb a split. Optional and blank-able — «Отдельно: Юля» is a
+    placeholder the user may erase.
+
+    This field carries NO arithmetic. ``personal + alcohol <= total`` is the ENGINE's
+    ``PERSONAL_EXCEEDS_TOTAL``, and an owner with no participation row is the engine's
+    ``PERSONAL_ITEM_UNKNOWN_PERSON`` — duplicating either here would create exactly the two
+    sources of truth this module's docstring forbids.
+    """
+
+    person = serializers.IntegerField()
+    title = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default="", trim_whitespace=True
+    )
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+    def validate_amount(self, value):
+        """Reject a NEGATIVE dish amount at the HTTP boundary — mirrors ``_PaymentField``.
+
+        Exactly the same hole as the payment one: ``_create_expense_atomic`` persists the child
+        rows BEFORE the engine call (persist-then-validate under ``atomic()``), so a negative
+        amount would trip the model's ``ck_personalitem_amount_nonneg`` DB CHECK during
+        ``PersonalItem.objects.create()`` and surface as an unhandled ``IntegrityError`` -> 500 +
+        stack-trace leak (T-03-01), BEFORE the engine's own ``PERSONAL_ITEM_NOT_POSITIVE`` could
+        run — and the SAME hole exists on the edit path (``edit_expense`` also persists children
+        before re-validating, WR-03). Raising ``DomainValidationError`` with the ENGINE's code
+        keeps the rejection matrix uniform: a client sees ``PERSONAL_ITEM_NOT_POSITIVE`` whether
+        the amount was negative (caught here) or zero (caught by the engine — the DB CHECK is
+        ``>= 0``, so a zero dish INSERTs happily and only the engine rejects it).
+        """
+        if value < 0:
+            raise DomainValidationError(
+                PERSONAL_ITEM_NOT_POSITIVE,
+                "each dish amount must be > 0",
+            )
+        return value
+
+
 # --------------------------------------------------------------------------- #
 # Composite WRITE serializer (create + edit) — the guided flat payload (EXP-01).
 # --------------------------------------------------------------------------- #
@@ -101,8 +148,9 @@ class ExpenseWriteSerializer(serializers.Serializer):
 
     The view supplies the membership-scoped trip via ``context["trip"]`` (mirroring
     ``PersonViewSet.get_serializer_context``); ``validate()`` asserts every ``category`` /
-    ``participations[].person`` / ``payments[].payer`` id belongs to THAT trip (the CR-01
-    same-trip guard) and that alcohol lines are only present when the category supports them.
+    ``participations[].person`` / ``payments[].payer`` / ``personal_items[].person`` id belongs
+    to THAT trip (the CR-01 same-trip guard) and that alcohol lines are only present when the
+    category supports them.
     ``validated_data`` (nested lists of plain dicts + Decimals) is handed straight to the
     ``create_expense`` / ``edit_expense`` service as ``**validated_data``.
     """
@@ -118,6 +166,11 @@ class ExpenseWriteSerializer(serializers.Serializer):
     participations = _ParticipationField(many=True)
     alcohol = _AlcoholLineField(many=True, required=False, default=list)
     payments = _PaymentField(many=True)
+    # Ф2 — optional, so every pre-Ф2 client keeps working unchanged: an omitted key validates to
+    # ``[]``, which the service persists as no rows and the engine sees as the DTO's empty-tuple
+    # default. The composite edit is a FULL replace, so an omitted key on PUT/PATCH means "this
+    # bill has no dishes" — the same semantics ``alcohol`` already has.
+    personal_items = _PersonalItemField(many=True, required=False, default=list)
 
     def validate_total(self, value):
         """Reject a negative total at the HTTP boundary with the engine's stable code.
@@ -143,15 +196,21 @@ class ExpenseWriteSerializer(serializers.Serializer):
     def validate(self, attrs):
         """Non-arithmetic data-quality checks ONLY (the validation split is locked).
 
-        1. SAME-TRIP ids (CR-01 / T-03-12): the ``category`` and every ``person``/``payer``
-           id must belong to the scoped trip — a foreign id is a 400, never a cross-trip
-           create. Mirrors how trips/serializers.py validates ``settled_by`` against the
-           scoped trip.
+        1. SAME-TRIP ids (CR-01 / T-03-12): the ``category`` and every ``person``/``payer``/
+           dish-owner id must belong to the scoped trip — a foreign id is a 400, never a
+           cross-trip create. Mirrors how trips/serializers.py validates ``settled_by`` against
+           the scoped trip.
         2. ALCOHOL COHERENCE (Pitfall 4b): if any ``alcohol`` line is present, the resolved
            category must ``supports_alcohol`` — else a clean 400 (not a silent engine drop).
 
-        Arithmetic (Σpayments==total, alcohol>0 needs a drinker, …) is the ENGINE's job and is
-        deliberately NOT checked here.
+        Arithmetic (Σpayments==total, alcohol>0 needs a drinker, alcohol+personal<=total, …) is
+        the ENGINE's job and is deliberately NOT checked here. In particular there is NO sum over
+        ``personal_items``: ``PERSONAL_EXCEEDS_TOTAL`` is the engine's, and re-deriving it here
+        would be the two-sources-of-truth drift the module docstring forbids.
+
+        Personal items are deliberately NOT gated on ``category.supports_alcohol`` either: a dish
+        is honoured on EVERY category (decision D2), because a silently dropped dish makes money
+        vanish from the split with no exception. The alcohol coherence check in 2 has no analogue.
         """
         trip = self.context["trip"]
 
@@ -182,6 +241,27 @@ class ExpenseWriteSerializer(serializers.Serializer):
         if foreign_payers:
             raise serializers.ValidationError(
                 {"payments": f"payer(s) {foreign_payers} do not belong to this trip."}
+            )
+
+        # Ф2 — the SAME cross-trip guard for a dish owner. Without it a foreign person id reaches
+        # ``PersonalItem.objects.create(person_id=...)`` and persists a cross-trip child row (the
+        # T-03-12 class), and the engine's own ``PERSONAL_ITEM_UNKNOWN_PERSON`` would not catch it
+        # cleanly for the caller — a foreign id is a 400 about the WRONG TRIP, not about a missing
+        # participation row. Note this is the CROSS-TRIP check only: an in-trip person with no
+        # participation row is deliberately left to the engine (``PERSONAL_ITEM_UNKNOWN_PERSON``),
+        # because that is an arithmetic-shape question about THIS expense, not a data-quality one.
+        foreign_dish_owners = [
+            row["person"]
+            for row in attrs.get("personal_items", [])
+            if row["person"] not in valid_person_ids
+        ]
+        if foreign_dish_owners:
+            raise serializers.ValidationError(
+                {
+                    "personal_items": (
+                        f"person(s) {foreign_dish_owners} do not belong to this trip."
+                    )
+                }
             )
 
         # --- 2. Alcohol coherence (Pitfall 4b) — reject cleanly, never silently drop. ---

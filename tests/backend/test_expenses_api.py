@@ -795,3 +795,1385 @@ def test_idempotency_different_key_creates_two(authenticated_client, user):
     authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="key-1")
     authenticated_client.post("/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="key-2")
     assert Expense.objects.filter(trip=trip).count() == 2
+
+
+# --------------------------------------------------------------------------- #
+# Ф2 (phase 2) — personal line items («Отдельные блюда») over the real HTTP surface.
+#
+# A dish is charged WHOLLY to one participant (and thence to that participant's settling payer):
+# ``total = shared food + alcohol + Σ dishes``. The engine owns every rule; these tests prove the
+# HTTP seam carries them — the wire shape, the boundary rejections, the idempotency hash, the
+# backwards compatibility of an omitted key, and the one genuinely NEW behaviour a dish unlocks
+# (an expense that used to net fine can now become an ambiguous multi-payer split).
+#
+# All UNMARKED (sqlite-fast) — correctness assertions, never gated behind @pytest.mark.postgres.
+# --------------------------------------------------------------------------- #
+def _greek_taverna(user):
+    """The flagship fixture: 3 married couples on a Greek island, one spouse settles for the pair.
+
+    Returns ``(trip, category, people)`` where ``people`` is a dict of display name -> Person.
+    Женя / Толя / Тимофей are self-settling payer NODES; Аня / Оля / Юля roll up onto them.
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)  # supports_alcohol=True
+    zhenya = _person(trip, "Женя")
+    tolya = _person(trip, "Толя")
+    timofey = _person(trip, "Тимофей")
+    anya = Person.objects.create(trip=trip, display_name="Аня", settled_by=zhenya)
+    olya = Person.objects.create(trip=trip, display_name="Оля", settled_by=tolya)
+    yulya = Person.objects.create(trip=trip, display_name="Юля", settled_by=timofey)
+    return trip, cat, {
+        "Женя": zhenya,
+        "Толя": tolya,
+        "Тимофей": timofey,
+        "Аня": anya,
+        "Оля": olya,
+        "Юля": yulya,
+    }
+
+
+def _taverna_body(trip, cat, p, *, with_dish=True):
+    """The 186.40 taverna bill. With the dish: 108.00 shared food + 24.40 Юля + 54.00 alcohol."""
+    body = {
+        "trip": trip.id,
+        "category": cat.id,
+        "date": TODAY,
+        "total": "186.40",
+        "participations": [
+            {"person": p["Женя"].id, "ate": True, "drank": True},
+            {"person": p["Аня"].id, "ate": True, "drank": False},
+            {"person": p["Толя"].id, "ate": True, "drank": True},
+            {"person": p["Оля"].id, "ate": True, "drank": False},
+            {"person": p["Тимофей"].id, "ate": True, "drank": False},
+            # Юля did not eat the shared meze — she ordered her own dish instead.
+            {"person": p["Юля"].id, "ate": not with_dish, "drank": False},
+        ],
+        "alcohol": [{"kind": "item", "unit_price": "54.00", "qty": "1"}],
+        "payments": [
+            {"payer": p["Женя"].id, "amount": "100.00"},
+            {"payer": p["Толя"].id, "amount": "86.40"},
+        ],
+    }
+    if with_dish:
+        body["personal_items"] = [
+            {"person": p["Юля"].id, "title": "Отдельно: Юля", "amount": "24.40"}
+        ]
+    return body
+
+
+def _by_person(rows, key="person"):
+    return {row[key]: row["amount"] for row in rows}
+
+
+def test_create_with_personal_item_returns_component_and_rows(authenticated_client, user):
+    """THE flagship case: 108.00/5 + 24.40 + 54.00/2 == 186.40, and Юля's dish lands whole on
+    Тимофей's payer node.
+
+    Everything below is the SERVER's arithmetic read back off the wire as decimal strings — the
+    client never does money math (CLAUDE.md). The three components are independent: the dish is
+    exact (it never passes through the largest-remainder allocator), the alcohol splits over the
+    two drinkers, and only what is left is shared food over the five eaters.
+    """
+    from apps.expenses.models import Expense, PersonalItem
+
+    trip, cat, p = _greek_taverna(user)
+    resp = authenticated_client.post(
+        "/api/expenses/", _taverna_body(trip, cat, p), format="json"
+    )
+    assert resp.status_code == 201, resp.content
+    data = resp.json()
+
+    # --- 1. The three components, as exact decimal STRINGS (CC-38), summing to the bill. ---
+    bd = data["breakdown"]
+    assert bd["food_component"] == "108.00"
+    assert bd["alcohol_component"] == "54.00"
+    assert bd["personal_component"] == "24.40"
+    assert isinstance(bd["personal_component"], str)
+    assert (
+        Decimal(bd["food_component"])
+        + Decimal(bd["alcohol_component"])
+        + Decimal(bd["personal_component"])
+        == Decimal("186.40")
+    )
+
+    # --- 2. Per-individual shares: 108.00/5 = 21.60 each, 54.00/2 = 27.00 each, dish exact. ---
+    per_individual = _by_person(bd["per_individual"])
+    assert per_individual[p["Женя"].id] == "48.60"      # 21.60 food + 27.00 alcohol
+    assert per_individual[p["Толя"].id] == "48.60"      # 21.60 food + 27.00 alcohol
+    assert per_individual[p["Аня"].id] == "21.60"
+    assert per_individual[p["Оля"].id] == "21.60"
+    assert per_individual[p["Тимофей"].id] == "21.60"
+    assert per_individual[p["Юля"].id] == "24.40"       # her dish ONLY — she ate no shared food
+    assert sum(Decimal(v) for v in per_individual.values()) == Decimal("186.40")
+
+    # --- 3. THE flagship assertion: the dish rolls up WHOLE onto Тимофей's payer node. ---
+    charge = _by_person(bd["per_payer_charge"], key="payer")
+    assert charge[p["Тимофей"].id] == "46.00"           # his own 21.60 + Юля's 24.40, undiluted
+    assert charge[p["Женя"].id] == "70.20"              # 48.60 + Аня's 21.60
+    assert charge[p["Толя"].id] == "70.20"              # 48.60 + Оля's 21.60
+    # Юля holds no balance of her own — she settles through Тимофей.
+    assert p["Юля"].id not in charge
+
+    # --- 4. The dish rows are ECHOED from the stored children (never derived from the shares). ---
+    assert data["personal_items"] == [
+        {"person": p["Юля"].id, "title": "Отдельно: Юля", "amount": "24.40"}
+    ]
+    expense = Expense.objects.get(id=data["expense"]["id"])
+    assert PersonalItem.objects.filter(expense=expense).count() == 1
+    stored = PersonalItem.objects.get(expense=expense)
+    assert stored.person_id == p["Юля"].id
+    assert stored.amount == Decimal("24.40")
+    assert stored.trip_id == trip.id  # the denormalized trip FK is populated like every sibling
+
+    # --- 5. And the trip nets: Тимофей owes Женя 29.80 and Толя 16.20 (Σ 46.00). ---
+    edges = {(e["debtor"], e["creditor"]): e["amount"] for e in data["balances"]["edges"]}
+    assert edges[(p["Тимофей"].id, p["Женя"].id)] == "29.80"
+    assert edges[(p["Тимофей"].id, p["Толя"].id)] == "16.20"
+    assert len(edges) == 2
+
+
+def test_create_without_personal_items_is_unchanged(authenticated_client, user):
+    """BACKWARDS COMPATIBILITY: omitting ``personal_items`` yields the pre-Ф2 response plus
+    ``personal_component: "0.00"`` and ``personal_items: []`` — nothing else moves.
+
+    Proved two ways, because "unchanged" is the claim that matters most to every existing client:
+    the key sets are exactly the old ones plus the two new names, and the whole response is
+    BYTE-IDENTICAL to the same bill posted with an explicit empty list (modulo the expense id).
+    """
+    from apps.expenses.models import PersonalItem
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+
+    body = _valid_expense_body(trip, cat, a, [a, b], total="30.00")
+    assert "personal_items" not in body
+    resp = authenticated_client.post("/api/expenses/", body, format="json")
+    assert resp.status_code == 201, resp.content
+    data = resp.json()
+
+    # The two additive fields, always present so no client needs a branch.
+    assert data["breakdown"]["personal_component"] == "0.00"
+    assert data["personal_items"] == []
+    assert not PersonalItem.objects.filter(trip=trip).exists()
+
+    # The pre-Ф2 shape is intact: the same top-level and breakdown keys, plus exactly the two new.
+    assert set(data) == {
+        "expense", "breakdown", "participations", "payments", "alcohol_lines",
+        "receipt", "balances", "personal_items",
+    }
+    assert set(data["breakdown"]) == {
+        "per_individual", "per_payer_charge", "per_payer_balance",
+        "food_component", "alcohol_component", "personal_component",
+    }
+    # The math is the classic even split — a dishless bill is untouched by Ф2.
+    assert data["breakdown"]["food_component"] == "30.00"
+    assert {row["amount"] for row in data["breakdown"]["per_individual"]} == {"15.00"}
+
+    # And an explicit empty list produces the IDENTICAL body (only the new expense id differs).
+    explicit = dict(body, personal_items=[])
+    resp2 = authenticated_client.post("/api/expenses/", explicit, format="json")
+    assert resp2.status_code == 201, resp2.content
+    other = resp2.json()
+    other["expense"]["id"] = data["expense"]["id"]
+    # (balances legitimately move — a SECOND identical bill now exists; compare the stable half.)
+    assert other["expense"] == data["expense"]
+    assert other["breakdown"] == data["breakdown"]
+    assert other["personal_items"] == data["personal_items"] == []
+
+
+def test_migration_0007_is_additive_over_http(authenticated_client, user):
+    """A bill filed with no dishes still RETRIEVES, EDITS and BALANCES exactly as before.
+
+    The HTTP half of B2's ORM-level additivity proof: migration 0007 adds a table and a boolean,
+    and an expense that predates the feature must keep round-tripping through every verb. An
+    absent row set is the DTO's empty-tuple default, so the split is byte-identical.
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+
+    created = _create_expense_via_api(authenticated_client, trip, cat, a, [a, b], total="30.00")
+    eid = created["expense"]["id"]
+
+    # RETRIEVE is unchanged (and carries the additive fields as their zero values).
+    got = authenticated_client.get(f"/api/expenses/{eid}/").json()
+    assert got["breakdown"] == created["breakdown"]
+    assert got["personal_items"] == []
+
+    # EDIT with no personal_items key at all: still a full valid replace, still no dishes.
+    edit_body = dict(_valid_expense_body(trip, cat, a, [a, b], total="40.00"), reason="fix total")
+    edited = authenticated_client.put(f"/api/expenses/{eid}/", edit_body, format="json")
+    assert edited.status_code == 200, edited.content
+    assert edited.json()["breakdown"]["personal_component"] == "0.00"
+    assert edited.json()["breakdown"]["food_component"] == "40.00"
+    assert edited.json()["personal_items"] == []
+
+    # BALANCES are the plain even split: b owes a 20.00.
+    balances = authenticated_client.get(f"/api/trips/{trip.id}/balances/").json()
+    assert balances["edges"] == [{"debtor": b.id, "creditor": a.id, "amount": "20.00"}]
+
+
+def test_personal_item_foreign_person_rejected(authenticated_client, user):
+    """CR-01: a dish owned by a person from ANOTHER trip is a 400 at the serializer boundary.
+
+    The same cross-trip class as ``participations[].person`` / ``payments[].payer`` (T-03-12) —
+    a foreign id must never reach ``PersonalItem.objects.create`` and persist a cross-trip row.
+    """
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user, "Trip A")
+    other = _trip_owned_by(user, "Trip B")
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    foreign = _person(other, "Чужой")
+
+    body = _valid_expense_body(trip, cat, a, [a], total="30.00")
+    body["personal_items"] = [{"person": foreign.id, "amount": "10.00"}]
+    resp = authenticated_client.post("/api/expenses/", body, format="json")
+    assert resp.status_code == 400, resp.content
+    # Keyed to the offending field so the SPA can route the error to the dish section.
+    assert "personal_items" in resp.json()
+    assert not Expense.all_objects.filter(trip=trip).exists()
+
+
+def test_personal_item_negative_amount_rejected_400_not_500(authenticated_client, user):
+    """A NEGATIVE dish amount is a clean 400 ``PERSONAL_ITEM_NOT_POSITIVE`` — never a 500.
+
+    Persist-then-validate means the row would otherwise INSERT before the engine ran and trip
+    ``ck_personalitem_amount_nonneg`` as an unhandled IntegrityError (T-03-01). The serializer's
+    boundary guard closes that window with the ENGINE's own code, so the rejection matrix stays
+    uniform.
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = _valid_expense_body(trip, cat, a, [a], total="30.00")
+    body["personal_items"] = [{"person": a.id, "amount": "-1.00"}]
+    _assert_rejected(authenticated_client, trip, body, "PERSONAL_ITEM_NOT_POSITIVE")
+
+
+def test_personal_item_zero_amount_rejected_by_the_engine(authenticated_client, user):
+    """A ZERO dish is rejected too — by the ENGINE, with the same code.
+
+    The DB CHECK is ``amount >= 0``, so a 0.00 row INSERTs happily; the serializer only guards the
+    ``< 0`` DB-CHECK window. The engine's ``PERSONAL_ITEM_NOT_POSITIVE`` is what catches this, and
+    the client cannot tell the two layers apart — which is the point.
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    body = _valid_expense_body(trip, cat, a, [a], total="30.00")
+    body["personal_items"] = [{"person": a.id, "amount": "0.00"}]
+    _assert_rejected(authenticated_client, trip, body, "PERSONAL_ITEM_NOT_POSITIVE")
+
+
+def test_personal_item_owner_without_participation_rejected(authenticated_client, user):
+    """An IN-TRIP person with no participation row -> 400 ``PERSONAL_ITEM_UNKNOWN_PERSON``.
+
+    The highest-value guard in the whole feature: ``split_expense`` keys its output on the
+    participation rows, so an orphan dish's money would vanish from the result with NO exception
+    and break INV-1 silently. The serializer deliberately does NOT pre-empt this (it is an
+    arithmetic-shape question about this expense, not a cross-trip data-quality one).
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    ghost = _person(trip, "Юля")  # in the trip, but not on this bill
+    body = _valid_expense_body(trip, cat, a, [a], total="30.00")
+    body["personal_items"] = [{"person": ghost.id, "amount": "10.00"}]
+    _assert_rejected(authenticated_client, trip, body, "PERSONAL_ITEM_UNKNOWN_PERSON")
+
+
+def test_personal_plus_alcohol_exceeding_total_rejected(authenticated_client, user):
+    """``alcohol + Σ dishes > total`` -> 400 ``PERSONAL_EXCEEDS_TOTAL`` (the shared food would
+    go negative). The alcohol-only overflow keeps its own historical code — proved below."""
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [
+            {"person": a.id, "ate": True, "drank": True},
+            {"person": b.id, "ate": True, "drank": False},
+        ],
+        "alcohol": [{"kind": "item", "unit_price": "20.00", "qty": "1"}],   # 20.00
+        "personal_items": [{"person": b.id, "amount": "15.00"}],            # + 15.00 > 30.00
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    _assert_rejected(authenticated_client, trip, body, "PERSONAL_EXCEEDS_TOTAL")
+
+
+def test_alcohol_alone_over_total_still_reports_the_alcohol_code(authenticated_client, user):
+    """Guard ordering, pinned at the HTTP layer: when the ALCOHOL alone already exceeds the
+    total, the code is still ``ALCOHOL_EXCEEDS_TOTAL`` even though a dish is present.
+
+    Collapsing the two bounds into one check would report a misleading code for an alcohol-driven
+    overflow — and every pre-Ф2 client that switches on the code would silently mis-route it.
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [
+            {"person": a.id, "ate": True, "drank": True},
+            {"person": b.id, "ate": True, "drank": False},
+        ],
+        "alcohol": [{"kind": "item", "unit_price": "40.00", "qty": "1"}],  # 40.00 > 30.00 alone
+        "personal_items": [{"person": b.id, "amount": "1.00"}],
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    _assert_rejected(authenticated_client, trip, body, "ALCOHOL_EXCEEDS_TOTAL")
+
+
+def test_personal_item_survives_a_non_food_category(authenticated_client, user):
+    """D2: a dish is honoured on a category that does NOT support alcohol — never silently dropped.
+
+    The alcohol path short-circuits on ``is_food``; the personal path must not, because a dropped
+    dish makes money vanish from the split with no exception. The v2 form will not offer dishes on
+    a store bill, but the API must not depend on the client's restraint.
+    """
+    trip = _trip_owned_by(user)
+    store = _food_category(trip, name="Магазин", supports_alcohol=False)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+    body = {
+        "trip": trip.id, "category": store.id, "date": TODAY, "total": "30.00",
+        "participations": [
+            {"person": a.id, "ate": True},
+            {"person": b.id, "ate": False},
+        ],
+        "personal_items": [{"person": b.id, "amount": "12.00"}],
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    resp = authenticated_client.post("/api/expenses/", body, format="json")
+    assert resp.status_code == 201, resp.content
+    bd = resp.json()["breakdown"]
+    assert bd["personal_component"] == "12.00"
+    assert bd["alcohol_component"] == "0.00"
+    assert bd["food_component"] == "18.00"
+    assert _by_person(bd["per_individual"])[b.id] == "12.00"
+
+
+def test_idempotency_key_differing_only_by_dish_is_a_conflict(authenticated_client, user):
+    """PINS the idempotency hash: a same-key resubmit that ONLY corrects a dish is a 409, never a
+    silent replay of the original bill.
+
+    The screen keeps one Idempotency-Key alive across a failed attempt, so "fix the dish and press
+    the button again" is the NORMAL retry path. If dishes were left out of the payload hash, the
+    corrected resubmit would match the stored hash, replay the ORIGINAL expense and report success
+    — the user sees «Расход добавлен» and the wrong number stands. This exact bug has shipped in
+    this codebase once already, for ``title``.
+    """
+    from apps.expenses.models import Expense, PersonalItem
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+
+    body = _valid_expense_body(trip, cat, a, [a, b], total="30.00")
+    body["participations"] = [
+        {"person": a.id, "ate": True, "drank": False},
+        {"person": b.id, "ate": False, "drank": False},
+    ]
+    body["personal_items"] = [{"person": b.id, "amount": "10.00"}]
+    r1 = authenticated_client.post(
+        "/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="dish-key"
+    )
+    assert r1.status_code == 201, r1.content
+
+    # Same key, same everything — EXCEPT the dish price. This is a DIFFERENT request.
+    corrected = dict(body, personal_items=[{"person": b.id, "amount": "12.00"}])
+    r2 = authenticated_client.post(
+        "/api/expenses/", corrected, format="json", HTTP_IDEMPOTENCY_KEY="dish-key"
+    )
+    assert r2.status_code == 409, r2.content
+    assert r2.json()["code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+    assert Expense.all_objects.filter(trip=trip).count() == 1
+    # The ORIGINAL dish is untouched — nothing was silently replayed or overwritten.
+    assert PersonalItem.objects.get(trip=trip).amount == Decimal("10.00")
+
+    # A resubmit with the IDENTICAL dish still replays cleanly (200, no duplicate).
+    r3 = authenticated_client.post(
+        "/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="dish-key"
+    )
+    assert r3.status_code == 200, r3.content
+    assert r3.json()["expense"]["id"] == r1.json()["expense"]["id"]
+    assert Expense.all_objects.filter(trip=trip).count() == 1
+
+
+def test_idempotency_dish_ordering_still_replays(authenticated_client, user):
+    """Two dishes listed in a different ORDER are the SAME logical payload -> replay, not 409."""
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+    c = _person(trip, "Юля")
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+        "participations": [
+            {"person": a.id, "ate": True},
+            {"person": b.id, "ate": False},
+            {"person": c.id, "ate": False},
+        ],
+        "personal_items": [
+            {"person": b.id, "title": "стейк", "amount": "8.00"},
+            {"person": c.id, "title": "салат", "amount": "6.00"},
+        ],
+        "payments": [{"payer": a.id, "amount": "30.00"}],
+    }
+    r1 = authenticated_client.post(
+        "/api/expenses/", body, format="json", HTTP_IDEMPOTENCY_KEY="order-key"
+    )
+    assert r1.status_code == 201, r1.content
+
+    reordered = dict(body, personal_items=list(reversed(body["personal_items"])))
+    r2 = authenticated_client.post(
+        "/api/expenses/", reordered, format="json", HTTP_IDEMPOTENCY_KEY="order-key"
+    )
+    assert r2.status_code == 200, r2.content
+    assert Expense.all_objects.filter(trip=trip).count() == 1
+
+
+def test_dish_can_flip_expense_to_ambiguous_netting(authenticated_client, user):
+    """A REAL behavioural change: a dish concentrated on one person can turn a bill that used to
+    net fine into an ambiguous multi-payer split, which v1 REJECTS.
+
+    Same bill both times — 120.00, two payers (108.00 + 12.00), four people. Without a dish the
+    charge is 30.00 each: one creditor (A) and three debtors, which decomposes uniquely. Add C's
+    90.00 dish and the shared food collapses to 30.00 over the three remaining eaters (10.00
+    each) — now B's 12.00 payment OVERSHOOTS his 10.00 charge, so B joins A as a creditor while C
+    and D are debtors. Two creditors AND two debtors has no unique who-owes-whom decomposition
+    (CC-50), so the engine refuses rather than inventing an edge between non-transacting payers.
+
+    Pinned deliberately: this rejects bills that were previously accepted, and it is much better
+    discovered here than at a taverna table in late August.
+    """
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Толя")
+    c = _person(trip, "Тимофей")
+    d = _person(trip, "Юля")
+
+    def _body(with_dish):
+        body = {
+            "trip": trip.id, "category": cat.id, "date": TODAY, "total": "120.00",
+            "participations": [
+                {"person": a.id, "ate": True},
+                {"person": b.id, "ate": True},
+                {"person": c.id, "ate": not with_dish},
+                {"person": d.id, "ate": True},
+            ],
+            "payments": [
+                {"payer": a.id, "amount": "108.00"},
+                {"payer": b.id, "amount": "12.00"},
+            ],
+        }
+        if with_dish:
+            body["personal_items"] = [{"person": c.id, "amount": "90.00"}]
+        return body
+
+    # WITHOUT the dish: one creditor, three debtors -> accepted, nets uniquely.
+    ok = authenticated_client.post("/api/expenses/", _body(False), format="json")
+    assert ok.status_code == 201, ok.content
+    charge = _by_person(ok.json()["breakdown"]["per_payer_charge"], key="payer")
+    assert set(charge.values()) == {"30.00"}
+    creditors = [
+        row for row in ok.json()["breakdown"]["per_payer_balance"] if Decimal(row["amount"]) > 0
+    ]
+    assert len(creditors) == 1
+
+    # Clean the ledger so the rejection assertion counts only the second attempt.
+    Expense.all_objects.filter(trip=trip).update(status=Expense.Status.DISABLED)
+
+    # WITH the dish: two creditors AND two debtors -> AMBIGUOUS_MULTI_PAYER_NETTING (400).
+    _assert_rejected(
+        authenticated_client, trip, _body(True), "AMBIGUOUS_MULTI_PAYER_NETTING"
+    )
+
+
+def test_edit_can_add_change_and_remove_a_dish(authenticated_client, user):
+    """The composite edit is a FULL replace for dishes too: add one, re-price it, then drop it.
+
+    Dropping is the sharp edge — an omitted ``personal_items`` key on an edit means "this bill has
+    no dishes", so a missed delete in the hard-replace block would leave an ORPHAN dish inflating
+    one person's share on every subsequent edit, forever.
+    """
+    from apps.expenses.models import PersonalItem
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+    b = _person(trip, "Тимофей")
+
+    created = _create_expense_via_api(authenticated_client, trip, cat, a, [a, b], total="30.00")
+    eid = created["expense"]["id"]
+    assert created["breakdown"]["personal_component"] == "0.00"
+
+    def _edit(personal_items, ate_b):
+        body = {
+            "trip": trip.id, "category": cat.id, "date": TODAY, "total": "30.00",
+            "participations": [
+                {"person": a.id, "ate": True},
+                {"person": b.id, "ate": ate_b},
+            ],
+            "payments": [{"payer": a.id, "amount": "30.00"}],
+            "reason": "правка блюда",
+        }
+        if personal_items is not None:
+            body["personal_items"] = personal_items
+        r = authenticated_client.put(f"/api/expenses/{eid}/", body, format="json")
+        assert r.status_code == 200, r.content
+        return r.json()
+
+    # ADD a dish -> exactly one row, the component follows.
+    added = _edit([{"person": b.id, "title": "стейк", "amount": "12.00"}], ate_b=False)
+    assert added["breakdown"]["personal_component"] == "12.00"
+    assert added["breakdown"]["food_component"] == "18.00"
+    assert PersonalItem.objects.filter(expense_id=eid).count() == 1
+
+    # RE-PRICE it -> still exactly one row (replaced, not appended).
+    repriced = _edit([{"person": b.id, "title": "стейк", "amount": "20.00"}], ate_b=False)
+    assert repriced["breakdown"]["personal_component"] == "20.00"
+    assert PersonalItem.objects.filter(expense_id=eid).count() == 1
+    assert PersonalItem.objects.get(expense_id=eid).amount == Decimal("20.00")
+
+    # DROP it by omitting the key entirely -> zero rows, no orphan.
+    dropped = _edit(None, ate_b=True)
+    assert dropped["breakdown"]["personal_component"] == "0.00"
+    assert dropped["personal_items"] == []
+    assert PersonalItem.objects.filter(expense_id=eid).count() == 0
+    assert PersonalItem.all_objects.filter(expense_id=eid).count() == 0
+
+
+def test_dish_money_is_string_on_the_wire(authenticated_client, user):
+    """CC-38 for the new fields: the dish amount and the personal component are decimal STRINGS,
+    never JSON numbers (which JS would float-parse straight out of the money path)."""
+    trip, cat, p = _greek_taverna(user)
+    data = authenticated_client.post(
+        "/api/expenses/", _taverna_body(trip, cat, p), format="json"
+    ).json()
+    assert isinstance(data["breakdown"]["personal_component"], str)
+    for row in data["personal_items"]:
+        assert isinstance(row["amount"], str), row
+        assert not isinstance(row["amount"], (int, float))
+        assert isinstance(row["title"], str), row
+
+
+def test_serializer_personal_items_default_empty_list():
+    """``personal_items`` is optional -> ``[]`` when absent; ``title`` defaults to blank (D1)."""
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    cat = _food_category(trip)
+    a = _person(trip, "Женя")
+
+    base = {
+        "category": cat.id,
+        "date": TODAY,
+        "total": "12.00",
+        "participations": [{"person": a.id, "ate": True}],
+        "payments": [{"payer": a.id, "amount": "12.00"}],
+    }
+    s = ExpenseWriteSerializer(data=base, context={"trip": trip})
+    assert s.is_valid(), s.errors
+    assert s.validated_data["personal_items"] == []
+
+    # An untitled dish validates and carries the blank default (title is display-only — D1).
+    s2 = ExpenseWriteSerializer(
+        data=dict(base, personal_items=[{"person": a.id, "amount": "3.00"}]),
+        context={"trip": trip},
+    )
+    assert s2.is_valid(), s2.errors
+    assert s2.validated_data["personal_items"] == [
+        {"person": a.id, "title": "", "amount": Decimal("3.00")}
+    ]
+
+
+# --------------------------------------------------------------------------- #
+# Ф2 §9 / B4 — the undo path: the system reason + feed visibility (decision D3)
+#
+# The write toast's «Отменить» is a REAL server delete, not a client-side five-second buffer:
+# it DELETEs the expense with the system reason «отменено сразу после записи» and asks for the
+# row to leave the history feed. Two halves are pinned below, and the second matters as much as
+# the first: an ORDINARY delete must be COMPLETELY unaffected — its tombstone keeps rendering in
+# the feed, struck through, with its restore button, because ``ExpenseViewSet.get_queryset``
+# deliberately uses ``all_objects`` for ``list`` exactly so it can.
+#
+# There is NO reason enum here and none was added: ``AuditLogEntry.reason`` has always been free
+# text, so the "system reason" is a client-supplied constant string. These tests therefore pin
+# that string round-tripping VERBATIM (Cyrillic included) into the append-only log — not a code.
+#
+# The trace exists and NOTHING reads it: there is no audit read API at all (no serializer, no
+# viewset, no URL). Deliberately out of scope for phase 2 — the tests assert the row at the ORM
+# level because that is the only place it is observable.
+# --------------------------------------------------------------------------- #
+#: What the toast sends as the free-text delete reason (F8 owns the client-side constant).
+UNDO_REASON = "отменено сразу после записи"
+
+
+def _feed_ids(client, trip=None):
+    """The expense ids the HISTORY FEED renders — i.e. what the ``list`` action returns."""
+    url = "/api/expenses/" if trip is None else f"/api/expenses/?trip={trip.id}"
+    resp = client.get(url)
+    assert resp.status_code == 200, resp.content
+    return [row["id"] for row in resp.json()["results"]]
+
+
+def _feed_rows(client, trip):
+    """The feed keyed by expense id (for asserting the rendered ``status`` flag)."""
+    resp = client.get(f"/api/expenses/?trip={trip.id}")
+    assert resp.status_code == 200, resp.content
+    return {row["id"]: row for row in resp.json()["results"]}
+
+
+def test_undo_hides_expense_from_feed_but_keeps_audit_trace(authenticated_client, user):
+    """«Отменить» -> the row leaves the feed, while the trace and the money stay correct.
+
+    Five claims, tested together because they are one behaviour:
+      1. ``DELETE {reason, hide_from_feed: true}`` is a 204 and flips BOTH ``status`` and the flag;
+      2. the expense is GONE from the history feed — with and without the ``?trip=`` narrowing —
+         while the untouched bill next to it is still there;
+      3. the append-only disable audit EXISTS, with the actor and the VERBATIM system reason
+         («след остаётся в истории правок»);
+      4. that audit row is shaped exactly like any other soft-delete's — the hide is written
+         AFTER ``disable()`` on purpose and is deliberately not re-audited;
+      5. balances stop counting the bill (a disabled expense contributes 0, as it always has).
+    """
+    from apps.audit.models import AuditLogEntry
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+    timofey = _person(trip, "Тимофей")
+
+    kept = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya, timofey], total="30.00"
+    )["expense"]["id"]
+    undone = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya, timofey], total="18.40"
+    )["expense"]["id"]
+
+    # Both bills count BEFORE the undo: Тимофей owes half of each (15.00 + 9.20).
+    before_edges = authenticated_client.get(f"/api/trips/{trip.id}/balances/").json()["edges"]
+    assert before_edges == [
+        {"debtor": timofey.id, "creditor": zhenya.id, "amount": "24.20"}
+    ]
+
+    resp = authenticated_client.delete(
+        f"/api/expenses/{undone}/",
+        {"reason": UNDO_REASON, "hide_from_feed": True},
+        format="json",
+    )
+    assert resp.status_code == 204, resp.content
+
+    # 1. Both the soft-delete AND the hide landed (one transaction).
+    row = Expense.all_objects.get(id=undone)
+    assert row.status == "disabled"
+    assert row.hidden_from_feed is True
+
+    # 2. Gone from the feed — narrowed by trip and unnarrowed alike. The other bill is untouched.
+    assert undone not in _feed_ids(authenticated_client, trip)
+    assert undone not in _feed_ids(authenticated_client)
+    assert kept in _feed_ids(authenticated_client, trip)
+    # And gone from the detail read too, exactly as any soft-deleted expense already was.
+    assert authenticated_client.get(f"/api/expenses/{undone}/").status_code == 404
+
+    # 3. The trace: ONE append-only disable row, the acting user, the system reason VERBATIM.
+    entries = list(
+        AuditLogEntry.objects.filter(
+            action="disable", target_type="expenses.expense", target_id=undone
+        )
+    )
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.actor_id == user.id
+    assert entry.reason == UNDO_REASON  # the Cyrillic string survives the round trip untranslated
+
+    # 4. The audit row is INDISTINGUISHABLE in shape from an ordinary delete's: the snapshots
+    #    bracket the status flip, and ``hidden_from_feed`` is False in BOTH because the flag is
+    #    written after ``disable()`` and is presentation-only (it moves no money, so it is not an
+    #    accountable event of its own — the disable already carries the actor and the reason).
+    assert entry.before["status"] == "active"
+    assert entry.after["status"] == "disabled"
+    assert entry.before["hidden_from_feed"] is False
+    assert entry.after["hidden_from_feed"] is False
+
+    # 5. The money: only the 30.00 bill is left, so the edge halves to 15.00.
+    after_edges = authenticated_client.get(f"/api/trips/{trip.id}/balances/").json()["edges"]
+    assert after_edges == [{"debtor": timofey.id, "creditor": zhenya.id, "amount": "15.00"}]
+
+
+def test_ordinary_delete_still_appears_struck_through(authenticated_client, user):
+    """A plain DELETE is COMPLETELY unchanged by D3 — the regression guard on the existing feed.
+
+    ``get_queryset`` uses ``all_objects`` on ``list`` SO THAT the history feed can render a
+    soft-deleted row struck through with a restore button. Hiding the toast-undo must not take
+    that away. Both no-flag shapes are exercised side by side — the key omitted entirely, and an
+    explicit ``false`` — because a client may legitimately send either.
+    """
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+
+    omitted = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="10.00"
+    )["expense"]["id"]
+    explicit_false = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="20.00"
+    )["expense"]["id"]
+
+    assert (
+        authenticated_client.delete(
+            f"/api/expenses/{omitted}/", {"reason": "дубль"}, format="json"
+        ).status_code
+        == 204
+    )
+    assert (
+        authenticated_client.delete(
+            f"/api/expenses/{explicit_false}/",
+            {"reason": "дубль", "hide_from_feed": False},
+            format="json",
+        ).status_code
+        == 204
+    )
+
+    rows = _feed_rows(authenticated_client, trip)
+    for eid in (omitted, explicit_false):
+        # STILL IN THE FEED, flagged disabled — this is what HistoryRow strikes through.
+        assert eid in rows, "an ordinary soft-delete must keep appearing in the history feed"
+        assert rows[eid]["status"] == "disabled"
+        assert Expense.all_objects.get(id=eid).hidden_from_feed is False
+        # The wire shape did NOT grow a field: the flag is server-side only. Every row the feed
+        # renders has it False by construction (hidden rows are filtered out), so emitting it
+        # would be a constant.
+        assert "hidden_from_feed" not in rows[eid]
+
+    # ...and the restore button behind those rows still works.
+    restore = authenticated_client.post(
+        f"/api/expenses/{omitted}/restore/", {"reason": "вернули"}, format="json"
+    )
+    assert restore.status_code == 200, restore.content
+    assert Expense.objects.get(id=omitted).status == "active"
+    assert _feed_rows(authenticated_client, trip)[omitted]["status"] == "active"
+
+
+def test_restoring_an_undone_expense_returns_it_to_the_feed(authenticated_client, user):
+    """A restore UN-HIDES — otherwise an undone-then-restored bill is a ghost on the ledger.
+
+    ``restore`` resolves through ``all_objects`` and is NOT filtered by the feed exclusion, so a
+    hidden row is still reachable by id (that is the whole reason the exclusion is scoped to the
+    ``list`` action). Restoring it clears ``hidden_from_feed`` IN THE SAME SAVE as the status
+    flip, so the enable audit's before/after record the un-hide exactly. Without this the
+    expense would be ACTIVE — moving real money in every balance — and invisible in the feed,
+    with no UI able to bring it back.
+    """
+    from apps.audit.models import AuditLogEntry
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+    timofey = _person(trip, "Тимофей")
+
+    eid = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya, timofey], total="30.00"
+    )["expense"]["id"]
+    authenticated_client.delete(
+        f"/api/expenses/{eid}/",
+        {"reason": UNDO_REASON, "hide_from_feed": True},
+        format="json",
+    )
+    assert eid not in _feed_ids(authenticated_client, trip)
+
+    restore = authenticated_client.post(
+        f"/api/expenses/{eid}/restore/", {"reason": "передумали"}, format="json"
+    )
+    assert restore.status_code == 200, restore.content
+
+    row = Expense.objects.get(id=eid)
+    assert row.status == "active"
+    assert row.hidden_from_feed is False
+    assert _feed_rows(authenticated_client, trip)[eid]["status"] == "active"
+    # The money is back too.
+    assert authenticated_client.get(f"/api/trips/{trip.id}/balances/").json()["edges"] == [
+        {"debtor": timofey.id, "creditor": zhenya.id, "amount": "15.00"}
+    ]
+
+    enable = AuditLogEntry.objects.get(
+        action="enable", target_type="expenses.expense", target_id=eid
+    )
+    # The un-hide IS audited — unlike the hide, it rides in the same save as the status flip, so
+    # recording it costs nothing and the snapshots would otherwise be wrong.
+    assert enable.before["status"] == "disabled"
+    assert enable.before["hidden_from_feed"] is True
+    assert enable.after["status"] == "active"
+    assert enable.after["hidden_from_feed"] is False
+
+
+def test_re_deleting_an_undone_expense_is_still_a_409(authenticated_client, user):
+    """A hidden row must still RESOLVE on ``destroy`` — 409 ALREADY_DISABLED, never a 404.
+
+    ``destroy`` shares ``all_objects`` with ``list`` and ``restore``; the feed exclusion is
+    scoped to ``list`` alone precisely so this stays true. A 404 here would wrongly tell a member
+    that their own expense does not exist (the CC-71 guard).
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+
+    eid = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="30.00"
+    )["expense"]["id"]
+    authenticated_client.delete(
+        f"/api/expenses/{eid}/",
+        {"reason": UNDO_REASON, "hide_from_feed": True},
+        format="json",
+    )
+
+    again = authenticated_client.delete(
+        f"/api/expenses/{eid}/", {"reason": "ещё раз"}, format="json"
+    )
+    assert again.status_code == 409, again.content
+    assert again.json()["code"] == "ALREADY_DISABLED"
+
+
+def test_undo_with_a_blank_reason_hides_nothing(authenticated_client, user):
+    """No reason -> 400 REASON_REQUIRED, and NOTHING happened: still active, still in the feed.
+
+    The hide is written after ``disable()``, inside the same ``transaction.atomic`` — so the
+    accountability guard still fires FIRST and the whole call rolls back. A reasonless "undo"
+    cannot quietly hide a live expense from the group.
+    """
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+
+    eid = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="30.00"
+    )["expense"]["id"]
+
+    resp = authenticated_client.delete(
+        f"/api/expenses/{eid}/", {"hide_from_feed": True}, format="json"
+    )
+    assert resp.status_code == 400, resp.content
+    assert resp.json()["code"] == "REASON_REQUIRED"
+
+    row = Expense.objects.get(id=eid)
+    assert row.status == "active"
+    assert row.hidden_from_feed is False
+    assert eid in _feed_ids(authenticated_client, trip)
+
+
+def test_garbage_hide_from_feed_does_not_fail_the_delete(authenticated_client, user):
+    """An unparseable flag means "do not hide" — never a 400 that leaves the bill ACTIVE.
+
+    ``hide_from_feed`` is presentation, not money. The failure mode of a mis-parse must be a
+    tombstone that is still visible (self-correcting, one tap from being deleted properly), not
+    an aborted delete.
+    """
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+
+    eid = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="30.00"
+    )["expense"]["id"]
+
+    resp = authenticated_client.delete(
+        f"/api/expenses/{eid}/",
+        {"reason": UNDO_REASON, "hide_from_feed": "конечно"},
+        format="json",
+    )
+    assert resp.status_code == 204, resp.content
+    assert Expense.all_objects.get(id=eid).status == "disabled"
+    assert Expense.all_objects.get(id=eid).hidden_from_feed is False
+    assert eid in _feed_ids(authenticated_client, trip)
+
+
+def test_wants_feed_hidden_coerces_totally():
+    """``_wants_feed_hidden`` is TOTAL: every input maps to a bool, nothing raises.
+
+    Real booleans (what the JSON SPA sends) pass through; the strings a form-encoded or
+    query-string client sends are recognised case-insensitively and trimmed. Everything else —
+    absent, null, a bare number, a word — is False. A bare JSON ``1`` is deliberately NOT a
+    boolean here: the one client that sends this field sends ``true``.
+    """
+    from apps.expenses.views import _wants_feed_hidden
+
+    assert _wants_feed_hidden(True) is True
+    assert _wants_feed_hidden("true") is True
+    assert _wants_feed_hidden("True") is True
+    assert _wants_feed_hidden("  TRUE  ") is True
+    assert _wants_feed_hidden("1") is True
+
+    assert _wants_feed_hidden(False) is False
+    assert _wants_feed_hidden(None) is False
+    assert _wants_feed_hidden("") is False
+    assert _wants_feed_hidden("false") is False
+    assert _wants_feed_hidden("0") is False
+    assert _wants_feed_hidden("да") is False
+    assert _wants_feed_hidden(1) is False
+    assert _wants_feed_hidden({"hide": True}) is False
+
+
+# --------------------------------------------------------------------------- #
+# Ф2 review — WHO may hide, and for HOW LONG (the D3 authorisation matrix)
+#
+# D3 authorised exactly ONE thing: a record the AUTHOR un-did seconds after writing it. The
+# wire flag alone cannot express that — ``destroy`` is guarded only by IsAuthenticated +
+# IsTripMember, so ANY member can send ``hide_from_feed`` about ANY expense in the trip. The
+# rule is therefore re-established in ``disable_expense`` and pinned here across all four
+# quadrants of (author?) x (inside the window?).
+#
+# What is at stake is TAMPER-EVIDENCE, not tidiness: ``apps.audit`` has no serializers, views
+# or urls, so the append-only log is unreadable by every client. The struck-through tombstone
+# in the feed IS how "soft-delete only, with actor + reason" is observable by the group. An
+# unrestricted hide would let one member erase another's bill from every surface that exists.
+# --------------------------------------------------------------------------- #
+def _backdate(expense_id, minutes):
+    """Push an expense's ``created_at`` ``minutes`` into the past.
+
+    ``created_at`` is ``auto_now_add``, so a plain ``.save()`` would overwrite it — a queryset
+    ``.update()`` is the only way to model an expense written a while ago without sleeping.
+    """
+    from apps.expenses.models import Expense
+    from django.utils import timezone
+
+    Expense.all_objects.filter(id=expense_id).update(
+        created_at=timezone.now() - datetime.timedelta(minutes=minutes)
+    )
+
+
+def _member_of(trip):
+    """A second USER who is a member of ``trip`` — a legitimate actor, just not the author."""
+    from apps.trips.models import Membership
+
+    other = UserFactory()
+    Membership.objects.create(user=other, trip=trip, role="member")
+    return other
+
+
+def _undo(client, expense_id, reason=None):
+    """Send the toast's «Отменить» DELETE (reason + ``hide_from_feed: true``)."""
+    return client.delete(
+        f"/api/expenses/{expense_id}/",
+        {"reason": UNDO_REASON if reason is None else reason, "hide_from_feed": True},
+        format="json",
+    )
+
+
+def _one_disable_audit(expense_id):
+    """The single append-only disable row for ``expense_id`` (asserts there is exactly one)."""
+    from apps.audit.models import AuditLogEntry
+
+    entries = list(
+        AuditLogEntry.objects.filter(
+            action="disable", target_type="expenses.expense", target_id=expense_id
+        )
+    )
+    assert len(entries) == 1, entries
+    return entries[0]
+
+
+def test_author_inside_the_window_may_hide_their_own_undo(authenticated_client, user):
+    """QUADRANT 1 (the ONLY authorised one): my own record, seconds old -> it leaves the feed."""
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+
+    eid = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="30.00"
+    )["expense"]["id"]
+
+    assert _undo(authenticated_client, eid).status_code == 204
+    assert Expense.all_objects.get(id=eid).hidden_from_feed is True
+    assert eid not in _feed_ids(authenticated_client, trip)
+
+
+def test_author_outside_the_window_gets_a_visible_tombstone(authenticated_client, user):
+    """QUADRANT 2: my own record, but written long ago -> an ORDINARY soft-delete, still 204.
+
+    Past ``UNDO_HIDE_WINDOW`` this is no longer an undo — it is a deletion of history the group
+    has plausibly already read, and it must leave the struck-through row with its restore button.
+    Crucially the DELETE still SUCCEEDS: refusing it with a 400 would leave the expense ACTIVE on
+    the ledger because the client asked for a presentation nicety it was not entitled to.
+    """
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+
+    eid = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="30.00"
+    )["expense"]["id"]
+    _backdate(eid, minutes=10)
+
+    resp = _undo(authenticated_client, eid, reason="передумал через неделю")
+    assert resp.status_code == 204, resp.content
+
+    row = Expense.all_objects.get(id=eid)
+    assert row.status == "disabled"
+    assert row.hidden_from_feed is False, "an expired undo must NOT erase the row from the feed"
+    rows = _feed_rows(authenticated_client, trip)
+    assert eid in rows and rows[eid]["status"] == "disabled"
+
+    # ...and the tombstone is still restorable, which is the whole point of leaving it visible.
+    restore = authenticated_client.post(
+        f"/api/expenses/{eid}/restore/", {"reason": "вернули"}, format="json"
+    )
+    assert restore.status_code == 200, restore.content
+
+
+def test_another_member_cannot_hide_a_fresh_expense_they_did_not_write(
+    authenticated_client, user
+):
+    """QUADRANT 3 — THE SECURITY CASE: a member undoing SOMEBODY ELSE'S seconds-old bill.
+
+    Timing is not authorisation. Without the author check, the fastest member in the trip could
+    erase any expense written near them, and — because there is no audit read API — nobody could
+    ever demonstrate it had existed. The delete still lands, visibly, with their name on it.
+    """
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+    other = _member_of(trip)
+
+    eid = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="30.00"
+    )["expense"]["id"]
+
+    authenticated_client.force_authenticate(user=other)  # a legitimate member, NOT the author.
+    resp = _undo(authenticated_client, eid, reason="кажется, дубль")
+    assert resp.status_code == 204, resp.content
+
+    row = Expense.all_objects.get(id=eid)
+    assert row.status == "disabled"
+    assert row.hidden_from_feed is False, "one member must not erase another's expense"
+
+    # Visible to the deleter AND to the author — the tombstone is the group's evidence.
+    assert _feed_rows(authenticated_client, trip)[eid]["status"] == "disabled"
+    authenticated_client.force_authenticate(user=user)
+    assert _feed_rows(authenticated_client, trip)[eid]["status"] == "disabled"
+
+
+def test_another_member_cannot_hide_an_old_expense_either(authenticated_client, user):
+    """QUADRANT 4: neither the author nor inside the window -> plainly an ordinary delete."""
+    from apps.expenses.models import Expense
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+    other = _member_of(trip)
+
+    eid = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="30.00"
+    )["expense"]["id"]
+    _backdate(eid, minutes=10)
+
+    authenticated_client.force_authenticate(user=other)
+    assert _undo(authenticated_client, eid, reason="убрали старое").status_code == 204
+
+    row = Expense.all_objects.get(id=eid)
+    assert row.status == "disabled"
+    assert row.hidden_from_feed is False
+    assert eid in _feed_ids(authenticated_client, trip)
+
+
+def test_the_undo_window_boundary_is_the_named_constant_not_a_magic_number(
+    authenticated_client, user
+):
+    """The window is ``services.UNDO_HIDE_WINDOW`` — asserted at both sides of ITS edge.
+
+    Pinning the boundary against the constant (rather than a literal) means retuning the window
+    is a one-line change that cannot silently drift out of sync with its tests. Both probes sit
+    a second either side of the same edge, so this fails if the comparison ever flips to ``>=``
+    on the wrong side or the constant is ignored entirely.
+    """
+    from apps.expenses.models import Expense
+    from apps.expenses.services import UNDO_HIDE_WINDOW
+
+    assert UNDO_HIDE_WINDOW > datetime.timedelta(seconds=5), (
+        "the window must be tolerant of a slow network and a retry, not just the toast's 5s"
+    )
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+    edge_minutes = UNDO_HIDE_WINDOW.total_seconds() / 60
+
+    just_inside = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="10.00"
+    )["expense"]["id"]
+    _backdate(just_inside, minutes=edge_minutes - (1 / 60))
+    assert _undo(authenticated_client, just_inside).status_code == 204
+    assert Expense.all_objects.get(id=just_inside).hidden_from_feed is True
+
+    just_outside = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="20.00"
+    )["expense"]["id"]
+    _backdate(just_outside, minutes=edge_minutes + (1 / 60))
+    assert _undo(authenticated_client, just_outside).status_code == 204
+    assert Expense.all_objects.get(id=just_outside).hidden_from_feed is False
+
+
+def test_the_disable_audit_row_is_identical_in_every_quadrant(authenticated_client, user):
+    """The append-only trace does not depend on whether the hide was authorised.
+
+    Whatever the feed does, the accountable event is the same event: ONE ``action="disable"``
+    row, the acting user, the verbatim reason, snapshots bracketing the status flip, and
+    ``hidden_from_feed`` False on BOTH sides (the flag is written after ``disable()`` and is
+    presentation-only). Downgrading an unauthorised hide must not perturb any of that — the
+    audit log is the one surface where all four quadrants are indistinguishable.
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+    other = _member_of(trip)
+
+    def _fresh(total):
+        return _create_expense_via_api(
+            authenticated_client, trip, cat, zhenya, [zhenya], total=total
+        )["expense"]["id"]
+
+    # (author?, inside window?) -> expense id, acting user, reason.
+    authorised = _fresh("10.00")
+    expired = _fresh("20.00")
+    _backdate(expired, minutes=10)
+    foreign_fresh = _fresh("30.00")
+    foreign_old = _fresh("40.00")
+    _backdate(foreign_old, minutes=10)
+
+    quadrants = [
+        (authorised, user, UNDO_REASON),
+        (expired, user, "поздняя отмена"),
+        (foreign_fresh, other, "чужая свежая"),
+        (foreign_old, other, "чужая старая"),
+    ]
+    for eid, actor, reason in quadrants:
+        authenticated_client.force_authenticate(user=actor)
+        assert _undo(authenticated_client, eid, reason=reason).status_code == 204
+
+    for eid, actor, reason in quadrants:
+        entry = _one_disable_audit(eid)
+        assert entry.actor_id == actor.id, eid
+        assert entry.reason == reason, eid  # the Cyrillic reason survives verbatim
+        assert entry.before["status"] == "active", eid
+        assert entry.after["status"] == "disabled", eid
+        assert entry.before["hidden_from_feed"] is False, eid
+        assert entry.after["hidden_from_feed"] is False, eid
+
+
+# --------------------------------------------------------------------------- #
+# Ф2 review — ``?include_hidden=1``: the undo must be reversible FROM THE APP
+#
+# ``restore_expense`` clears the flag correctly, but before this param nothing could REACH a
+# hidden row: ``list`` excluded it, ``retrieve`` 404s (it is disabled), and there is no audit
+# read API. Once the 5-second toast unmounted, the only way back was Django admin — i.e.
+# «Отменить» was a one-tap permanently destructive action on a 5-second timer, on a phone, for
+# a bill that may have taken a minute to enter. The param re-admits ONLY the requesting user's
+# OWN hidden rows, so the group feed is untouched.
+# --------------------------------------------------------------------------- #
+def test_the_author_can_see_their_hidden_row_with_include_hidden(authenticated_client, user):
+    """The author gets the row back WITH the param and not without it — same request otherwise."""
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+
+    kept = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="30.00"
+    )["expense"]["id"]
+    undone = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="18.40"
+    )["expense"]["id"]
+    assert _undo(authenticated_client, undone).status_code == 204
+
+    assert undone not in _feed_ids(authenticated_client, trip)
+
+    resp = authenticated_client.get(f"/api/expenses/?trip={trip.id}&include_hidden=1")
+    assert resp.status_code == 200, resp.content
+    rows = {row["id"]: row for row in resp.json()["results"]}
+    assert undone in rows, "the author must be able to reach their own undone bill"
+    assert rows[undone]["status"] == "disabled"  # so a client can offer «Восстановить»
+    assert kept in rows, "the param is ADDITIVE — the ordinary feed is still there"
+
+    # And the row it re-admits is genuinely restorable from there.
+    restore = authenticated_client.post(
+        f"/api/expenses/{undone}/restore/", {"reason": "всё-таки было"}, format="json"
+    )
+    assert restore.status_code == 200, restore.content
+    assert undone in _feed_ids(authenticated_client, trip)
+
+
+def test_include_hidden_never_exposes_another_members_hidden_row(authenticated_client, user):
+    """The escape hatch is scoped to the REQUESTER's own rows — it is not a group-wide unhide.
+
+    Otherwise it would hand back exactly the visibility the author check just took away: any
+    member could read every undone bill in the trip by appending a query param.
+    """
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+    other = _member_of(trip)
+
+    mine = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="30.00"
+    )["expense"]["id"]
+    assert _undo(authenticated_client, mine).status_code == 204
+
+    authenticated_client.force_authenticate(user=other)
+    plain = _feed_ids(authenticated_client, trip)
+    with_param = [
+        row["id"]
+        for row in authenticated_client.get(
+            f"/api/expenses/?trip={trip.id}&include_hidden=1"
+        ).json()["results"]
+    ]
+    assert mine not in plain
+    assert mine not in with_param, "include_hidden must not unhide somebody else's undo"
+    assert with_param == plain, "the group feed is byte-identical with or without the param"
+
+
+def test_include_hidden_is_off_by_default_and_totally_coerced(authenticated_client, user):
+    """Absent/garbage/false ``include_hidden`` is exactly today's feed — never a 400, never a leak.
+
+    Same total coercion as the DELETE flag: a query param is always a string, and an
+    unrecognised one must degrade to the safe default rather than fail the history screen.
+    """
+    from apps.expenses.views import _wants_hidden_included
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+
+    undone = _create_expense_via_api(
+        authenticated_client, trip, cat, zhenya, [zhenya], total="30.00"
+    )["expense"]["id"]
+    assert _undo(authenticated_client, undone).status_code == 204
+
+    for qs in ("", "&include_hidden=0", "&include_hidden=false", "&include_hidden=конечно"):
+        resp = authenticated_client.get(f"/api/expenses/?trip={trip.id}{qs}")
+        assert resp.status_code == 200, (qs, resp.content)
+        assert undone not in [row["id"] for row in resp.json()["results"]], qs
+
+    assert _wants_hidden_included("1") is True
+    assert _wants_hidden_included("true") is True
+    assert _wants_hidden_included("TRUE") is True
+    assert _wants_hidden_included(None) is False
+    assert _wants_hidden_included("0") is False
+    assert _wants_hidden_included("да") is False
+
+
+# --------------------------------------------------------------------------- #
+# Ф2 review — the EDIT-side rollback twin (the create side was already pinned)
+# --------------------------------------------------------------------------- #
+def test_engine_rejected_edit_rolls_back_the_dish_hard_replace(authenticated_client, user):
+    """An edit the ENGINE rejects must leave ALL FOUR original child relations intact.
+
+    ``edit_expense`` DELETES every payment, participation, alcohol line and dish before it
+    re-validates through the engine (persist-then-validate). Its ``@transaction.atomic`` is
+    therefore the only thing standing between an invalid edit and the irrecoverable destruction
+    of the original split — and unlike the create side, nothing pinned it.
+
+    The trigger has to be an ENGINE rejection specifically: the existing edit-rollback test uses
+    a negative payment, which the SERIALIZER catches before the service is even called, so the
+    hard-replace never runs and the atomic block is never exercised.
+    ``PERSONAL_ITEM_UNKNOWN_PERSON`` is deliberately left to the engine (it is an
+    arithmetic-shape question), so it is the one that reaches step 4 with the children
+    already deleted.
+    """
+    from apps.expenses.models import AlcoholLine, Participation, Payment, PersonalItem
+
+    trip = _trip_owned_by(user)
+    cat = _food_category(trip)
+    zhenya = _person(trip, "Женя")
+    timofey = _person(trip, "Тимофей")
+    yulia = _person(trip, "Юля")
+    ghost = _person(trip, "Призрак")  # in the trip, never on this bill
+
+    # A bill carrying ALL FOUR child relations: 2 payments, 3 participations, 1 alcohol line,
+    # 1 dish. 100.00 = 20.00 alcohol + 30.00 dish + 50.00 shared food.
+    body = {
+        "trip": trip.id, "category": cat.id, "date": TODAY, "total": "100.00",
+        "participations": [
+            {"person": zhenya.id, "ate": True, "drank": True},
+            {"person": timofey.id, "ate": True, "drank": True},
+            {"person": yulia.id, "ate": True, "drank": False},
+        ],
+        "alcohol": [{"kind": "item", "unit_price": "20.00", "qty": "1"}],
+        "personal_items": [{"person": yulia.id, "title": "Отдельно: Юля", "amount": "30.00"}],
+        "payments": [
+            {"payer": zhenya.id, "amount": "70.00"},
+            {"payer": timofey.id, "amount": "30.00"},
+        ],
+    }
+    resp = authenticated_client.post("/api/expenses/", body, format="json")
+    assert resp.status_code == 201, resp.content
+    eid = resp.json()["expense"]["id"]
+
+    def _children():
+        return (
+            sorted(Payment.objects.filter(expense_id=eid).values_list("payer_id", "amount")),
+            sorted(
+                Participation.objects.filter(expense_id=eid).values_list(
+                    "person_id", "ate", "drank"
+                )
+            ),
+            sorted(
+                AlcoholLine.objects.filter(expense_id=eid).values_list(
+                    "kind", "unit_price", "qty"
+                )
+            ),
+            sorted(
+                PersonalItem.objects.filter(expense_id=eid).values_list(
+                    "person_id", "title", "amount"
+                )
+            ),
+        )
+
+    original = _children()
+    assert [len(rel) for rel in original] == [2, 3, 1, 1], original
+
+    # The SAME payload, except the dish is now owned by somebody with no participation row.
+    bad = dict(body)
+    bad["personal_items"] = [{"person": ghost.id, "amount": "30.00"}]
+    bad["reason"] = "переписали блюдо"
+    patch = authenticated_client.patch(f"/api/expenses/{eid}/", bad, format="json")
+    assert patch.status_code == 400, patch.content
+    assert patch.json()["code"] == "PERSONAL_ITEM_UNKNOWN_PERSON", patch.content
+
+    # THE CLAIM: the hard-replace rolled back whole. Not "an expense still exists" — every
+    # original child row, with its original values, in all four relations.
+    assert _children() == original, "an engine-rejected edit destroyed the original split"
+
+    # Soft-delete is set membership, so a "rolled back" delete must not leave tombstones either:
+    # the deleted-and-recreated rows would otherwise reappear as disabled ghosts.
+    assert PersonalItem.all_objects.filter(expense_id=eid).count() == 1
+    assert Payment.all_objects.filter(expense_id=eid).count() == 2
+
+    # And the bill still computes: the rejection left no half-written state behind it.
+    detail = authenticated_client.get(f"/api/expenses/{eid}/")
+    assert detail.status_code == 200, detail.content
+    assert detail.json()["expense"]["total"] == "100.00"

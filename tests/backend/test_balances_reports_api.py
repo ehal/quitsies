@@ -15,6 +15,7 @@ postgres-marked file). Covers:
 """
 
 import datetime
+from decimal import Decimal
 
 import pytest
 
@@ -186,3 +187,177 @@ def test_overlay_snapshot_pure_round_trip():
     assert overlay.resolve(b_dep.id) == b.id
     assert overlay.resolve(b.id) == b.id
     assert overlay.resolve(99999) == 99999  # an unknown person self-settles (PayerOverlay default)
+
+
+# --------------------------------------------------------------------------- #
+# Ф2 (phase 2) — personal line items through the trip-level balances + reports fold.
+#
+# ``compute_trip_balances`` is hand-rolled (it splices settlements in POST-engine) and therefore
+# bypasses ``compute_balances``' own INV-4/INV-5 guards — it replicates them with an explicit
+# raise. Dishes are the first new money layer to reach that fold since it was written, so these
+# tests prove the conservation still holds ACROSS a multi-expense ledger with a settlement in it,
+# not just inside one expense. UNMARKED (sqlite-fast) — correctness assertions.
+# --------------------------------------------------------------------------- #
+def _dish_trip(owner):
+    """A 4-person trip where Юля settles through Тимофей, plus a food category."""
+    trip = create_trip(name="Greek Island", created_by=owner)
+    food = Category.objects.create(trip=trip, name="Food", supports_alcohol=True)
+    zhenya = Person.objects.create(trip=trip, display_name="Женя")
+    tolya = Person.objects.create(trip=trip, display_name="Толя")
+    timofey = Person.objects.create(trip=trip, display_name="Тимофей")
+    yulya = Person.objects.create(trip=trip, display_name="Юля", settled_by=timofey)
+    return trip, food, {"Женя": zhenya, "Толя": tolya, "Тимофей": timofey, "Юля": yulya}
+
+
+def test_balances_recompute_with_dishes_sums_to_zero(api_client):
+    """INV-4 across the whole ledger: with dishes AND a settlement folded in, the per-payer
+    balances still sum to exactly zero and each pair carries at most one edge (INV-5).
+
+    The fold raises an ``AssertionError`` (an explicit raise — ``python -O`` strips ``assert``)
+    if either invariant breaks, so a silent conservation bug would surface as a 500 here rather
+    than as a wrong number on the trip.
+    """
+    owner = UserFactory()
+    trip, food, p = _dish_trip(owner)
+    api_client.force_authenticate(user=owner)
+
+    # Bill 1 — 60.00: Юля's own 20.00 dish + 40.00 shared food over the other three (13.34/13.33/
+    # 13.33 — an indivisible remainder, so the dish coexists with a real largest-remainder cent).
+    b1 = api_client.post(
+        "/api/expenses/",
+        {
+            "trip": trip.id, "category": food.id, "date": TODAY, "total": "60.00",
+            "participations": [
+                {"person": p["Женя"].id, "ate": True},
+                {"person": p["Толя"].id, "ate": True},
+                {"person": p["Тимофей"].id, "ate": True},
+                {"person": p["Юля"].id, "ate": False},
+            ],
+            "personal_items": [{"person": p["Юля"].id, "title": "рыба", "amount": "20.00"}],
+            "payments": [{"payer": p["Женя"].id, "amount": "60.00"}],
+        },
+        format="json",
+    )
+    assert b1.status_code == 201, b1.content
+
+    # Bill 2 — 30.00, no dishes at all, split over everyone (the mixed-ledger case).
+    b2 = api_client.post(
+        "/api/expenses/",
+        {
+            "trip": trip.id, "category": food.id, "date": TODAY, "total": "30.00",
+            "participations": [
+                {"person": q.id, "ate": True} for q in p.values()
+            ],
+            "payments": [{"payer": p["Толя"].id, "amount": "30.00"}],
+        },
+        format="json",
+    )
+    assert b2.status_code == 201, b2.content
+
+    # A real transfer on top — settlements fold in POST-engine, so they exercise the hand-rolled
+    # half of the conservation check.
+    s = api_client.post(
+        "/api/settlements/",
+        {
+            "trip": trip.id,
+            "from_payer": p["Тимофей"].id,
+            "to_payer": p["Женя"].id,
+            "amount": "10.00",
+            "date": TODAY,
+        },
+        format="json",
+    )
+    assert s.status_code == 201, s.content
+
+    balances = api_client.get(f"/api/trips/{trip.id}/balances/")
+    assert balances.status_code == 200, balances.content
+    data = balances.json()
+
+    # INV-4: the whole ledger conserves money to the cent.
+    assert sum(Decimal(row["balance"]) for row in data["per_payer"]) == Decimal("0.00")
+    # INV-5: at most one edge per unordered pair, every amount strictly positive.
+    pairs = [frozenset((e["debtor"], e["creditor"])) for e in data["edges"]]
+    assert len(pairs) == len(set(pairs))
+    assert all(Decimal(e["amount"]) > 0 for e in data["edges"])
+    # Юля holds no balance of her own — her dish sits on Тимофей's node.
+    assert p["Юля"].id not in {row["payer"] for row in data["per_payer"]}
+    # And that node really carries the dish: 20.00 (dish) + 13.33..13.34 (bill 2) is what he owes,
+    # net of the 10.00 he already transferred — the point is only that it is a real, signed number.
+    by_payer = {row["payer"]: Decimal(row["balance"]) for row in data["per_payer"]}
+    assert by_payer[p["Тимофей"].id] < 0
+
+
+def test_soft_deleting_a_dish_bill_reopens_the_pair(api_client):
+    """CC-25/CC-67 with dishes: soft-deleting the bill that carried the dish removes its whole
+    contribution — the dish does not linger on the owner's payer node."""
+    from apps.expenses.models import Expense
+
+    owner = UserFactory()
+    trip, food, p = _dish_trip(owner)
+    api_client.force_authenticate(user=owner)
+
+    created = api_client.post(
+        "/api/expenses/",
+        {
+            "trip": trip.id, "category": food.id, "date": TODAY, "total": "40.00",
+            "participations": [
+                {"person": p["Женя"].id, "ate": True},
+                {"person": p["Юля"].id, "ate": False},
+            ],
+            "personal_items": [{"person": p["Юля"].id, "amount": "16.00"}],
+            "payments": [{"payer": p["Женя"].id, "amount": "40.00"}],
+        },
+        format="json",
+    ).json()
+    eid = created["expense"]["id"]
+
+    # Тимофей (Юля's payer node) owes Женя exactly the dish.
+    before = api_client.get(f"/api/trips/{trip.id}/balances/").json()
+    assert before["edges"] == [
+        {"debtor": p["Тимофей"].id, "creditor": p["Женя"].id, "amount": "16.00"}
+    ]
+
+    assert api_client.delete(
+        f"/api/expenses/{eid}/", {"reason": "не тот чек"}, format="json"
+    ).status_code == 204
+    after = api_client.get(f"/api/trips/{trip.id}/balances/").json()
+    assert after["edges"] == []
+    assert after["per_payer"] == []
+    # The row (and its dish) still exist — soft-delete only, never a hard delete.
+    assert Expense.all_objects.get(id=eid).personal_items.count() == 1
+
+
+def test_reports_by_payer_carries_the_dish_charge(api_client):
+    """RPT-02 with dishes: the rolled-up CHARGE per payer includes the dish, whole, on the
+    owner's settling payer — and ``by_category`` still sums the stored totals unchanged."""
+    owner = UserFactory()
+    trip, food, p = _dish_trip(owner)
+    api_client.force_authenticate(user=owner)
+
+    resp = api_client.post(
+        "/api/expenses/",
+        {
+            "trip": trip.id, "category": food.id, "date": TODAY, "total": "60.00",
+            "participations": [
+                {"person": p["Женя"].id, "ate": True},
+                {"person": p["Толя"].id, "ate": True},
+                {"person": p["Юля"].id, "ate": False},
+            ],
+            "personal_items": [{"person": p["Юля"].id, "amount": "24.00"}],
+            "payments": [{"payer": p["Женя"].id, "amount": "60.00"}],
+        },
+        format="json",
+    )
+    assert resp.status_code == 201, resp.content
+
+    report = api_client.get(f"/api/trips/{trip.id}/reports/").json()
+    bypayer = _by_payer(report)
+    # 60.00 − 24.00 dish = 36.00 shared food over Женя + Толя = 18.00 each.
+    assert bypayer[p["Женя"].id] == "18.00"
+    assert bypayer[p["Толя"].id] == "18.00"
+    # Юля's dish rolls up WHOLE onto Тимофей, who ate nothing on this bill.
+    assert bypayer[p["Тимофей"].id] == "24.00"
+    assert p["Юля"].id not in bypayer
+    assert sum(Decimal(v) for v in bypayer.values()) == Decimal("60.00")
+    # by_category is untouched by the dish — it sums the STORED total, not the split.
+    assert _by_category(report)[food.id]["total"] == "60.00"

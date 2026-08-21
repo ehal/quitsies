@@ -28,9 +28,10 @@ The IDOR spine is copied VERBATIM from the Phase-2 trips viewset:
   * ``get_object`` is NOT overridden without ``check_object_permissions`` (DRF #5232).
 """
 
+from django.db.models import Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import serializers
 from rest_framework import status as http_status
 from rest_framework import viewsets
@@ -108,6 +109,49 @@ def _conflict_or_reraise(exc):
     raise exc
 
 
+def _wants_feed_hidden(raw):
+    """Coerce the DELETE body's OPTIONAL ``hide_from_feed`` to a bool — totally, never raising.
+
+    Sent only by the write toast's «Отменить» (Ф2 §9, decision D3). A JSON client sends a real
+    ``true``/``false``; a form-encoded one sends the string. Anything else — absent, null,
+    garbage — means "do not hide", which is the SAFE default: the failure mode of a mis-parse is
+    then a struck-through tombstone that should have vanished (visible, self-correcting, one tap
+    from being deleted properly) rather than a 400 that aborts the undo and leaves the expense
+    ACTIVE on the ledger. This flag is presentation, not money — it never gets to fail a delete.
+    """
+    if isinstance(raw, bool):
+        return raw
+    return isinstance(raw, str) and raw.strip().lower() in {"true", "1"}
+
+
+def _wants_hidden_included(raw):
+    """Coerce the LIST query param ``?include_hidden=`` to a bool — same TOTAL coercion.
+
+    Deliberately the same parser as ``_wants_feed_hidden``: both are presentation flags whose
+    mis-parse must degrade to the SAFE default (``False`` = today's feed) rather than raise.
+    Query params always arrive as strings, so ``?include_hidden=1`` / ``=true`` are the real
+    inputs; the bool branch just keeps the function total for a direct call.
+    """
+    return _wants_feed_hidden(raw)
+
+
+@extend_schema_view(
+    list=extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="include_hidden",
+                type=bool,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description=(
+                    "Also return expenses the REQUESTING USER hid via a toast undo "
+                    "(DELETE with hide_from_feed). Never exposes another member's hidden "
+                    "rows — the group feed is identical with or without it. Defaults to false."
+                ),
+            )
+        ]
+    )
+)
 class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     """CRUD + composite create + cursor history + breakdown detail + disable/restore.
 
@@ -151,6 +195,9 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     #: it must resolve one (else ``get_object`` 404s before ``restore_expense`` can run). ``destroy``
     #: must resolve a disabled expense too, so a RE-disable returns the CC-71 409 conflict rather
     #: than a 404 (a 404 would wrongly hide an existing-but-disabled expense from its own member).
+    #: ``list`` additionally EXCLUDES ``hidden_from_feed=True`` (decision D3) — see
+    #: ``get_queryset``. That filter is scoped to ``list`` ALONE, so ``restore``/``destroy``
+    #: keep resolving an undone row by id.
     _ALL_OBJECTS_ACTIONS = frozenset({"list", "restore", "destroy"})
 
     def get_queryset(self):
@@ -165,6 +212,29 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         """
         base = Expense.all_objects if self.action in self._ALL_OBJECTS_ACTIONS else Expense.objects
         qs = base.filter(trip__memberships__user=self.request.user).distinct()
+        if self.action == "list":
+            # D3: a record undone straight from the write toast leaves the feed entirely. THE
+            # LIST ACTION ONLY — ``restore``/``destroy`` must still RESOLVE such a row by id
+            # (else a restore would 404, and a re-delete would 404 instead of the CC-71 409),
+            # and an ORDINARY soft-delete leaves the flag False so its tombstone keeps
+            # rendering struck-through with its restore button. The column is NOT NULL with a
+            # False default, so excluding True is exactly filtering on False; no join, no
+            # extra query, no N+1. The audit trace is untouched by any of this — it is
+            # simply not readable by any client (there is no audit read API at all).
+            #
+            # ...WHICH IS EXACTLY WHY ``?include_hidden=1`` EXISTS. ``restore_expense`` clears
+            # the flag correctly, but with the row gone from ``list``, 404ing on ``retrieve``
+            # (disabled) and unreadable in the audit log, nothing could REACH it once the
+            # 5-second toast unmounted — «Отменить» would be a one-tap permanently destructive
+            # action on a phone. The escape hatch is scoped as narrowly as the hide itself: it
+            # re-admits ONLY rows the requesting user created, so the GROUP feed is byte-identical
+            # with or without the param and one member can never use it to read another's undone
+            # bills. Default stays exclusion; no UI consumes this yet (Ф2 ships no screen for it)
+            # — it exists so the data is recoverable rather than orphaned.
+            hidden = Q(hidden_from_feed=True)
+            if _wants_hidden_included(self.request.query_params.get("include_hidden")):
+                hidden &= ~Q(created_by=self.request.user)
+            qs = qs.exclude(hidden)
         # ADDITIVE ?trip= narrowing (mirrors CategoryViewSet): a user in ≥2 trips sees only the
         # requested trip's expenses. The membership scope above stays the IDOR guard; the manager
         # switch is untouched. A non-integer ?trip= is a clean 400 (parse_optional_trip_filter),
@@ -279,11 +349,30 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         409 (a conflict, not a bad request). A blank reason raises ``REASON_REQUIRED`` -> 400 via
         the global handler (every non-conflict ``DomainValidationError`` is re-raised, NOT
         swallowed, so the 400 handler still sees it).
+
+        The body carries the free-text ``reason`` (unchanged — there is NO reason enum; the
+        toast's «отменено сразу после записи» is just a client-supplied constant string) and,
+        OPTIONALLY, ``hide_from_feed: true`` (decision D3), which additionally drops the row
+        out of the history feed. Omitted/false = today's behaviour exactly: the tombstone
+        stays in the feed, struck through, restorable.
+
+        THE FLAG IS A REQUEST, NOT A COMMAND. This action is guarded only by
+        ``IsAuthenticated + IsTripMember``, so any member can send it about any expense in the
+        trip; ``disable_expense`` re-establishes the narrow thing D3 actually authorised (the
+        AUTHOR's own record, inside ``UNDO_HIDE_WINDOW``) and silently DOWNGRADES anything else
+        to an ordinary visible soft-delete. The view stays thin on purpose: the rule is a ledger
+        rule (it decides what the group can still see), so it lives with the write, not with the
+        parsing — and both other callers of the service inherit it for free.
         """
         expense = self.get_object()
         reason = request.data.get("reason", "")
         try:
-            disable_expense(expense=expense, actor=request.user, reason=reason)
+            disable_expense(
+                expense=expense,
+                actor=request.user,
+                reason=reason,
+                hide_from_feed=_wants_feed_hidden(request.data.get("hide_from_feed")),
+            )
         except DomainValidationError as exc:
             return _conflict_or_reraise(exc)
         return Response(status=http_status.HTTP_204_NO_CONTENT)
@@ -319,7 +408,13 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         ``ExpenseWriteSerializer`` carries ``category`` as an INT id (already validated same-trip
         by the serializer); the service expects a ``Category`` instance (it assigns
         ``Expense.objects.create(category=...)``). Resolve it from the scoped trip's categories.
-        ``participations`` / ``alcohol`` / ``payments`` are plain dict lists the service iterates.
+        ``participations`` / ``alcohol`` / ``payments`` / ``personal_items`` are plain dict lists
+        the service iterates.
+
+        NOTE: this adapter ENUMERATES the service kwargs rather than splatting
+        ``dict(validated_data)``, so a new serializer field does NOT reach the service on its own.
+        ``personal_items`` (Ф2) therefore needs the explicit line below — without it the field
+        validates, the client sees a 201, and the dishes are silently dropped on the floor.
         """
         data = dict(validated_data)
         # The serializer validated the category is in the trip, but it is re-resolved here via the
@@ -338,6 +433,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             "participations": data["participations"],
             "alcohol": data.get("alcohol", []),
             "payments": data["payments"],
+            "personal_items": data.get("personal_items", []),
         }
 
 

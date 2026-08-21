@@ -33,6 +33,7 @@ from apps.expenses.models import (
     IdempotencyKey,
     Participation,
     Payment,
+    PersonalItem,
 )
 from apps.trips.models import Category, Person
 from apps.trips.services import create_trip
@@ -601,3 +602,418 @@ def test_detail_carries_components_rows_and_receipt():
         services.detach_receipt(receipt=receipt, actor=owner, reason="wrong photo")
         detached = services._serialize_expense_result(expense)
         assert detached["receipt"] is None
+
+
+# --------------------------------------------------------------------------- #
+# Ф2 (phase 2) — personal line items at the SERVICE layer.
+#
+# These pin the four edits in ``services.py`` where a miss is silent rather than loud: the
+# ORM->DTO mapping (a dropped dish makes money vanish), the edit hard-replace (an orphan dish
+# inflates one person's share forever), the audit child snapshot (a dish-only edit destroys the
+# prior split with no recoverable trace — the EXP-2 regression through a new door), and the
+# idempotency payload hash (a corrected resubmit replays the ORIGINAL bill and reports success).
+# All UNMARKED (sqlite-fast) — correctness assertions (CLAUDE.md rule).
+# --------------------------------------------------------------------------- #
+def _dish(person, amount, title=""):
+    return {"person": person.id, "title": title, "amount": Decimal(amount)}
+
+
+def _greek_couples():
+    """3 married couples, one spouse settling for the pair — the project's first economic subject.
+
+    Returns ``(owner, trip, category, people)`` where ``people`` maps display name -> Person.
+    Женя / Толя / Тимофей are self-settling payer NODES; Аня / Оля / Юля roll up onto them.
+    """
+    owner = UserFactory()
+    trip = create_trip(name="Greek Island", created_by=owner)
+    category = Category.objects.create(trip=trip, name="Food", supports_alcohol=True)
+    zhenya = Person.objects.create(trip=trip, display_name="Женя")
+    tolya = Person.objects.create(trip=trip, display_name="Толя")
+    timofey = Person.objects.create(trip=trip, display_name="Тимофей")
+    people = {
+        "Женя": zhenya,
+        "Толя": tolya,
+        "Тимофей": timofey,
+        "Аня": Person.objects.create(trip=trip, display_name="Аня", settled_by=zhenya),
+        "Оля": Person.objects.create(trip=trip, display_name="Оля", settled_by=tolya),
+        "Юля": Person.objects.create(trip=trip, display_name="Юля", settled_by=timofey),
+    }
+    return owner, trip, category, people
+
+
+def test_dish_charges_owners_payer_node():
+    """THE flagship couples case: Юля's own €24.40 dish lands ENTIRELY on Тимофей's payer node.
+
+    108.00 shared food over the five eaters (21.60 each) + 54.00 alcohol over the two drinkers
+    (27.00 each) + Юля's exact 24.40 == 186.40. Roll-up is plain integer addition onto the
+    settling payer, so the dish arrives WHOLE — never re-rounded, never diluted across the couple.
+    """
+    owner, trip, category, p = _greek_couples()
+
+    result, created = services.create_expense(
+        trip=trip,
+        actor=owner,
+        category=category,
+        date="2026-08-21",
+        total=Decimal("186.40"),
+        participations=[
+            _participation(p["Женя"], ate=True, drank=True),
+            _participation(p["Аня"], ate=True),
+            _participation(p["Толя"], ate=True, drank=True),
+            _participation(p["Оля"], ate=True),
+            _participation(p["Тимофей"], ate=True),
+            _participation(p["Юля"], ate=False),  # she ate none of the shared meze
+        ],
+        alcohol=[{"kind": "item", "unit_price": Decimal("54.00"), "qty": Decimal("1")}],
+        personal_items=[_dish(p["Юля"], "24.40", "Отдельно: Юля")],
+        payments=[_payment(p["Женя"], "100.00"), _payment(p["Толя"], "86.40")],
+    )
+    assert created is True
+
+    breakdown = result["breakdown"]
+    assert breakdown["food_component"] == "108.00"
+    assert breakdown["alcohol_component"] == "54.00"
+    assert breakdown["personal_component"] == "24.40"
+
+    individual = {row["person"]: row["amount"] for row in breakdown["per_individual"]}
+    assert individual[p["Юля"].id] == "24.40"          # the dish, and nothing else
+    assert individual[p["Тимофей"].id] == "21.60"      # his own share of the shared food
+    assert sum(Decimal(v) for v in individual.values()) == Decimal("186.40")
+
+    charge = {row["payer"]: row["amount"] for row in breakdown["per_payer_charge"]}
+    # 21.60 (Тимофей's food) + 24.40 (Юля's dish, WHOLE) — the flagship assertion.
+    assert charge[p["Тимофей"].id] == "46.00"
+    assert p["Юля"].id not in charge  # a dependent holds no balance of her own
+    assert sum(Decimal(v) for v in charge.values()) == Decimal("186.40")
+
+    # And the trip nets: Тимофей owes Женя 29.80 and Толя 16.20.
+    edges = {(e["debtor"], e["creditor"]): e["amount"] for e in result["balances"]["edges"]}
+    assert edges == {
+        (p["Тимофей"].id, p["Женя"].id): "29.80",
+        (p["Тимофей"].id, p["Толя"].id): "16.20",
+    }
+
+
+def test_build_expense_input_carries_dishes_but_never_their_titles():
+    """D1 at the bridge: the DTO the engine receives has ``person_id`` + ``amount_minor`` only.
+
+    A label must not be able to perturb a split (or an ``ExpenseInput`` hash), so ``title`` stops
+    at the ORM row and the serializer. This is the mapping edit that, if missed, silently drops
+    every dish: the rows persist, the response looks plausible, and the money quietly vanishes.
+    """
+    owner, trip, category, p = _greek_couples()
+    services.create_expense(
+        trip=trip,
+        actor=owner,
+        category=category,
+        date="2026-08-21",
+        total=Decimal("30.00"),
+        participations=[_participation(p["Женя"]), _participation(p["Юля"], ate=False)],
+        alcohol=[],
+        personal_items=[_dish(p["Юля"], "12.00", "стейк")],
+        payments=[_payment(p["Женя"], "30.00")],
+    )
+    expense = Expense.objects.get(trip=trip)
+    dto = services._build_expense_input(expense, services._exponent_for(trip))
+
+    assert len(dto.personal_items) == 1
+    item = dto.personal_items[0]
+    assert item.person_id == p["Юля"].id
+    assert item.amount_minor == 1200  # integer MINOR units at the boundary — never float
+    assert not hasattr(item, "title")
+    # The DTO stays hashable/frozen with dishes on board.
+    assert hash(dto) == hash(services._build_expense_input(expense, 2))
+
+
+def test_personal_item_rejection_rolls_back_entire_write():
+    """A rejected dish persists NOTHING: the expense, its children and the dish all roll back.
+
+    Persist-then-validate under ``atomic()`` — the dish rows are written BEFORE the engine call,
+    so the rollback is what makes the pattern safe.
+    """
+    owner, trip, category, p = _greek_couples()
+    with pytest.raises(DomainValidationError) as exc_info:
+        services.create_expense(
+            trip=trip,
+            actor=owner,
+            category=category,
+            date="2026-08-21",
+            total=Decimal("30.00"),
+            participations=[_participation(p["Женя"])],
+            alcohol=[],
+            # Юля has no participation row on this bill -> her dish's money would VANISH from
+            # split_expense's output (it is keyed on participation rows) with no exception.
+            personal_items=[_dish(p["Юля"], "12.00")],
+            payments=[_payment(p["Женя"], "30.00")],
+        )
+    assert exc_info.value.code == "PERSONAL_ITEM_UNKNOWN_PERSON"
+    assert not Expense.all_objects.filter(trip=trip).exists()
+    assert not PersonalItem.all_objects.filter(trip=trip).exists()
+    assert not Participation.objects.filter(trip=trip).exists()
+    assert not Payment.objects.filter(trip=trip).exists()
+    assert not AuditLogEntry.objects.filter(trip=trip, action="create").exists()
+
+
+def test_edit_replaces_personal_items():
+    """PINS the hard-replace: the OLD dish rows are gone and the NEW ones are present.
+
+    Missing the delete leaves an orphan dish on every edit — silently inflating one person's share
+    forever. Missing the recreate silently drops the dishes the client just sent.
+    """
+    owner, trip, category, p = _greek_couples()
+    services.create_expense(
+        trip=trip,
+        actor=owner,
+        category=category,
+        date="2026-08-21",
+        total=Decimal("40.00"),
+        participations=[
+            _participation(p["Женя"]),
+            _participation(p["Тимофей"]),
+            _participation(p["Юля"], ate=False),
+        ],
+        alcohol=[],
+        personal_items=[_dish(p["Юля"], "10.00", "салат")],
+        payments=[_payment(p["Женя"], "40.00")],
+    )
+    expense = Expense.objects.get(trip=trip)
+    original_ids = set(PersonalItem.objects.filter(expense=expense).values_list("id", flat=True))
+    assert len(original_ids) == 1
+
+    result = services.edit_expense(
+        expense=expense,
+        actor=owner,
+        reason="Юля взяла другое блюдо, и Тимофей тоже",
+        category=category,
+        date="2026-08-21",
+        total=Decimal("40.00"),
+        participations=[
+            _participation(p["Женя"]),
+            _participation(p["Тимофей"], ate=False),
+            _participation(p["Юля"], ate=False),
+        ],
+        alcohol=[],
+        personal_items=[_dish(p["Юля"], "14.00", "рыба"), _dish(p["Тимофей"], "6.00", "суп")],
+        payments=[_payment(p["Женя"], "40.00")],
+    )
+
+    rows = PersonalItem.objects.filter(expense=expense)
+    assert rows.count() == 2  # replaced wholesale, not appended
+    assert not set(rows.values_list("id", flat=True)) & original_ids  # the old row is GONE
+    # No tombstoned orphan either — the children are hard-replaced like every sibling.
+    assert PersonalItem.all_objects.filter(expense=expense).count() == 2
+    assert {(r.person_id, r.amount, r.title) for r in rows} == {
+        (p["Юля"].id, Decimal("14.00"), "рыба"),
+        (p["Тимофей"].id, Decimal("6.00"), "суп"),
+    }
+    assert result["breakdown"]["personal_component"] == "20.00"
+    assert result["breakdown"]["food_component"] == "20.00"  # 40.00 − 20.00, over Женя alone
+
+    # And an edit back to NO dishes leaves nothing behind.
+    services.edit_expense(
+        expense=expense,
+        actor=owner,
+        reason="все ели общее",
+        category=category,
+        date="2026-08-21",
+        total=Decimal("40.00"),
+        participations=[
+            _participation(p["Женя"]),
+            _participation(p["Тимофей"]),
+            _participation(p["Юля"]),
+        ],
+        alcohol=[],
+        payments=[_payment(p["Женя"], "40.00")],
+    )
+    assert PersonalItem.all_objects.filter(expense=expense).count() == 0
+
+
+def test_edit_audit_before_after_carries_personal_items():
+    """PINS ``_serialize_children``: a DISH-ONLY edit must leave a recoverable before/after trace.
+
+    A dish is the one child that can move a lot of money while ``total``, ``participations``,
+    ``payments`` and ``alcohol`` all stay byte-identical. Without the dish rows in the audit
+    snapshot, this edit writes an IDENTICAL before/after and destroys the prior split with no way
+    to reconstruct it (EXP-2) — the exact regression ``_serialize_children`` exists to prevent.
+    """
+    owner, trip, category, p = _greek_couples()
+    services.create_expense(
+        trip=trip,
+        actor=owner,
+        category=category,
+        date="2026-08-21",
+        total=Decimal("40.00"),
+        participations=[_participation(p["Женя"]), _participation(p["Юля"], ate=False)],
+        alcohol=[],
+        personal_items=[_dish(p["Юля"], "10.00", "салат")],
+        payments=[_payment(p["Женя"], "40.00")],
+    )
+    expense = Expense.objects.get(trip=trip)
+
+    services.edit_expense(
+        expense=expense,
+        actor=owner,
+        reason="блюдо стоило дороже",
+        category=category,
+        date="2026-08-21",
+        total=Decimal("40.00"),          # unchanged
+        participations=[_participation(p["Женя"]), _participation(p["Юля"], ate=False)],
+        alcohol=[],                      # unchanged
+        personal_items=[_dish(p["Юля"], "18.00", "салат")],  # the ONLY difference
+        payments=[_payment(p["Женя"], "40.00")],             # unchanged
+    )
+
+    entry = AuditLogEntry.objects.get(
+        target_type="expenses.expense", target_id=expense.id, action="edit"
+    )
+    before_children = entry.before["_children"]
+    after_children = entry.after["_children"]
+
+    # Every OTHER child list is identical — the dish list is the only thing that moved.
+    assert before_children["payments"] == after_children["payments"]
+    assert before_children["participations"] == after_children["participations"]
+    assert before_children["alcohol_lines"] == after_children["alcohol_lines"]
+    assert before_children["personal_items"] != after_children["personal_items"]
+
+    # The prior split is fully reconstructable from the append-only log.
+    assert before_children["personal_items"] == [
+        {"person_id": p["Юля"].id, "title": "салат", "amount": "10.00"}
+    ]
+    assert after_children["personal_items"] == [
+        {"person_id": p["Юля"].id, "title": "салат", "amount": "18.00"}
+    ]
+    # Money in the audit is an exact decimal STRING (CC-38), jsonb-safe on both backends.
+    assert isinstance(after_children["personal_items"][0]["amount"], str)
+    # Without the dish rows the two snapshots would be indistinguishable — prove they would.
+    assert entry.before != entry.after
+
+
+def test_idempotency_payload_hash_includes_personal_items():
+    """PINS the payload hash (the sharpest silent bug in the feature).
+
+    A same-key resubmit that only corrects a dish MUST hash differently — otherwise it matches the
+    stored hash, replays the ORIGINAL expense, and the app cheerfully reports success while the
+    wrong number stands. The hash is still ORDER-insensitive, so a mere reorder still replays.
+    """
+    owner, trip, category, p = _greek_couples()
+    common = dict(
+        category=category,
+        date="2026-08-21",
+        total=Decimal("40.00"),
+        participations=[_participation(p["Женя"]), _participation(p["Юля"], ate=False)],
+        alcohol=[],
+        payments=[_payment(p["Женя"], "40.00")],
+    )
+
+    no_dish = services._idempotency_payload_hash(**common)
+    with_dish = services._idempotency_payload_hash(
+        **common, personal_items=[_dish(p["Юля"], "10.00", "салат")]
+    )
+    repriced = services._idempotency_payload_hash(
+        **common, personal_items=[_dish(p["Юля"], "12.00", "салат")]
+    )
+    reowned = services._idempotency_payload_hash(
+        **common, personal_items=[_dish(p["Женя"], "10.00", "салат")]
+    )
+    retitled = services._idempotency_payload_hash(
+        **common, personal_items=[_dish(p["Юля"], "10.00", "рыба")]
+    )
+
+    # Every logically-different payload hashes differently.
+    assert len({no_dish, with_dish, repriced, reowned, retitled}) == 5
+
+    # An omitted key and an explicit empty list are the SAME logical payload (back-compat).
+    assert services._idempotency_payload_hash(**common, personal_items=[]) == no_dish
+
+    # Row ORDER is still irrelevant — a reorder replays, never 409s.
+    two_a = services._idempotency_payload_hash(
+        **common,
+        personal_items=[_dish(p["Юля"], "10.00", "салат"), _dish(p["Женя"], "5.00", "суп")],
+    )
+    two_b = services._idempotency_payload_hash(
+        **common,
+        personal_items=[_dish(p["Женя"], "5.00", "суп"), _dish(p["Юля"], "10.00", "салат")],
+    )
+    assert two_a == two_b
+
+
+def test_dishes_survive_the_idempotent_replay_unchanged():
+    """A same-key/same-payload resubmit replays the SAME expense with its dishes intact — one
+    expense, one dish row, an identical ``expense`` + ``breakdown`` half of the body."""
+    owner, trip, category, p = _greek_couples()
+    kwargs = dict(
+        actor=owner,
+        category=category,
+        date="2026-08-21",
+        total=Decimal("40.00"),
+        participations=[_participation(p["Женя"]), _participation(p["Юля"], ate=False)],
+        alcohol=[],
+        personal_items=[_dish(p["Юля"], "10.00", "салат")],
+        payments=[_payment(p["Женя"], "40.00")],
+    )
+    first, first_created = services.create_expense(trip=trip, idempotency_key="k", **kwargs)
+    second, second_created = services.create_expense(trip=trip, idempotency_key="k", **kwargs)
+
+    assert first_created is True and second_created is False
+    assert Expense.objects.filter(trip=trip).count() == 1
+    assert PersonalItem.objects.filter(trip=trip).count() == 1
+    assert first["expense"] == second["expense"]
+    assert first["breakdown"] == second["breakdown"]
+    assert first["personal_items"] == second["personal_items"]
+
+
+def test_balances_fold_prefetches_dishes_instead_of_n_plus_one():
+    """PINS the prefetch: the balances fold costs a CONSTANT number of queries no matter how many
+    dish-bearing expenses the ledger holds.
+
+    ``_build_expense_input`` now iterates ``expense.personal_items`` for EVERY active expense, so
+    without ``personal_items`` in ``prefetch_related`` the single hottest read path in the app
+    (every balances GET, and the tail of every create/edit/retrieve response) grows one extra
+    query per bill. A count comparison rather than a fixed number, so the assertion survives any
+    unrelated query-plan change elsewhere.
+    """
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    owner, trip, category, p = _greek_couples()
+
+    def _add_bill():
+        services.create_expense(
+            trip=trip,
+            actor=owner,
+            category=category,
+            date="2026-08-21",
+            total=Decimal("40.00"),
+            participations=[_participation(p["Женя"]), _participation(p["Юля"], ate=False)],
+            alcohol=[],
+            personal_items=[_dish(p["Юля"], "10.00", "салат")],
+            payments=[_payment(p["Женя"], "40.00")],
+        )
+
+    def _count():
+        with CaptureQueriesContext(connection) as ctx:
+            services.compute_trip_balances(trip)
+        return len(ctx)
+
+    _add_bill()
+    one_bill = _count()
+    _add_bill()
+    _add_bill()
+    three_bills = _count()
+
+    assert Expense.objects.filter(trip=trip).count() == 3
+    assert PersonalItem.objects.filter(trip=trip).count() == 3
+    assert three_bills == one_bill, (
+        f"balances fold went from {one_bill} to {three_bills} queries for 3 bills instead of 1 — "
+        "personal_items is missing from prefetch_related"
+    )
+
+    # The same guarantee for the reports fold, which shares the mapper.
+    def _reports_count():
+        with CaptureQueriesContext(connection) as ctx:
+            services.compute_trip_reports(trip)
+        return len(ctx)
+
+    reports_three = _reports_count()
+    _add_bill()
+    assert _reports_count() == reports_three

@@ -4,8 +4,8 @@ Thin DRF views -> fat service (here) -> pure engine. This module:
 
 * maps ORM rows (:class:`Expense` + children) into the engine's frozen DTOs
   (``ExpenseInput`` / ``ParticipationInput`` / ``AlcoholLineInput`` / ``PaymentInput`` /
-  ``PayerOverlay``) at the integer-minor-unit boundary (``to_minor``/``from_minor`` — NEVER
-  ``float``; CLAUDE.md THE CRITICAL SECTION);
+  ``PersonalItemInput`` / ``PayerOverlay``) at the integer-minor-unit boundary
+  (``to_minor``/``from_minor`` — NEVER ``float``; CLAUDE.md THE CRITICAL SECTION);
 * owns every atomic multi-row write (``create_expense`` / ``edit_expense`` /
   ``disable_expense`` / ``restore_expense``) wrapped in ``transaction.atomic()`` so the ledger
   is never half-written, calling the Phase-2 audit primitives (``write_audit`` / ``disable``)
@@ -27,10 +27,12 @@ everywhere else under ``apps.expenses.*``.
 import hashlib
 import io
 import json
+from datetime import timedelta
 from decimal import Decimal
 
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from PIL import Image, UnidentifiedImageError
 
 from apps.audit.services import disable, serialize_snapshot, write_audit
@@ -43,6 +45,7 @@ from domain import (
     ParticipationInput,
     PayerOverlay,
     PaymentInput,
+    PersonalItemInput,
     compute_expense_breakdown,
     from_minor,
     net_balances,
@@ -56,6 +59,7 @@ from .models import (
     IdempotencyKey,
     Participation,
     Payment,
+    PersonalItem,
     ReceiptPhoto,
     Settlement,
 )
@@ -75,6 +79,16 @@ ALREADY_DISABLED = "ALREADY_DISABLED"
 
 #: restore/enable of an expense that is not currently disabled (guarded no-op — CC-71).
 NOT_DISABLED = "NOT_DISABLED"
+
+#: How long after an expense was written its OWN AUTHOR may still un-do it INVISIBLY
+#: (``hide_from_feed`` — decision D3). Deliberately generous compared to the 5-second toast that
+#: is the only client of the flag: the tap has to survive a slow mobile network, a retried
+#: request and a phone that woke up mid-animation. Deliberately far SHORT of "any time": past
+#: this window the record is history the group has plausibly already seen, and making it vanish
+#: for everyone is tampering, not undo. Outside the window the delete still happens — it is just
+#: an ORDINARY visible soft-delete (struck-through, restorable), never a 400 (see
+#: ``_may_hide_from_feed``).
+UNDO_HIDE_WINDOW = timedelta(minutes=2)
 
 #: an attempt to turn a category's ``supports_alcohol`` flag OFF while expenses are already filed
 #: under it (UX-10). That flag becomes ``ExpenseInput.is_food``, which the engine re-reads on EVERY
@@ -158,6 +172,15 @@ def _build_expense_input(expense, exponent: int) -> ExpenseInput:
     ``is_food = expense.category.supports_alcohol`` (Pitfall 4 — the one flag drives the
     alcohol path); ``qty`` stays ``Decimal`` (CC-47b); each payment line is converted with
     ``to_minor`` BEFORE the engine sums them (Pitfall 3).
+
+    Ф2 — ``personal_items`` maps the 4th child relation (``PersonalItem``) into the engine's
+    ``PersonalItemInput``. ``title`` is deliberately NOT carried across (decision D1): it is
+    display-only and never enters the money path, so it cannot perturb a split. The relation is
+    read through the ACTIVE-only default manager, so a soft-deleted dish is already excluded
+    with no ``status`` filter here. ``.all()`` (never ``.order_by()``) keeps this
+    prefetch-friendly — ``compute_trip_balances`` / ``compute_trip_reports`` prefetch
+    ``personal_items`` and an ordering clause would re-issue one query PER expense; the engine
+    is order-insensitive anyway (INV-6).
     """
     return ExpenseInput(
         total_minor=to_minor(expense.total, exponent),
@@ -179,6 +202,12 @@ def _build_expense_input(expense, exponent: int) -> ExpenseInput:
                 payer_person_id=pay.payer_id, amount_minor=to_minor(pay.amount, exponent)
             )
             for pay in expense.payments.all()
+        ),
+        personal_items=tuple(
+            PersonalItemInput(
+                person_id=item.person_id, amount_minor=to_minor(item.amount, exponent)
+            )
+            for item in expense.personal_items.all()
         ),
     )
 
@@ -256,6 +285,10 @@ def _serialize_expense_result(expense) -> dict:
       ECHOED from the stored ``Participation`` / ``Payment`` / ``AlcoholLine`` children (NEVER
       inferred from the post-split shares -- Pitfall 5: a comped eater has share 0 but ``ate=True``).
       Money/qty are decimal STRINGS (CC-38 / CC-47b -- never a float or JSON number).
+    * ``personal_items`` (Ф2) -- the dish rows ECHOED from the stored ``PersonalItem`` children
+      (``{person, title, amount}``), plus ``breakdown.personal_component``. Both are ADDITIVE:
+      an expense with no dishes returns ``[]`` and ``"0.00"``, so every pre-Ф2 client keeps
+      parsing the shape unchanged (zod strips unknown keys).
     * ``receipt`` -- the FULL ``ReceiptReadSerializer(active_receipt).data`` shape for the ACTIVE
       receipt (the first row off the ``objects`` ACTIVE-only manager via ``related_name="receipts"``),
       or ``None`` when there is no active receipt. It is ``None`` at create time (no receipt yet),
@@ -291,6 +324,9 @@ def _serialize_expense_result(expense) -> dict:
             #     (CC-38). NO alcohol math here -- these come straight off ``breakdown`` (Pitfall 5).
             "food_component": str(from_minor(breakdown.food_component, exponent)),
             "alcohol_component": str(from_minor(breakdown.alcohol_component, exponent)),
+            # Ф2 — the THIRD component (Σ of the personal line items). Always present, "0.00" on a
+            # bill with no dishes, so no client needs a branch: food + alcohol + personal == total.
+            "personal_component": str(from_minor(breakdown.personal_component, exponent)),
         },
         # Echo the STORED input rows (NEVER derived from shares -- Pitfall 5). Money/qty -> str.
         "participations": [
@@ -304,6 +340,18 @@ def _serialize_expense_result(expense) -> dict:
         "alcohol_lines": [
             {"kind": ln.kind, "unit_price": str(ln.unit_price), "qty": str(ln.qty)}
             for ln in expense.alcohol_lines.all()
+        ],
+        # Ф2 — echo the STORED dish rows (Pitfall 5: NEVER derived from the shares — the owner's
+        # share is dish + alcohol, so a share cannot be read back as a dish amount). ``title`` is
+        # display-only and appears ONLY here and on the model (D1). ``amount`` is the stored
+        # Decimal as a STRING (CC-38). ``order_by("id")`` makes the dish list DETERMINISTIC: the
+        # relation carries no ``Meta.ordering`` (like every sibling child), and these rows are
+        # rendered as an ordered list in the expense card, so an arbitrary DB order would wobble
+        # the UI between reads. This path serializes ONE expense, so the extra query is not the
+        # prefetch-sensitive one (that is ``_build_expense_input``, deliberately left unordered).
+        "personal_items": [
+            {"person": item.person_id, "title": item.title, "amount": str(item.amount)}
+            for item in expense.personal_items.all().order_by("id")
         ],
         # FULL ReceiptRead shape (auth-gated url) for the ACTIVE receipt, or None.
         "receipt": ReceiptReadSerializer(active_receipt).data if active_receipt else None,
@@ -336,7 +384,10 @@ def compute_trip_balances(trip) -> dict:
     # is a CONSTANT number of queries instead of ~4 per active expense. This is the single
     # hottest read path — every balances GET, and every create/edit/retrieve response, embeds it.
     active_expenses = trip.expenses.select_related("category").prefetch_related(
-        "participations", "alcohol_lines", "payments"
+        # ``personal_items`` (Ф2) joins the three original child relations: ``_build_expense_input``
+        # now iterates it for EVERY expense in the fold, so without it the hottest read path in the
+        # app grows one extra query per active expense across the whole ledger.
+        "participations", "alcohol_lines", "payments", "personal_items"
     )
     for expense in active_expenses:  # ACTIVE only (objects manager)
         e = _build_expense_input(expense, exponent)
@@ -431,7 +482,8 @@ def compute_trip_reports(trip) -> dict:
     # BOTH aggregations from the same fetch instead of two full table scans (WR-05).
     all_expenses = list(
         trip.expenses.select_related("category").prefetch_related(
-            "participations", "alcohol_lines", "payments"
+            # ``personal_items`` (Ф2) — same N+1 rationale as compute_trip_balances above.
+            "participations", "alcohol_lines", "payments", "personal_items"
         )
     )
 
@@ -486,6 +538,7 @@ def create_expense(
     participations,
     alcohol,
     payments,
+    personal_items=(),
     idempotency_key=None,
 ):
     """Persist an expense + its child rows + a create audit, atomically, and return
@@ -494,6 +547,12 @@ def create_expense(
 
     The ``created`` flag drives the view's status code (G2): ``201`` for a fresh create, ``200``
     for an idempotent replay.
+
+    ``personal_items`` (Ф2) is an OPTIONAL list of ``{person, title, amount}`` dicts — the dishes
+    charged wholly to one participant. It defaults to the empty tuple, so every pre-Ф2 caller (and
+    the whole existing test suite) keeps working unchanged, and it participates in the idempotency
+    payload hash: a resubmit under the SAME key that only corrects a dish is a 409 conflict, never
+    a silent replay of the original bill.
 
     Idempotency (A4 / Pitfall 7): an optional ``idempotency_key`` dedupes duplicate composite
     POSTs WITHIN a trip. A prior submit with the SAME payload replays to the SAME expense (no
@@ -520,6 +579,7 @@ def create_expense(
         participations=participations,
         alcohol=alcohol,
         payments=payments,
+        personal_items=personal_items,
         title=title,
     )
 
@@ -540,6 +600,7 @@ def create_expense(
             participations=participations,
             alcohol=alcohol,
             payments=payments,
+            personal_items=personal_items,
             idempotency_key=idempotency_key,
             payload_hash=payload_hash,
         )
@@ -570,14 +631,16 @@ def _create_expense_atomic(
     participations,
     alcohol,
     payments,
+    personal_items,
     idempotency_key,
     payload_hash,
 ):
     """The atomic body of ``create_expense`` (one ``transaction.atomic()``):
 
     1. Capture the overlay snapshot (CC-23 freeze).
-    2. Persist ``Expense`` + ``Payment[]`` + ``Participation[]`` + ``AlcoholLine[]``. The
-       person/payer/category ids arrive already validated same-trip by the Plan-03 serializer.
+    2. Persist ``Expense`` + ``Payment[]`` + ``Participation[]`` + ``AlcoholLine[]`` +
+       ``PersonalItem[]``. The person/payer/category ids arrive already validated same-trip by
+       the Plan-03 serializer.
     3. Build the DTO and call ``compute_expense_breakdown`` — THIS VALIDATES the arithmetic
        (Sigma payments != total, alcohol with no drinker, no participants, negative total, ...)
        and raises ``DomainValidationError``, which rolls back the step-2 inserts. (persist-then-
@@ -620,6 +683,19 @@ def _create_expense_atomic(
             unit_price=line["unit_price"],
             qty=line["qty"],
         )
+    # Ф2 — the dish rows, persisted alongside the three sibling children and BEFORE the engine
+    # call: persist-then-validate under atomic() is the established pattern here, so an engine
+    # rejection (PERSONAL_ITEM_NOT_POSITIVE / PERSONAL_ITEM_UNKNOWN_PERSON / PERSONAL_EXCEEDS_TOTAL)
+    # rolls these back with everything else and persists NOTHING. ``title`` is stored but never
+    # reaches the engine (D1).
+    for item in personal_items:
+        PersonalItem.objects.create(
+            expense=expense,
+            trip=trip,
+            person_id=item["person"],
+            title=item.get("title", ""),
+            amount=item["amount"],
+        )
 
     # 3. Validate via the engine (raises DomainValidationError -> rolls back the atomic block).
     exponent = _exponent_for(trip)
@@ -647,7 +723,7 @@ def _create_expense_atomic(
 # Edit (audited = version history) + soft-delete + restore (EXP-04 / AUDIT-01/02).
 # --------------------------------------------------------------------------- #
 def _serialize_children(expense) -> dict:
-    """Capture an expense's child composition (payments/participations/alcohol) for the audit.
+    """Capture an expense's child composition (payments/participations/alcohol/dishes) for audit.
 
     ``serialize_snapshot`` only walks the PARENT's concrete fields, so without this an edit that
     changes ONLY the split (who ate/drank, the payment breakdown, alcohol lines) while leaving
@@ -655,6 +731,12 @@ def _serialize_children(expense) -> dict:
     split with no recoverable trace (EXP-2). Embedding the children in the before/after JSON makes
     a historical who-owed-whom split reconstructable from the append-only log. Money as exact
     decimal strings (CC-38); ids as ints — all jsonb-safe on sqlite-fast and Postgres alike.
+
+    ``personal_items`` (Ф2) is here for EXACTLY that reason: a dish is the one child that can move
+    a large amount of money without touching ``total``, ``participations`` or ``payments`` — an
+    edit that only re-prices Юля's dish leaves every other field byte-identical. Omitted, such an
+    edit would write an identical before/after and irrecoverably destroy the prior split. It is
+    the same regression this function exists to prevent, reachable through a new door.
     """
     return {
         "payments": [
@@ -669,12 +751,27 @@ def _serialize_children(expense) -> dict:
             {"kind": a.kind, "unit_price": str(a.unit_price), "qty": str(a.qty)}
             for a in expense.alcohol_lines.all().order_by("id")
         ],
+        "personal_items": [
+            {"person_id": i.person_id, "title": i.title, "amount": str(i.amount)}
+            for i in expense.personal_items.all().order_by("id")
+        ],
     }
 
 
 @transaction.atomic
 def edit_expense(
-    *, expense, actor, reason, category, date, total, participations, alcohol, payments, title=""
+    *,
+    expense,
+    actor,
+    reason,
+    category,
+    date,
+    total,
+    participations,
+    alcohol,
+    payments,
+    personal_items=(),
+    title="",
 ):
     """In-place update of an expense + its child rows in one atomic txn, audited before/after.
 
@@ -684,7 +781,11 @@ def edit_expense(
     2. update parent fields + RE-CAPTURE the overlay snapshot (the edit reflects the overlay
        as-of the edit — CONTEXT);
     3. delete-and-recreate the child rows (children are detail rows, not independently audited —
-       the parent before/after IS the version record);
+       the parent before/after IS the version record). ``personal_items`` (Ф2) is a FULL replace
+       like every sibling: the composite edit is a whole-payload replace, so an omitted key means
+       "this bill has no dishes", never "leave the dishes alone". Dropping the delete would leave
+       an orphan dish on EVERY edit (silently inflating one person's share); dropping the recreate
+       would silently discard the dishes the client just sent;
     4. re-validate via the engine (a rejection rolls back the whole edit);
     5. write the ``action="edit"`` audit (accountable -> actor + non-blank reason required, else
        ``AUDIT_ACTOR_REASON_REQUIRED`` from ``write_audit``);
@@ -711,6 +812,7 @@ def edit_expense(
     expense.payments.all().delete()
     expense.participations.all().delete()
     expense.alcohol_lines.all().delete()
+    expense.personal_items.all().delete()  # Ф2 — MUST precede the recreate below (orphan guard).
     for pay in payments:
         Payment.objects.create(
             expense=expense, trip=expense.trip, payer_id=pay["payer"], amount=pay["amount"]
@@ -730,6 +832,16 @@ def edit_expense(
             kind=line["kind"],
             unit_price=line["unit_price"],
             qty=line["qty"],
+        )
+    # Ф2 — recreate the dish rows from the new payload (the delete above already cleared the old
+    # ones). Persist-then-validate: an engine rejection at step 4 rolls the whole replace back.
+    for item in personal_items:
+        PersonalItem.objects.create(
+            expense=expense,
+            trip=expense.trip,
+            person_id=item["person"],
+            title=item.get("title", ""),
+            amount=item["amount"],
         )
 
     # 4. Re-validate via the engine (rejections roll back the edit).
@@ -753,8 +865,40 @@ def edit_expense(
     return _serialize_expense_result(expense)
 
 
+def _may_hide_from_feed(expense, actor) -> bool:
+    """May ``actor`` make ``expense`` vanish from the group's feed, rather than tombstone it?
+
+    Decision D3 authorised ONE narrow thing: a record the AUTHOR un-did seconds after writing it
+    («отменено сразу после записи»). Two conditions, both required:
+
+    * ``actor`` IS the author (``expense.created_by``). Any other trip member deleting your bill
+      is an ordinary accountable deletion — the group gets to see the struck-through row and the
+      restore button;
+    * the expense was created within :data:`UNDO_HIDE_WINDOW`. An "undo" of a week-old bill is
+      not an undo.
+
+    WHY THIS IS A SECURITY GUARD, NOT A NICETY. Before D3, the worst a member could do to
+    somebody else's expense left a visible tombstone with a restore button. That tombstone IS how
+    CLAUDE.md's "soft-delete only, with actor + reason" becomes tamper-EVIDENT in practice: the
+    audit log is append-only, but ``apps.audit`` has no serializers/views/urls, so no client can
+    read it. An unrestricted hide would therefore let any member erase any expense from every
+    surface any client can see — a tamper-evidence regression wearing a feature's clothes.
+
+    A caller who asks for a hide it may not have STILL GETS ITS DELETE (see ``disable_expense``):
+    the flag is ignored, not rejected. A 400 here would abort the delete and leave the expense
+    ACTIVE on the ledger — punishing the user for a permission question about presentation.
+    """
+    actor_id = getattr(actor, "id", None)
+    if actor_id is None or expense.created_by_id != actor_id:
+        return False
+    created_at = expense.created_at
+    if created_at is None:  # unsaved/auto_now_add not yet populated — cannot be a fresh undo.
+        return False
+    return timezone.now() - created_at <= UNDO_HIDE_WINDOW
+
+
 @transaction.atomic
-def disable_expense(*, expense, actor, reason):
+def disable_expense(*, expense, actor, reason, hide_from_feed=False):
     """Soft-delete an expense via the Phase-2 ``disable`` primitive (contributes 0 to balances).
 
     GUARDS re-disable first (CC-71): an already-disabled expense raises
@@ -762,6 +906,35 @@ def disable_expense(*, expense, actor, reason):
     does NOT guard. Otherwise delegates to ``disable(expense, actor=, reason=)`` (flips status +
     writes the disable audit atomically; a blank reason raises ``REASON_REQUIRED``). Returns the
     disabled expense.
+
+    ``hide_from_feed`` (Ф2 §9, decision D3) additionally drops the row out of the history feed.
+    It exists for ONE caller: the write toast's «Отменить», which un-does a record a second
+    after it was written — such a row is noise, not history. It is OPT-IN and defaults False,
+    so an ORDINARY delete is completely unchanged: its tombstone keeps appearing in the feed,
+    struck through, with its restore button (``ExpenseViewSet.get_queryset`` uses
+    ``all_objects`` for ``list`` exactly so it can). ONLY the ``list`` action filters it out.
+
+    THE FLAG IS AUTHORISED HERE, NOT AT THE VIEW. ``destroy`` is guarded only by
+    ``IsAuthenticated + IsTripMember``, so the request may come from ANY member about ANY
+    expense — the narrow thing D3 authorised (the author's own seconds-old record) has to be
+    re-established server-side. ``_may_hide_from_feed`` does that: author-only, inside
+    :data:`UNDO_HIDE_WINDOW`. An unauthorised request is DOWNGRADED, never refused — the caller
+    gets an ordinary visible soft-delete instead of a 400 that would leave the expense ACTIVE.
+
+    THE AUDIT TRACE IS UNTOUCHED BY THE HIDE. The flag is written AFTER ``disable()``, and that
+    ordering is deliberate: an undo's audit row is then identical in shape to any other
+    soft-delete's — same ``action="disable"``, same actor, same before/after snapshots taken
+    around the status flip, same required non-blank reason (here the client's system string
+    «отменено сразу после записи» — there is no reason ENUM; the reason has always been
+    free text). ``hidden_from_feed`` is presentation-only, moves no money, and is deliberately
+    NOT separately audited: the accountable event — who deleted what and why — is already in
+    the append-only log. Setting the flag BEFORE ``disable()`` would instead make the
+    before-snapshot claim the row was already hidden when it was not.
+
+    A blank reason still raises ``REASON_REQUIRED`` inside ``disable()`` before anything is
+    written, so a reasonless "undo" hides nothing and disables nothing — the call rolls back.
+    The hide rides inside this function's SAME transaction, so a row is never left
+    disabled-but-still-visible (or hidden-but-still-active) on a mid-flight failure.
 
     CONCURRENCY (WR-05, parity with ``detach_receipt``): the check-then-act guard is wrapped in one
     ``transaction.atomic`` and re-reads the row ``select_for_update()`` so two concurrent DELETEs
@@ -775,7 +948,15 @@ def disable_expense(*, expense, actor, reason):
             ALREADY_DISABLED,
             "expense is already disabled.",
         )
-    return disable(locked, actor=actor, reason=reason)
+    disabled = disable(locked, actor=actor, reason=reason)
+    # AUTHORISATION, not shape: the flag is honoured ONLY for the author's own fresh record
+    # (``_may_hide_from_feed``). A member hiding somebody else's week-old bill would erase it
+    # from every readable surface — the tamper-evidence regression D3 never authorised. An
+    # unauthorised flag is IGNORED, so the delete still lands as an ordinary visible tombstone.
+    if hide_from_feed and _may_hide_from_feed(locked, actor):
+        disabled.hidden_from_feed = True
+        disabled.save(update_fields=["hidden_from_feed"])
+    return disabled
 
 
 @transaction.atomic
@@ -787,6 +968,14 @@ def restore_expense(*, expense, actor, reason):
     ``DomainValidationError(NOT_DISABLED)`` (guarded no-op). Otherwise, inside one atomic txn,
     flips ``status`` back to active and writes the accountable enable audit (non-blank reason
     required). Returns the restored expense.
+
+    A RESTORE UN-HIDES (decision D3). If the expense was hidden from the feed by a toast
+    undo, ``hidden_from_feed`` is cleared in the SAME save as the status flip, so the enable
+    audit's before/after snapshots record the un-hide exactly. Without this an
+    undone-then-restored expense would be ACTIVE — moving real money in every balance — while
+    being invisible in the feed, with no UI that could ever bring it back: a ghost row nobody
+    can question. An expense that was never hidden is untouched (the field is not even in
+    ``update_fields``).
 
     CONCURRENCY (WR-05, parity with ``disable_expense``): the check-then-act guard re-reads the
     row ``all_objects.select_for_update()`` INSIDE the atomic block, so two concurrent restores
@@ -803,7 +992,13 @@ def restore_expense(*, expense, actor, reason):
         )
     before = serialize_snapshot(locked)
     locked.status = locked.Status.ACTIVE
-    locked.save(update_fields=["status"])
+    update_fields = ["status"]
+    if locked.hidden_from_feed:
+        # A restored expense must be visible in the feed again — see the docstring: an
+        # ACTIVE row that moves money and cannot be seen is unauditable by the group.
+        locked.hidden_from_feed = False
+        update_fields.append("hidden_from_feed")
+    locked.save(update_fields=update_fields)
     after = serialize_snapshot(locked)
     write_audit(
         trip=locked.trip,
@@ -1245,16 +1440,17 @@ def setup_trip(*, actor, name, currency, participants):
 # Idempotency (A4 / Pitfall 7) — replay a duplicate composite POST to the SAME expense.
 # --------------------------------------------------------------------------- #
 def _idempotency_payload_hash(
-    *, category, date, total, participations, alcohol, payments, title=""
+    *, category, date, total, participations, alcohol, payments, personal_items=(), title=""
 ) -> str:
     """Stable sha256-hex of the LOGICAL composite payload (G1) — deterministic ordering.
 
     Two requests with the SAME logical content hash IDENTICALLY regardless of dict/list ordering
     on the wire: rows are sorted by their natural key (participations by person_id, payments by
-    payer_id, alcohol by its tuple) and every ``Decimal`` is stringified (so ``30`` and ``30.00``
-    that both parse to ``Decimal("30.00")`` via the serializer hash the same, while a genuinely
-    different amount differs). ``date`` is rendered ISO. ``category`` is reduced to its id. The
-    canonical structure is JSON-serialized with ``sort_keys=True`` + no whitespace, then hashed.
+    payer_id, alcohol by its tuple, personal items by (person, amount, title)) and every
+    ``Decimal`` is stringified (so ``30`` and ``30.00`` that both parse to ``Decimal("30.00")``
+    via the serializer hash the same, while a genuinely different amount differs). ``date`` is
+    rendered ISO. ``category`` is reduced to its id. The canonical structure is JSON-serialized
+    with ``sort_keys=True`` + no whitespace, then hashed.
 
     This is the value stored on reserve and compared on replay: a same-key/same-payload resubmit
     replays the original; a same-key/DIFFERENT-payload resubmit is a key-reuse conflict (409).
@@ -1291,6 +1487,26 @@ def _idempotency_payload_hash(
         "payments": sorted(
             ({"payer": pay["payer"], "amount": str(pay["amount"])} for pay in payments),
             key=lambda r: (r["payer"], r["amount"]),
+        ),
+        # Ф2 — dishes are part of the LOGICAL request (they are persisted, they move money, and
+        # they change the split), so they belong in the hash for exactly the reason ``title``
+        # does above — and with a sharper edge. Left out, a same-key resubmit that only corrects a
+        # dish (the wrong person, the wrong price) matches the stored hash, replays the ORIGINAL
+        # expense and reports success: the screen keeps the key alive across a failed attempt, so
+        # "fix the dish and retry" is the NORMAL path, not a contrived one. The user corrects the
+        # €24.40, the app says «Расход добавлен», and the bill is unchanged. ``title`` is included
+        # too — it is stored, so two payloads differing only in a dish label are genuinely
+        # different requests, and a 409 (rotate the key) is the honest answer either way.
+        "personal_items": sorted(
+            (
+                {
+                    "person": i["person"],
+                    "title": (i.get("title") or "").strip(),
+                    "amount": str(i["amount"]),
+                }
+                for i in personal_items
+            ),
+            key=lambda r: (r["person"], r["amount"], r["title"]),
         ),
     }
     blob = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
