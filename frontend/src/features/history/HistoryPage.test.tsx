@@ -4,7 +4,7 @@
 //   1. Paginated normal: a feed with `next` set → rows render GROUPED BY DAY and a «Загрузить ещё»
 //      load-more affordance exists (the cursor drives useInfiniteQuery); fetching the next page
 //      appends its rows. NO per-day money total is rendered (the no-tally guard, FOLLOW-UP-4).
-//   2. Empty: an empty feed → the «Расходов пока нет» empty state — DISTINCT from loading (no spinner).
+//   2. Empty: an empty feed → the «Запишите первый расход» empty state — DISTINCT from loading.
 //   3. Soft-deleted + restore: a status:"disabled" row → struck-through + who/reason + «Восстановить»;
 //      clicking restore fires POST /restore/ AND re-fetches the history + balances feeds (invalidation).
 //   4. Settlement transfer: a settlement in the separate feed renders as a transfer row interleaved by
@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "../../test/handlers";
 import * as greek from "../../test/fixtures/greek-trip";
-import { formatDayLabel } from "../../lib/dates";
+import { formatDayHeading } from "../../lib/dates";
 import { SessionProvider } from "../../app/SessionProvider";
 import { ActiveTripProvider } from "../../app/ActiveTripProvider";
 import { HistoryPage } from "./HistoryPage";
@@ -102,7 +102,7 @@ describe("HistoryPage — normal (paginated, day-grouped)", () => {
     const { container } = renderHistory();
 
     // The first page's rows render, grouped by day (two day headers for 05-03 and 05-02). The
-    // header now carries the HUMAN date (fix 3) — «Сегодня»/«Вчера»/«3 мая» — and it is the only
+    // header carries the HUMAN date — «Сегодня»/«Вчера»/«3 мая, воскресенье» — and it is the only
     // place the date appears, so `.day-head .day-n` is also how we assert the day ORDER. The
     // expected labels go through the same formatter rather than being hard-coded, because what
     // this test is about is the grouping and its order, not the wording (that is dates.test.ts).
@@ -110,7 +110,7 @@ describe("HistoryPage — normal (paginated, day-grouped)", () => {
     const dayKeys = Array.from(container.querySelectorAll(".day-head .day-n")).map(
       (n) => n.textContent,
     );
-    expect(dayKeys).toEqual([formatDayLabel("2026-05-03"), formatDayLabel("2026-05-02")]);
+    expect(dayKeys).toEqual([formatDayHeading("2026-05-03"), formatDayHeading("2026-05-02")]);
 
     // The cursor affordance is present (hasNextPage) and NOT the terminal hint.
     const loadMore = screen.getByRole("button", { name: "Загрузить ещё" });
@@ -123,7 +123,7 @@ describe("HistoryPage — normal (paginated, day-grouped)", () => {
     await waitFor(() =>
       expect(
         Array.from(container.querySelectorAll(".day-head .day-n")).map((n) => n.textContent),
-      ).toContain(formatDayLabel("2026-05-01")),
+      ).toContain(formatDayHeading("2026-05-01")),
     );
     expect(call).toBeGreaterThanOrEqual(2);
 
@@ -199,9 +199,10 @@ describe("HistoryPage — empty (distinct from loading)", () => {
     renderHistory();
 
     // The empty copy renders (distinct from a loading skeleton) with the «Добавить расход» CTA.
-    expect(await screen.findByText("Расходов пока нет")).toBeInTheDocument();
+    // It names what THIS screen is missing — a first entry — rather than reusing a generic line.
+    expect(await screen.findByText("Запишите первый расход")).toBeInTheDocument();
     expect(
-      screen.getByText("Добавьте первый общий расход — приложение посчитает, кто кому должен."),
+      screen.getByText("Здесь появится каждая трата и каждый перевод — по дням."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Добавить расход/ })).toBeInTheDocument();
 
@@ -310,7 +311,7 @@ describe("HistoryPage — settlement transfer row", () => {
     const dayKeys = Array.from(container.querySelectorAll(".day-head .day-n")).map(
       (n) => n.textContent,
     );
-    expect(dayKeys).toEqual([formatDayLabel("2026-05-04"), formatDayLabel("2026-05-02")]);
+    expect(dayKeys).toEqual([formatDayHeading("2026-05-04"), formatDayHeading("2026-05-02")]);
   });
 });
 
@@ -397,7 +398,7 @@ describe("HistoryPage — a failed load", () => {
       within(alert).getByText("Проверьте соединение и попробуйте ещё раз"),
     ).toBeInTheDocument();
     // NOT the empty reading: "нет расходов" and "не смогли их загрузить" are different facts.
-    expect(screen.queryByText("Расходов пока нет")).not.toBeInTheDocument();
+    expect(screen.queryByText("Запишите первый расход")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Повторить" }));
 
