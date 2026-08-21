@@ -23,20 +23,20 @@ import { useNavigate, useParams } from "react-router-dom";
 import { getExpense, restoreExpense } from "../../api/expenses";
 import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
-import { formatDayLabel } from "../../lib/dates";
+import { formatDayCompact } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
+import { screenState } from "../../lib/screenState";
+import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import {
   AppShell,
   Banner,
   Button,
+  CategoryIcon,
   Money,
-  Reconcile,
   Skeleton,
-  Status,
-  Tag,
   Toast,
 } from "../../components";
 import type { NavItem } from "../../components";
@@ -74,16 +74,17 @@ function headerTotalIsZero(total: string): boolean {
 }
 
 /**
- * The card's heading: the bill's own name when it has one, else the day it was logged.
+ * The card's heading: the bill's own name when it has one, else its category.
  *
- * It used to be the CATEGORY — the same word the tag directly above already showed, so an unnamed
- * food bill read «Еда» over «Еда» (fix 6). Worse, a NAMED bill's title was dropped here entirely:
- * the card threw away the one label the user typed. Naming the day instead keeps the heading
- * saying something the rest of the header does not.
+ * The rule that matters is the one underneath it — NOTHING IS SAID TWICE ON THE CARD. The heading
+ * takes the most specific label available, and the meta line below carries whatever the heading
+ * did not: for «Ужин в таверне» that is «Еда · 2 мая, сб · платил Женя», and for an unnamed bill
+ * headed «Еда» it is just «2 мая, сб · платил Женя». Both earlier versions of this card broke that
+ * rule in one direction or the other — first «Еда» over «Еда», then «Расход 2 мая» over a meta
+ * line that also said the date.
  */
-function expenseHeading(title: string, date: string): string {
-  const named = title.trim();
-  return named || `Расход ${formatDayLabel(date).toLocaleLowerCase("ru-RU")}`;
+function expenseHeading(title: string, categoryName: string): string {
+  return title.trim() || categoryName;
 }
 
 export function ExpenseDetailPage() {
@@ -143,9 +144,16 @@ export function ExpenseDetailPage() {
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
 
-  // The success render needs the trip currency for <Money>; the expense query can resolve before the
-  // trip query, leaving currency "" (Intl would throw). Treat "loading OR no currency yet" as loading.
-  const showLoading = query.isLoading || (!query.isError && !currency);
+  // The success render needs the trip currency for <Money>; the expense query can resolve before
+  // the trip query, leaving currency "" (Intl would throw). The shared ladder folds that in.
+  const state = screenState({
+    isError: query.isError,
+    isLoading: query.isLoading,
+    ready: Boolean(currency),
+    // A card always has something to show once it loads — there is no empty reading here.
+    isEmpty: false,
+  });
+  const showSkeleton = useDelayedFlag(state === "loading" && validExpenseId);
 
   return (
     <AppShell
@@ -163,9 +171,11 @@ export function ExpenseDetailPage() {
       {!validExpenseId ? (
         // A non-numeric :expenseId is a not-found deep-link — reuse the 404 «Расход не найден» banner.
         <DetailError error={{ response: { status: 404 } }} onRetry={() => {}} retrying={false} />
-      ) : showLoading ? (
-        <DetailSkeleton />
-      ) : query.isError ? (
+      ) : state === "loading" ? (
+        showSkeleton ? (
+          <DetailSkeleton />
+        ) : null
+      ) : state === "error" ? (
         <DetailError error={query.error} onRetry={() => query.refetch()} retrying={query.isFetching} />
       ) : query.data ? (
         <DetailBody
@@ -242,9 +252,19 @@ function DetailBody({
     ate: result.participations.filter((p) => p.ate).map((p) => p.person),
     drank: result.participations.filter((p) => p.drank).map((p) => p.person),
     paid: result.payments.map((p) => ({ id: p.payer, amount: p.amount })),
+    // Ф2's personal line items, normalised to the `person` key the rest of the breakdown uses.
+    // The DTO accepts either spelling, because Ф2 owns which one the server sends; an item that
+    // names neither is dropped rather than rendered against «#undefined».
+    personal: (result.personal_line_items ?? []).flatMap((item) => {
+      const person = item.person ?? item.member_id;
+      return typeof person === "number"
+        ? [{ person, amount: item.amount, title: item.title ?? null }]
+        : [];
+    }),
   };
 
   const categoryName = categoryNameOf(expense.category);
+  const paidBy = payerSentence(result, persons);
 
   return (
     <div className={`detail-grid ${styles.edPage}`}>
@@ -266,56 +286,62 @@ function DetailBody({
           </Banner>
         ) : null}
 
-        {/* total / header card. The heading is the bill's OWN name; an unnamed bill is titled by
-            its day («Расход 2 мая») rather than by its category, which the tag beside it already
-            says — «Еда» over «Еда» was the card telling you the same thing twice (fix 6). The date
-            reads the way a person says it, here as in the history feed (fix 3). */}
-        <section className="card card-pad">
+        {/* The header card: what this bill was, when, who fronted it, and what it came to.
+            The heading is the bill's OWN name; an unnamed bill is titled by its day rather than
+            by its category, which the meta line beside it already says — «Еда» over «Еда» was the
+            card telling you the same thing twice. The «активен» status pill is gone: a card that
+            is not struck through is active, and a badge asserting the default state on every
+            healthy bill is noise. */}
+        <section className={`card ${styles.headCard}`}>
           <div className={`detail-head ${isDisabled ? "disabled" : ""}`}>
-            <div className="cluster">
-              <Tag>{categoryName}</Tag>
-              {/* An unnamed bill is titled by its day, so repeating the day here would just move
-                  the duplication from the category to the date. Shown once, either way. */}
-              {expense.title.trim() ? (
-                <span className="meta-line">{formatDayLabel(expense.date)}</span>
-              ) : null}
-              {isDisabled ? (
-                <Status kind="settled">скрыт</Status>
-              ) : (
-                <Status kind="settled" icon="check">
-                  активен
-                </Status>
-              )}
-            </div>
-            <div className="total">
-              <h2 className="ttl">{expenseHeading(expense.title, expense.date)}</h2>
-              <Money
-                value={expense.total}
-                currency={currency}
-                minorUnits={minorUnits}
-                variant="lg"
-                kind={isZero ? "settled" : undefined}
-              />
-            </div>
+            <span className="glyph-tile lg accent" aria-hidden="true">
+              <CategoryIcon name={categoryName} size={22} />
+            </span>
+            <span className="head-main">
+              <h2 className="ttl">{expenseHeading(expense.title, categoryName)}</h2>
+              {/* One meta line answers what the heading did not: what kind of spending (only when
+                  the bill has its own name), when, and whose money went out. */}
+              <span className="head-meta">
+                {[
+                  expense.title.trim() ? categoryName : null,
+                  formatDayCompact(expense.date),
+                  paidBy,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </span>
+          </div>
+          <div className="head-total">
+            <span className="ht-label">итого по счёту</span>
+            <Money
+              value={expense.total}
+              currency={currency}
+              minorUnits={minorUnits}
+              variant="lg"
+              kind={isZero ? "settled" : undefined}
+            />
           </div>
         </section>
 
         {/* the show-the-math breakdown (full shape; graceful empty when the live row is bare) */}
         <SharesTable
           breakdown={breakdown}
+          total={expense.total}
           persons={persons}
           currency={currency}
           minorUnits={minorUnits}
         />
 
-        {/* the reconcile trust line — a STATIC server-confirmed signal, NOT a client computation */}
-        <Reconcile>Доли сходятся с суммой счёта</Reconcile>
-      </div>
+        {/* The receipt sits ABOVE the actions: attaching a photo is something you do while the
+            bill is fresh, and it used to live in a side column that on a phone rendered after
+            «Удалить расход» — the destructive control between you and the routine one. */}
+        <ReceiptPanel expenseId={expenseId} tripId={tripId} receipt={result.receipt ?? null} />
 
-      {/* ── SIDE COLUMN: actions + receipt ────────────────────────────────── */}
-      <div className="col-side">
-        {/* actions card — Delete (active) is replaced by Restore (disabled) */}
-        <section className="card card-pad stack-3">
+        {/* Actions last, and in that order: the cheap fix before the destructive one (UX-04 —
+            without «Изменить», a typo in the total cost a delete plus the whole survey again,
+            which is why people stopped correcting small mistakes at all). */}
+        <section className={`card card-pad stack-3 ${styles.actions}`}>
           <h3 className="t-heading" style={{ fontSize: 17 }}>
             Действия
           </h3>
@@ -325,9 +351,6 @@ function DetailBody({
             </Button>
           ) : (
             <>
-              {/* UX-04 — the cheap fix, offered BEFORE the destructive one. Without it a typo in
-                  the total cost a delete plus the whole seven-step survey again, which is why
-                  people stopped correcting small mistakes at all. */}
               <Button
                 as="a"
                 href={`/trips/${tripId}/expenses/${expenseId}/edit`}
@@ -342,12 +365,6 @@ function DetailBody({
             </>
           )}
         </section>
-
-        {/* receipt — the GET-detail contract now carries the FULL ReceiptRead (Plan 06-02), so we
-            thread result.receipt straight in (null when none attached). The panel's prop is already
-            ReceiptReadT | null, so it renders the thumbnail from the auth-gated url with zero adapter;
-            its mutation-state fallback (WR-07) is now non-load-bearing on reload. */}
-        <ReceiptPanel expenseId={expenseId} tripId={tripId} receipt={result.receipt ?? null} />
       </div>
 
       {/* the soft-delete sheet (only mountable while active) */}
@@ -362,6 +379,41 @@ function DetailBody({
       ) : null}
     </div>
   );
+}
+
+/**
+ * «платил Женя» / «платили Женя и Толя» / «платил Галя (через Женю)» — the third fact the header
+ * meta line carries.
+ *
+ * The «(через …)» clause exists because the money and the person can come apart: a dependent can
+ * physically hand over the cash while the wallet it settles against belongs to someone else. The
+ * card is the one place that distinction is worth a few words, and leaving it out made the roll-up
+ * below look like it had picked the wrong person.
+ *
+ * Names stay NOMINATIVE except inside «через», where the accusative is derivable for the -а/-я
+ * endings and left alone otherwise — the same restraint AvatarPair's caption applies.
+ */
+function payerSentence(result: ExpenseDetailT, persons: PersonT[]): string | null {
+  const byId = new Map(persons.map((p) => [p.id, p]));
+  const payers = result.payments.map((p) => byId.get(p.payer)).filter((p): p is PersonT => !!p);
+  if (payers.length === 0) return null;
+
+  const verb = payers.length === 1 ? "платил" : "платили";
+  const names = payers.map((p) => {
+    const through = p.settled_by != null ? byId.get(p.settled_by) : undefined;
+    return through ? `${p.display_name} (через ${accusative(through.display_name)})` : p.display_name;
+  });
+  if (names.length === 1) return `${verb} ${names[0]}`;
+  if (names.length === 2) return `${verb} ${names[0]} и ${names[1]}`;
+  return `${verb} ${names[0]} и ещё ${names.length - 1}`;
+}
+
+/** «Женя» → «Женю», «Галя» → «Галю». Anything else is left alone (a mangled name is worse). */
+function accusative(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.endsWith("я")) return `${trimmed.slice(0, -1)}ю`;
+  if (trimmed.endsWith("а")) return `${trimmed.slice(0, -1)}у`;
+  return trimmed;
 }
 
 /**
@@ -388,26 +440,23 @@ function categoryNameResolver(
 // --------------------------------------------------------------------------- //
 function DetailSkeleton() {
   return (
-    <div className="detail-grid" aria-busy="true">
+    <div className="detail-grid" data-state="loading">
       <div className="col-main">
-        <div className="card card-pad">
-          <div className="cluster">
-            <Skeleton width={72} height={24} radius={8} />
-            <Skeleton width={110} height={16} />
+        <div className={`card ${styles.headCard}`}>
+          <div className="detail-head">
+            <Skeleton width={44} height={44} radius={12} />
+            <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 8 }}>
+              <Skeleton width="55%" height={20} />
+              <Skeleton width="70%" height={13} />
+            </div>
           </div>
-          <div className="total" style={{ marginTop: "var(--sp-4)", display: "flex", justifyContent: "space-between" }}>
-            <Skeleton width={200} height={26} radius={8} />
-            <Skeleton width={120} height={40} radius={10} />
+          <div className="head-total">
+            <Skeleton width={96} height={13} />
+            <Skeleton width={150} height={38} radius={10} />
           </div>
         </div>
         <div className="card" style={{ overflow: "hidden" }}>
           <Skeleton variant="balance-row" rows={4} />
-        </div>
-      </div>
-      <div className="col-side">
-        <div className="card card-pad stack-3">
-          <Skeleton width={88} height={16} />
-          <Skeleton width="100%" height={44} radius={8} />
         </div>
       </div>
     </div>
