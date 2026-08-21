@@ -14,8 +14,9 @@
 // `aria-current="page"` (and the `.active` class). Nav labels + brand subtitle come from the
 // Copywriting Contract. Hit targets ≥44px and `:focus-visible` rings come from the CSS.
 
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { BrandLockup } from "./BrandMark";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
 
@@ -25,7 +26,11 @@ import type { IconName } from "./Icon";
 // when the location doesn't match — so we use plain Link and set `aria-current`/`.active`
 // ourselves from `active`, giving deterministic, route-independent active semantics.
 
-/** The five primary navigation destinations. */
+/**
+ * The navigation destinations. "trips" is still a destination — the header trip-switch and the
+ * rail trip-card both target it, and screens outside a trip still pass `active="trips"` — it is
+ * simply no longer a NAV ITEM (Ф1 §4): see BOTTOM_NAV_ORDER / RAIL_NAV_ORDER below.
+ */
 export type NavItem = "balances" | "history" | "add" | "reports" | "trips";
 
 export type AppShellVariant = "default" | "rootless" | "form-back";
@@ -50,9 +55,12 @@ export interface AppShellProps {
   /** The signed-in account's email (rail foot). */
   accountEmail?: string;
   /**
-   * Builds the href for a nav destination given its route key. The trip routes need the
-   * trip id, which the caller owns — so it supplies the link builder. Defaults map to the
-   * top-level routes (used by the rootless trips shell).
+   * Builds the href for a nav destination given its route key. The trip routes need the trip id,
+   * which the caller owns — so it supplies the link builder.
+   *
+   * Ф1: its PRESENCE is also what tells the shell it is inside a trip. Omitted (the trips list,
+   * the create-trip wizard) there is no trip, every trip-scoped destination is unreachable, and
+   * the bottom bar is not rendered at all — see `tripScoped` in the body.
    */
   hrefFor?: (item: NavItem) => string;
   /**
@@ -95,20 +103,18 @@ const NAV_ICONS: Record<NavItem, IconName> = {
   trips: "trips",
 };
 
-// The bottom-nav order places "add" in the middle as the FAB (design/balances.html L332-352).
-const BOTTOM_NAV_ORDER: NavItem[] = ["balances", "history", "add", "reports", "trips"];
-// The side-rail lists the four reading destinations; "add" is the separate `.rail-add` CTA.
-const RAIL_NAV_ORDER: NavItem[] = ["balances", "history", "reports", "trips"];
-
-// On a shell with NO active trip (the rootless trips-list and form-back create-trip), the
-// trip-scoped destinations (balances/history/add/reports) have no trip id to target — the old
-// `/${item}` produced DEAD routes (/balances, /history, …) that render a blank page. Without a
-// selected trip the only sensible destination is the trip picker, so every nav item resolves to
-// /trips here; the in-trip screens pass their own `tripHrefFor(tripId)` that builds the real
-// /trips/:id/* links. (A catch-all route also redirects any stray path to /trips as a backstop.)
-function defaultHref(_item: NavItem): string {
-  return "/trips";
-}
+// Ф1 §4 — «Поездки» is gone from the bar. Switching trips lives in the HEADER (the up/down
+// control left of the trip name, and the rail trip-card on desktop); a bar item pointing at the
+// same place made the bar claim a fifth destination that was really a mode switch, and it sat
+// where a thumb hits by accident. Four cells remain: Балансы · История · [+] · Отчёты, with "add"
+// in the middle as the FAB (design/balances.html L332-352).
+//
+// The COUNT is derived from this array, never hardcoded — `--nav-cells` drives the CSS grid — so
+// Ф5 adds «Покупки» by adding one entry here.
+const BOTTOM_NAV_ORDER: NavItem[] = ["balances", "history", "add", "reports"];
+// The rail lists the reading destinations; "add" is the separate `.rail-add` CTA. «Поездки» drops
+// out for the same reason, and the rail already carries the trip-card switcher above it.
+const RAIL_NAV_ORDER: NavItem[] = ["balances", "history", "reports"];
 
 export function AppShell({
   active,
@@ -120,7 +126,7 @@ export function AppShell({
   tripMeta,
   accountName,
   accountEmail,
-  hrefFor = defaultHref,
+  hrefFor,
   settingsHref,
   onBack,
   onCancel,
@@ -130,23 +136,31 @@ export function AppShell({
   const rootless = variant === "rootless";
   const formBack = variant === "form-back";
 
+  // Ф1 §4 — is there a trip to navigate WITHIN? Only the caller knows: it is the screen that owns
+  // the trip id and therefore supplies `hrefFor`. Without one, every bar destination used to
+  // resolve to /trips, so the bar became four buttons that all did the same thing and none of
+  // them what their label said. The mockups agree (R03/R04: «вне поездки нижнего бара нет»), so
+  // outside a trip neither the bar nor the rail's destination list is rendered. The fallback
+  // below only serves the header/rail trip-switch, whose target really is the trip list.
+  const tripScoped = hrefFor != null;
+  const href = hrefFor ?? (() => "/trips");
+
   return (
-    <div className="app">
+    <div className={tripScoped ? "app" : "app no-nav"}>
       {/* ── desktop sidebar (≥1024px) ───────────────────────────────────── */}
       <aside className="side-rail">
         <div className="rail-brand">
-          <span className="rail-glyph">
-            <Icon name="balances" />
-          </span>
-          <div>
-            <div className="nm">Trip Budget</div>
-            <div className="sb">кто кому должен</div>
-          </div>
+          {/* Ф1 §1 — the «Донат» sign and the name, in place of the scales glyph and «Trip Budget».
+              The tagline «кто кому должен» goes with them: the brief drops it from the entry
+              header, and a wordmark that explains itself on one surface and not on the other
+              reads as two different products. */}
+          <BrandLockup />
         </div>
 
         {/* trip switch card — hidden in the rootless (trips-list) shell */}
         {!rootless ? (
-          <Link className="rail-trip" to={hrefFor("trips")} aria-label="Сменить поездку">
+          <Link className="rail-trip" to={href("trips")} aria-label="Сменить поездку">
+            {/* A trip, not a person — no duet (the colours mean «who», Ф1 §3). */}
             <span className="avatar sm" aria-hidden="true">
               <Icon name="luggage" size={16} />
             </span>
@@ -158,27 +172,29 @@ export function AppShell({
           </Link>
         ) : null}
 
-        <nav className="rail-nav">
-          {RAIL_NAV_ORDER.map((item) => (
+        {tripScoped ? (
+          <nav className="rail-nav">
+            {RAIL_NAV_ORDER.map((item) => (
+              <Link
+                key={item}
+                to={href(item)}
+                className={active === item ? "active" : undefined}
+                aria-current={active === item ? "page" : undefined}
+              >
+                <Icon name={NAV_ICONS[item]} />
+                {NAV_LABELS[item]}
+              </Link>
+            ))}
             <Link
-              key={item}
-              to={hrefFor(item)}
-              className={active === item ? "active" : undefined}
-              aria-current={active === item ? "page" : undefined}
+              className="rail-add"
+              to={href("add")}
+              aria-current={active === "add" ? "page" : undefined}
             >
-              <Icon name={NAV_ICONS[item]} />
-              {NAV_LABELS[item]}
+              <Icon name="add" />
+              Добавить расход
             </Link>
-          ))}
-          <Link
-            className="rail-add"
-            to={hrefFor("add")}
-            aria-current={active === "add" ? "page" : undefined}
-          >
-            <Icon name="add" />
-            Добавить расход
-          </Link>
-        </nav>
+          </nav>
+        ) : null}
 
         <div className="rail-foot">
           {settingsHref && !rootless ? (
@@ -194,6 +210,9 @@ export function AppShell({
               OPTIONAL so AppShell keeps working (and testable) without a QueryClientProvider —
               the screens that pass it own the mutation. */}
           <div className="rail-acct">
+            {/* The signed-in ACCOUNT, which is not a trip participant and has no person id here.
+                Ф4 gives this chip the profile identity (and its photo); until then it stays
+                neutral rather than borrowing a colour that means someone else. */}
             <span className="avatar payer sm">{(accountName ?? "·").slice(0, 1)}</span>
             <span>
               <span className="nm" style={{ display: "block" }}>
@@ -222,14 +241,15 @@ export function AppShell({
           // an inert button (mobile is surface #1; an interactive-looking dead control misleads).
           // Uses the chevron-updown "trip switcher caret" (matching the desktop rail + the
           // "Сменить поездку" label), not the chevron-left back arrow (AUDIT-FE-HISTORY-NAV-3).
-          <Link className="icon-btn" to={hrefFor("trips")} aria-label="Сменить поездку">
+          <Link className="icon-btn" to={href("trips")} aria-label="Сменить поездку">
             <Icon name="chevron-updown" size={18} />
           </Link>
         ) : null}
 
         {rootless ? (
           <div className="trip-switch">
-            <span className="trip-name">Trip Budget</span>
+            {/* Outside a trip the header carries the brand, not a trip name (Ф1 §1). */}
+            <BrandLockup size="sm" />
           </div>
         ) : (
           <div className="trip-switch">
@@ -267,31 +287,42 @@ export function AppShell({
       </main>
 
       {/* ── mobile bottom tabs (<1024px) ────────────────────────────────── */}
-      <nav className="bottom-nav">
-        {BOTTOM_NAV_ORDER.map((item) => {
-          const isActive = active === item;
-          if (item === "add") {
+      {tripScoped ? (
+        <nav
+          className="bottom-nav"
+          // The cell count comes from the item list, so the grid can never disagree with it.
+          style={{ "--nav-cells": BOTTOM_NAV_ORDER.length } as CSSProperties}
+        >
+          {BOTTOM_NAV_ORDER.map((item) => {
+            const isActive = active === item;
+            if (item === "add") {
+              return (
+                <Link
+                  key={item}
+                  to={href("add")}
+                  aria-label="Добавить расход"
+                  aria-current={isActive ? "page" : undefined}
+                >
+                  <span className="fab-plus">
+                    <Icon name="add" />
+                  </span>
+                </Link>
+              );
+            }
             return (
-              <Link key={item} to={hrefFor("add")} aria-label="Добавить расход" aria-current={isActive ? "page" : undefined}>
-                <span className="fab-plus">
-                  <Icon name="add" />
-                </span>
+              <Link
+                key={item}
+                to={href(item)}
+                className={isActive ? "active" : undefined}
+                aria-current={isActive ? "page" : undefined}
+              >
+                <Icon name={NAV_ICONS[item]} />
+                <span>{NAV_LABELS[item]}</span>
               </Link>
             );
-          }
-          return (
-            <Link
-              key={item}
-              to={hrefFor(item)}
-              className={isActive ? "active" : undefined}
-              aria-current={isActive ? "page" : undefined}
-            >
-              <Icon name={NAV_ICONS[item]} />
-              <span>{NAV_LABELS[item]}</span>
-            </Link>
-          );
-        })}
-      </nav>
+          })}
+        </nav>
+      ) : null}
     </div>
   );
 }

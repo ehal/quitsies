@@ -15,6 +15,8 @@ export interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>,
   off?: boolean;
   /** Person display name → drives the leading Avatar initials + label. */
   name?: string;
+  /** The person's stable id → the avatar's duet colour (Ф1). */
+  personId?: string | number;
   /** Explicit label override (defaults to `name`). */
   children?: ReactNode;
   /** Show the leading avatar (default true). */
@@ -22,7 +24,15 @@ export interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>,
   className?: string;
 }
 
-export function Chip({ on = false, off = false, name, children, avatar = true, ...rest }: ChipProps) {
+export function Chip({
+  on = false,
+  off = false,
+  name,
+  personId,
+  children,
+  avatar = true,
+  ...rest
+}: ChipProps) {
   const classes = ["chip", on ? "is-on" : null, off ? "is-off" : null, rest.className].filter(Boolean).join(" ");
   const { className: _c, type, ...restNoClass } = rest;
   void _c;
@@ -34,7 +44,7 @@ export function Chip({ on = false, off = false, name, children, avatar = true, .
       aria-checked={on}
       {...restNoClass}
     >
-      {avatar && name ? <Avatar size="sm" name={name} /> : null}
+      {avatar && name ? <Avatar size="sm" name={name} personId={personId} /> : null}
       <span>{children ?? name}</span>
       {on ? <Icon name="check" size={16} className="check" /> : null}
     </button>

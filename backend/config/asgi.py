@@ -1,4 +1,4 @@
-"""ASGI config for the Trip Budget Planner backend."""
+"""ASGI config for the Quitsies backend."""
 
 import os
 

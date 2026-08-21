@@ -142,7 +142,7 @@ export function SharesTable({ breakdown, persons, currency, minorUnits }: Shares
               <div className="card flat card-pad stack-2">
                 {paid.map((row) => (
                   <span className="av-tag pay" key={row.id} style={{ border: 0, padding: 0 }}>
-                    <Avatar payer name={nameOf(row.id)} />
+                    <Avatar payer name={nameOf(row.id)} personId={row.id} />
                     {nameOf(row.id)}
                     <Money value={row.amount} currency={currency} minorUnits={minorUnits} />
                   </span>
@@ -175,7 +175,7 @@ export function SharesTable({ breakdown, persons, currency, minorUnits }: Shares
                   <tr key={row.person}>
                     <td>
                       <div className="who-cell">
-                        <Avatar name={nameOf(row.person)} />
+                        <Avatar name={nameOf(row.person)} personId={row.person} />
                         <span className="nm">{nameOf(row.person)}</span>
                       </div>
                     </td>
@@ -205,7 +205,11 @@ export function SharesTable({ breakdown, persons, currency, minorUnits }: Shares
               ? perPayerCharge.map((row) => (
                   <div className="edge" key={`charge-${row.payer}`}>
                     <div className="who">
-                      <Avatar payer={payerIds.has(row.payer)} name={nameOf(row.payer)} />
+                      <Avatar
+                        payer={payerIds.has(row.payer)}
+                        name={nameOf(row.payer)}
+                        personId={row.payer}
+                      />
                       <span className="nm">{nameOf(row.payer)}</span>
                     </div>
                     <div className="edge-amt">
@@ -222,7 +226,11 @@ export function SharesTable({ breakdown, persons, currency, minorUnits }: Shares
                   return (
                     <div className="edge" key={`balance-${row.payer}`}>
                       <div className="who">
-                        <Avatar payer={payerIds.has(row.payer)} name={nameOf(row.payer)} />
+                        <Avatar
+                          payer={payerIds.has(row.payer)}
+                          name={nameOf(row.payer)}
+                          personId={row.payer}
+                        />
                         <span className="nm">{nameOf(row.payer)}</span>
                       </div>
                       <div className="edge-amt">
@@ -269,7 +277,7 @@ function LayerAvatars({
       <div className="avatars">
         {ids.map((id) => (
           <span className="av-tag" key={id}>
-            <Avatar name={nameOf(id)} />
+            <Avatar name={nameOf(id)} personId={id} />
             {nameOf(id)}
           </span>
         ))}

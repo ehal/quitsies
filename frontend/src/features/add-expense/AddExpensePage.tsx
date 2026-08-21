@@ -54,7 +54,7 @@ import { newIdempotencyKey } from "../../lib/idempotency";
 import { formatParts } from "../../lib/money";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
-import { AppShell, Banner, Button, Field, Input } from "../../components";
+import { AppShell, Avatar, Banner, Button, Field, Input } from "../../components";
 import { EditReasonSheet } from "./EditReasonSheet";
 import type { NavItem } from "../../components";
 import {
@@ -723,9 +723,17 @@ export function ExpenseSurveyPage({ expenseId }: ExpenseSurveyPageProps) {
                       aria-checked={on}
                       onClick={() => dispatch({ type: "toggleIncluded", memberId: m.id })}
                     >
-                      <span className={`avatar${m.isPayerNode ? " payer" : ""}`} aria-hidden="true">
+                      {/* Ф1 §3 — the same duet the person wears everywhere else. The chip predates
+                          the Avatar primitive and hand-rolled the span; it now goes through the
+                          primitive so the colour cannot drift from the balances screen. */}
+                      <Avatar
+                        size="sm"
+                        payer={m.isPayerNode}
+                        personId={m.id}
+                        aria-hidden="true"
+                      >
                         {m.name.slice(0, 2)}
-                      </span>
+                      </Avatar>
                       <span className="nm">{m.name}</span>
                       {on ? (
                         <svg

@@ -9,6 +9,10 @@ export type { IconName } from "./Icon";
 export { CategoryIcon, categoryGlyph } from "./CategoryIcon";
 export type { CategoryIconProps } from "./CategoryIcon";
 
+// ── Brand ─────────────────────────────────────────────────────────────────
+export { BrandMark, BrandLockup } from "./BrandMark";
+export type { BrandMarkProps, BrandLockupProps, BrandTone } from "./BrandMark";
+
 // ── Leaf primitives ─────────────────────────────────────────────────────────
 export { Money } from "./Money";
 export type { MoneyProps, MoneyKind } from "./Money";
@@ -36,6 +40,9 @@ export type { TagProps } from "./Tag";
 
 export { Segmented } from "./Segmented";
 export type { SegmentedProps, SegmentedOption } from "./Segmented";
+
+export { ThemeChoice } from "./ThemeChoice";
+export type { ThemeChoiceProps } from "./ThemeChoice";
 
 export { Reconcile } from "./Reconcile";
 export type { ReconcileProps } from "./Reconcile";

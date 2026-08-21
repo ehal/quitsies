@@ -1,5 +1,5 @@
 /* ============================================================
-   Trip Budget Planner — shared design system  (v2 · Airbnb direction)
+   Quitsies — shared design system  (v2 · Airbnb direction)
    Generated from tokens.json (W3C DTCG). Light theme.
 
    Direction: warm geometric-humanist sans (Plus Jakarta Sans, a
@@ -27,6 +27,19 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html { -webkit-text-size-adjust: 100%; }
+
+/* Ф1 — `color-scheme` is what the BROWSER paints with, and no custom property reaches it: the
+   scrollbar, the native checkbox, the select caret and the date picker are drawn by the UA, not by
+   this stylesheet. Without these three rules a dark app kept a white scrollbar down its side and a
+   white checkbox in its category form — the two most visible «светлые дыры» of the sweep. The
+   selectors mirror the ones tokens.css uses for the dark value set; they are here rather than in
+   the generated file because this is a real property, not a token. */
+:root { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"],
+  :root:not([data-theme]) { color-scheme: dark; }
+}
 body {
   font-family: var(--font-body);
   font-size: 16px;
@@ -84,6 +97,10 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
   position: relative;
   padding-bottom: 88px; /* room for bottom nav (mobile) */
 }
+/* Ф1 / R03-R04: outside a trip there IS no bottom bar — every trip-scoped destination would be a
+   dead link, and a bar of dead links is worse than no bar. Without the bar there is nothing to
+   clear, so the reserved 88px becomes a gap at the end of the list. */
+.app.no-nav { padding-bottom: var(--sp-8); }
 
 /* mobile top bar (trip switcher) */
 .app-header {
@@ -106,7 +123,10 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .bottom-nav {
   position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
   width: 100%; max-width: var(--container); z-index: 30;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  /* Ф1: the cell count follows the nav item LIST (AppShell sets --nav-cells from its array), so
+     Ф5 can add «Покупки» without touching this rule. 4 is the current shape:
+     Балансы · История · [+] · Отчёты. */
+  display: grid; grid-template-columns: repeat(var(--nav-cells, 4), 1fr);
   background: color-mix(in oklab, var(--surface) 94%, transparent);
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--border);
@@ -133,11 +153,9 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
   display: flex; align-items: center; gap: var(--sp-3);
   padding: var(--sp-2) var(--sp-2) var(--sp-6);
 }
-.side-rail .rail-glyph {
-  width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
-  background: var(--accent); display: grid; place-items: center; box-shadow: var(--e1);
-}
-.side-rail .rail-glyph svg { width: 21px; height: 21px; stroke: var(--on-accent); stroke-width: 1.9; fill: none; }
+/* Ф1: the rail glyph IS the brand tile now (it used to be the balances «scales» icon on a flat
+   coral square). Only the size is rail-specific. */
+.side-rail .rail-brand .brand-tile { --tile-size: 38px; }
 .side-rail .rail-brand .nm { font-family: var(--font-display); font-weight: 800; font-size: 16px; letter-spacing: -0.02em; line-height: 1.1; }
 .side-rail .rail-brand .sb { font-size: 12px; color: var(--fg-subtle); }
 
@@ -297,7 +315,7 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .input:focus, .select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 .input.money-input { text-align: right; font-variant-numeric: tabular-nums lining-nums; font-weight: 600; }
 .input-error { border-color: var(--danger); }
-.input-error:focus { box-shadow: 0 0 0 3px oklch(56% 0.185 27 / 0.22); }
+.input-error:focus { box-shadow: 0 0 0 3px var(--danger-ring); }
 .field-error { color: var(--danger); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
 .input-affix { position: relative; display: flex; align-items: center; }
 .input-affix .affix { position: absolute; left: var(--sp-4); color: var(--fg-subtle); font-weight: 600; pointer-events: none; }
@@ -329,6 +347,52 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .avatar.sm { width: 30px; height: 30px; font-size: 12px; }
 .avatar.lg { width: 48px; height: 48px; font-size: 17px; }
 .avatar.payer { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent); }
+
+/* Ф1 — fallback duets (Профиль и аватарки, артборд P0). One of 8 gradient+initials pairs, picked
+   by hash(personId) % 8 in lib/avatarDuet.ts. The COLOURS are three custom properties per duet,
+   each with a light and a dark value in tokens.css — so flipping the theme restyles every avatar
+   with no React involved. `.duet` is the marker the component always adds alongside `.duet-N`;
+   it drops the hairline the neutral avatar wears, which on a gradient reads as a rim.
+   The payer ring (above) and any stack separator are box-shadows, so they still draw ON TOP. */
+.avatar.duet { border-color: transparent; }
+.avatar.duet-1 { background: linear-gradient(160deg, var(--duet-1-a), var(--duet-1-b)); color: var(--duet-1-c); }
+.avatar.duet-2 { background: linear-gradient(160deg, var(--duet-2-a), var(--duet-2-b)); color: var(--duet-2-c); }
+.avatar.duet-3 { background: linear-gradient(160deg, var(--duet-3-a), var(--duet-3-b)); color: var(--duet-3-c); }
+.avatar.duet-4 { background: linear-gradient(160deg, var(--duet-4-a), var(--duet-4-b)); color: var(--duet-4-c); }
+.avatar.duet-5 { background: linear-gradient(160deg, var(--duet-5-a), var(--duet-5-b)); color: var(--duet-5-c); }
+.avatar.duet-6 { background: linear-gradient(160deg, var(--duet-6-a), var(--duet-6-b)); color: var(--duet-6-c); }
+.avatar.duet-7 { background: linear-gradient(160deg, var(--duet-7-a), var(--duet-7-b)); color: var(--duet-7-c); }
+.avatar.duet-8 { background: linear-gradient(160deg, var(--duet-8-a), var(--duet-8-b)); color: var(--duet-8-c); }
+
+/* ---- brand: the «Донат» sign + wordmark (Ф1) --------------- */
+/* Компоненты, паттерн 18. The Q-pie: a ring with one wedge lifted out (that wedge is «твоя доля»)
+   and the knife that cut it as the Q's tail. Filled shapes, never strokes — the counter of the
+   ring has to survive down to 16px, and a stroked version closes up there.
+   The tile is theme-INVARIANT coral (see --brand-* in tokens.css): it is the identity, the same
+   way an app icon is, and inverting it in dark would read as a second product. */
+.brand-tile {
+  --tile-size: 44px;
+  width: var(--tile-size); height: var(--tile-size);
+  border-radius: 26%;              /* the design's tile radius, proportional so it holds at any size */
+  flex-shrink: 0;
+  display: inline-grid; place-items: center;
+  background: linear-gradient(150deg, var(--brand-from), var(--brand-to));
+  box-shadow: var(--e1);
+}
+.brand-tile.sm { --tile-size: 30px; }
+.brand-tile.lg { --tile-size: 64px; }
+.brand-tile .brand-mark { width: 64%; height: 64%; }
+/* The knife carries a hairline stroke of its own colour so its point does not thin away at small
+   sizes. `svg { stroke-width: 1.75 }` (bottom of this file) would otherwise win over the SVG
+   attribute and fatten it — this rule outranks it. */
+.brand-mark path { stroke-width: 1.5; }
+.brand-lockup { display: inline-flex; align-items: center; gap: var(--sp-3); }
+.brand-wordmark {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
 
 /* ---- list rows / edge list -------------------------------- */
 .row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); min-height: 56px; }
@@ -365,11 +429,14 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .segmented button.active { background: var(--surface); color: var(--fg); box-shadow: var(--e1); }
 
 /* ---- bottom sheet (mobile) / dialog (desktop) ------------- */
-.sheet-scrim { position: fixed; inset: 0; background: oklch(23% 0.012 50 / 0.34); z-index: 40; animation: fade-in var(--dur-base) var(--ease-out); }
+.sheet-scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; animation: fade-in var(--dur-base) var(--ease-out); }
 .sheet {
   position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
   width: 100%; max-width: var(--container); z-index: 41;
-  background: var(--surface);
+  /* D0: sheets/popovers/toasts are the TOP lightness step. Identical to --surface in light (both
+     are white), one step above it in dark — which is the whole reason the dark theme reads depth
+     at all, since its shadows are near-invisible by design. */
+  background: var(--surface-raised);
   border-radius: var(--r-lg) var(--r-lg) 0 0;
   box-shadow: var(--e3);
   animation: sheet-up var(--dur-slow) var(--ease-spring);
@@ -391,7 +458,7 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 
 /* ---- skeleton (loading) ----------------------------------- */
 .skeleton {
-  background: linear-gradient(90deg, var(--surface-sunken) 25%, oklch(94% 0.006 72) 37%, var(--surface-sunken) 63%);
+  background: linear-gradient(90deg, var(--surface-sunken) 25%, var(--skeleton-hi) 37%, var(--surface-sunken) 63%);
   background-size: 400% 100%;
   animation: shimmer 1.4s ease-in-out infinite;
   border-radius: 7px;
@@ -408,7 +475,7 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .toast {
   position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%);
   z-index: 50; display: flex; align-items: center; gap: var(--sp-2);
-  background: var(--fg); color: var(--bg);
+  background: var(--toast-bg); color: var(--toast-fg);
   padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md);
   box-shadow: var(--e3); font-size: 14px; font-weight: 600;
   animation: toast-in var(--dur-slow) var(--ease-out);

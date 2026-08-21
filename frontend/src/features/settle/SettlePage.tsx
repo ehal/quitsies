@@ -191,7 +191,13 @@ export function SettlePage() {
         {/* direction visual: debtor → creditor (presentation only) */}
         <div className={styles.flow}>
           <div className={styles.node}>
-            <Avatar payer name={nameOf(fromId)} size="lg" />
+            {/* Number("") is NaN before a payer is picked — no person, so no duet. */}
+            <Avatar
+              payer
+              name={nameOf(fromId)}
+              personId={Number.isFinite(fromId) ? fromId : undefined}
+              size="lg"
+            />
             <span className={styles.nm}>{nameOf(fromId) || "—"}</span>
             <span className={styles.role}>платит</span>
           </div>
@@ -200,7 +206,12 @@ export function SettlePage() {
             <span className={styles.arrowLbl}>отдаёт</span>
           </div>
           <div className={styles.node}>
-            <Avatar payer name={nameOf(toId)} size="lg" />
+            <Avatar
+              payer
+              name={nameOf(toId)}
+              personId={Number.isFinite(toId) ? toId : undefined}
+              size="lg"
+            />
             <span className={styles.nm}>{nameOf(toId) || "—"}</span>
             <span className={styles.role}>получает</span>
           </div>

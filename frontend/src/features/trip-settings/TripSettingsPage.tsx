@@ -57,6 +57,7 @@ import {
   Select,
   Skeleton,
   Tag,
+  ThemeChoice,
   Toast,
 } from "../../components";
 import type { NavItem } from "../../components";
@@ -753,6 +754,33 @@ export function TripSettingsPage() {
               >
                 Добавить категорию
               </Button>
+            </div>
+          </div>
+        </Card>
+      </section>
+
+      {/* ── 4. Appearance (Ф1 §2) ───────────────────────────────────────────── */}
+      {/* Parked here, not owned here. The theme is a property of THIS DEVICE and the person
+          holding it, not of the trip — but trip settings is the only settings surface that exists
+          until Ф4 builds the profile, and a switch nobody can find is not a switch. The hint says
+          so plainly, so nobody expects it to travel with the trip. */}
+      <section className={styles.block}>
+        <div className="section-label">
+          <h2 className="t-heading">Оформление</h2>
+        </div>
+        <Card>
+          <div className="card-pad">
+            <div className="field">
+              {/* A <span>, not a <label>: the control below is a radiogroup, and a `for=` that
+                  points at a group rather than a single input labels nothing. */}
+              <span className="label" id="s-theme-label">
+                Тема
+              </span>
+              <ThemeChoice labelledBy="s-theme-label" />
+              <span className="hint">
+                Настройка этого устройства — у других участников поездки она своя. «Система»
+                следует за настройкой телефона.
+              </span>
             </div>
           </div>
         </Card>

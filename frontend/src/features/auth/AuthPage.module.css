@@ -10,6 +10,10 @@
   min-height: 100dvh;
   display: grid;
   grid-template-columns: 1fr;
+  /* R01 «один центр тяжести»: the brand and the card are ONE centred group. The two rows used to
+     stretch to fill the viewport, so on a phone the screen opened with a hole down its middle and
+     the eye had to travel past it to find the form. */
+  align-content: center;
 }
 
 /* ---------- LEFT / TOP : warm brand + value panel ---------- */
@@ -25,36 +29,22 @@
   gap: var(--sp-3);
   justify-content: center;
 }
-.mk {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--r-md);
-  flex-shrink: 0;
-  background: var(--accent);
-  display: grid;
-  place-items: center;
-  box-shadow: var(--e1);
+/* Ф1: the mark and the wordmark come from the shared BrandLockup (.brand-tile / .brand-wordmark
+   in design-system.css), so the screen-local .mk / .wm / .sb rules are gone. Only the entry
+   screen's own size for the wordmark stays here. */
+.brandMark :global(.brand-wordmark) {
+  font-size: 26px;
 }
-.mk svg {
-  width: 24px;
-  height: 24px;
-  stroke: var(--on-accent);
-  stroke-width: 1.9;
-  fill: none;
-}
-.wm {
-  font-family: var(--font-display);
-  font-weight: 800;
-  font-size: 20px;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
-}
-.wm .sb {
-  display: block;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fg-subtle);
-  letter-spacing: 0;
+
+/* The value line under the lockup — the one sentence a first-time visitor is owed, and what
+   replaces the tagline the wordmark used to carry. */
+.pitchLine {
+  margin: var(--sp-3) auto 0;
+  max-width: 32ch;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg-muted);
 }
 
 /* value prop + spot illustration — hidden on small mobile, visible from larger phones up */
@@ -85,10 +75,9 @@
   height: auto;
   display: block;
 }
-.brandFoot {
-  font-size: 13px;
-  color: var(--fg-subtle);
-}
+/* .brandFoot is gone with the «Greek Islands · 6 дней · 6 участников» line it styled: that was
+   mockup scaffolding shipped by accident, and a first-time visitor read it as a trip that already
+   existed and was somehow theirs (audit item 02). */
 
 /* ---------- RIGHT / BOTTOM : auth card ---------- */
 .panel {
@@ -198,6 +187,11 @@
     flex-direction: column;
     align-items: center;
     margin-top: var(--sp-6);
+  }
+  /* From here up the .pitch block below states the same thing at length, so the one-line version
+     stands down rather than saying it twice on the same screen. */
+  .pitchLine {
+    display: none;
   }
   .pitch h1,
   .pitch p {

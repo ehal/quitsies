@@ -78,11 +78,11 @@ export function TripsPage() {
       accountEmail={user?.email}
       onLogout={signOut.run}
     >
-      {/* mobile head (kicker + display title); desktop uses the AppShell page-head above */}
+      {/* mobile head (display title); desktop uses the AppShell page-head above.
+          Ф1: the «Trip Budget Planner» kicker above the title is gone. The header right above it
+          now carries the sign and the word «Quitsies», and the brand name twice in 40 vertical
+          pixels is not branding, it is a stutter. */}
       <div className={styles.tripsHead}>
-        <p className="t-kicker" style={{ marginBottom: 6 }}>
-          Trip Budget Planner
-        </p>
         <h1 className="t-display">Мои&nbsp;поездки</h1>
       </div>
 

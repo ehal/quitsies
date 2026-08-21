@@ -22,7 +22,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { login, register as registerAccount } from "../../api/auth";
 import { isLoginCredentialsError, toUiError } from "../../lib/errors";
-import { Banner, Button, Field, Input, Segmented } from "../../components";
+import { Banner, BrandLockup, Button, Field, Input, Segmented } from "../../components";
 import { loginSchema, registerSchema } from "./authSchemas";
 import type { LoginValues, RegisterValues } from "./authSchemas";
 import styles from "./AuthPage.module.css";
@@ -343,16 +343,16 @@ function RevealButton({ shown, onToggle }: { shown: boolean; onToggle: () => voi
 function BrandPanel(): ReactNode {
   return (
     <section className={styles.brand}>
+      {/* Ф1 §1 — the «Донат» sign and «Quitsies», in place of the scales and «Trip Budget». The
+          «кто кому должен» tagline under the wordmark goes with them: the entry screen states its
+          value in the sentence below, and the same claim twice, five words apart, read as a
+          stutter rather than a promise. */}
       <div className={styles.brandMark}>
-        <span className={styles.mk} aria-hidden="true">
-          <svg viewBox="0 0 24 24">
-            <path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z" />
-          </svg>
-        </span>
-        <span className={styles.wm}>
-          Trip Budget<span className={styles.sb}>кто кому должен</span>
-        </span>
+        <BrandLockup />
       </div>
+      <p className={styles.pitchLine}>
+        Делит счета поездки и считает, кто кому должен — без ссор над чеком.
+      </p>
 
       <div className={styles.pitch}>
         <div className={`t-kicker ${styles.pitchKicker}`}>Бюджет поездки</div>
@@ -400,7 +400,6 @@ function BrandPanel(): ReactNode {
         </svg>
       </div>
 
-      <div className={styles.brandFoot}>Greek Islands · 6 дней · 6 участников</div>
     </section>
   );
 }

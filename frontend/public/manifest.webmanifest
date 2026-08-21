@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Trip Budget Planner",
-  "short_name": "Trip Budget",
-  "description": "Кто кому должен после общей поездки — доли, алкоголь отдельно, кто за кого платит.",
+  "name": "Quitsies",
+  "short_name": "Quitsies",
+  "description": "Делит счета поездки и считает, кто кому должен — без ссор над чеком.",
   "lang": "ru",
   "dir": "ltr",
   "start_url": "/",

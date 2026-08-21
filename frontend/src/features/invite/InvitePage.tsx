@@ -21,7 +21,7 @@ import { acceptInvitation, previewInvitation } from "../../api/invitations";
 import { queryKeys } from "../../api/queryKeys";
 import { useSession } from "../../app/SessionProvider";
 import { toUiError } from "../../lib/errors";
-import { Banner, Button, Skeleton } from "../../components";
+import { Banner, BrandLockup, Button, Skeleton } from "../../components";
 import styles from "./InvitePage.module.css";
 
 const DEAD_LINK_TITLE = "Ссылка больше не действует";
@@ -86,6 +86,12 @@ export function InvitePage() {
 
   return (
     <div className={styles.wrap}>
+      {/* Ф1 §1 — the invite landing is the first thing a person sees who has never used the app,
+          and it used to open with a bare card that named someone else's trip. The sign says whose
+          app they have been sent to before they decide whether to join it. */}
+      <div className={styles.brand}>
+        <BrandLockup />
+      </div>
       <section className={`card ${styles.card}`}>
         <div className="card-pad">
           {preview.isLoading || sessionLoading ? (

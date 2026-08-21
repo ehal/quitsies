@@ -1,4 +1,4 @@
-"""WSGI config for the Trip Budget Planner backend."""
+"""WSGI config for the Quitsies backend."""
 
 import os
 

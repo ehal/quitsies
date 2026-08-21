@@ -6,7 +6,14 @@
          home indicator, and ACTIVATES env(safe-area-inset-*) — the bottom nav and the sheet both
          pad themselves with it (design-system.css). -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Trip Budget Planner</title>
+    <title>Quitsies</title>
+
+    <!-- Ф1 — theme bootstrap. Synchronous and FIRST: it stamps <html data-theme> from the stored
+         preference before anything paints, so a person who chose «Тёмная» on a light device never
+         sees the cream screen flash past. A separate file rather than an inline script because the
+         production CSP is `default-src 'self'` with no 'unsafe-inline' for scripts — inline would
+         work in dev and be silently blocked in prod. -->
+    <script src="/theme-boot.js"></script>
 
     <!-- PWA (FE-07) — INSTALLABILITY, NOT OFFLINE. There is deliberately no service worker: the
          app's answer to a dead connection is an honest «попробуйте ещё раз», and a caching worker
@@ -14,10 +21,18 @@
          What this buys is a home-screen icon that launches chrome-less, which is what a group
          entering expenses on their phones actually needs. -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <!-- #FCFAF7 is --bg, oklch(98.5% 0.004 75), converted to sRGB. It MUST stay equal to the
-         manifest's theme_color (a test pins that) — the mobile header is the same colour, so the
-         Android status bar blends into it instead of drawing a band. -->
-    <meta name="theme-color" content="#FCFAF7" />
+    <!-- Ф1 — one per theme. #FCFAF7 is --bg light, oklch(98.5% 0.004 75); #13100D is --bg dark,
+         oklch(17.5% 0.008 60); both converted to sRGB by hand (style-dictionary does not emit
+         sRGB). The mobile header is the same colour, so the Android status bar blends into it
+         instead of drawing a band — in EITHER theme. The light one must stay equal to the
+         manifest's theme_color (a test pins that); a manifest has no media-aware colour, so it
+         carries the light value and these metas are what actually switch.
+         NOTE the two `media` attributes cover only the OS preference, which is what the browser
+         chrome exposes; a person who overrides the app to dark on a light phone keeps a light
+         status bar. Fixing that needs JS to rewrite this tag and is left to Ф4, where the theme
+         control moves into the profile. -->
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FCFAF7" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#13100D" />
 
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -26,7 +41,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Trip Budget" />
+    <meta name="apple-mobile-web-app-title" content="Quitsies" />
   </head>
   <body>
     <div id="root"></div>

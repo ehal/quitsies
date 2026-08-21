@@ -13,6 +13,9 @@
 //   5. The <meta name="theme-color"> and the manifest's theme_color agree. They are hand-copied
 //      sRGB conversions of an OKLCH design token (style-dictionary does not emit sRGB), so this is
 //      the only thing standing between a token change and a mismatched status bar.
+//   6. (Ф1) The theme bootstrap is a real, linked FILE and it agrees with lib/theme.ts about the
+//      storage key. Both halves fail silently: an inline script would be killed by the production
+//      CSP, and a drifted key would make the saved theme quietly stop applying before paint.
 //
 // Modelled on styles/tokens.parity.test.ts — plain node:fs, no jsdom features needed.
 
@@ -84,7 +87,7 @@ describe("index.html — the PWA head", () => {
 describe("manifest.webmanifest — the install contract", () => {
   it("declares every field an install reads", () => {
     expect(manifest.id).toBe("/");
-    expect(manifest.name).toBe("Trip Budget Planner");
+    expect(manifest.name).toBe("Quitsies");
     expect(manifest.start_url).toBe("/");
     expect(manifest.scope).toBe("/");
     expect(manifest.display).toBe("standalone");
@@ -141,14 +144,70 @@ describe("the icon files themselves", () => {
   });
 });
 
+/** Every `<meta name="theme-color">`, as {media, content}. Order follows the document. */
+function themeColorMetas(): { media: string | null; content: string }[] {
+  return [...INDEX_HTML.matchAll(/<meta\s+name="theme-color"[^>]*>/g)].map((tag) => ({
+    media: tag[0].match(/media="([^"]+)"/)?.[1] ?? null,
+    content: (tag[0].match(/content="(#[0-9A-Fa-f]{6})"/) ?? [])[1] ?? "",
+  }));
+}
+
 describe("colour parity with the design tokens", () => {
-  it("the theme-color meta matches the manifest's theme_color", () => {
+  it("declares a theme-color per scheme (Ф1)", () => {
+    // The status bar has to follow the theme too, or a dark app wears a cream band across the top.
+    const metas = themeColorMetas();
+    const light = metas.find((m) => m.media?.includes("light"));
+    const dark = metas.find((m) => m.media?.includes("dark"));
+    expect(light, "no light theme-color meta").toBeDefined();
+    expect(dark, "no dark theme-color meta").toBeDefined();
+    expect(light?.content).not.toBe(dark?.content);
+  });
+
+  it("the LIGHT theme-color matches the manifest's theme_color", () => {
     // Both are hand-copied sRGB conversions of --bg (oklch(98.5% 0.004 75)); style-dictionary does
     // not emit sRGB, so nothing derives them automatically. A token change that updates only one of
     // them leaves the Android status bar drawing a band against the header it is meant to blend
     // into — visible on every screen, and easy to miss in review.
-    const match = INDEX_HTML.match(/name="theme-color"\s+content="(#[0-9A-Fa-f]{6})"/);
-    expect(match, "no theme-color meta in index.html").not.toBeNull();
-    expect(match?.[1].toUpperCase()).toBe(manifest.theme_color.toUpperCase());
+    //
+    // Only the light one: a web app manifest has no media-aware colour, so it carries the light
+    // value and the metas above are what actually switch.
+    const light = themeColorMetas().find((m) => m.media?.includes("light"));
+    expect(light?.content.toUpperCase()).toBe(manifest.theme_color.toUpperCase());
+  });
+
+  it("the DARK theme-color is --bg dark, oklch(17.5% 0.008 60) in sRGB", () => {
+    const dark = themeColorMetas().find((m) => m.media?.includes("dark"));
+    expect(dark?.content.toUpperCase()).toBe("#13100D");
+  });
+});
+
+describe("the theme bootstrap (Ф1)", () => {
+  const BOOT = resolve(PUBLIC_DIR, "theme-boot.js");
+
+  it("index.html loads it as a real file, not as an inline script", () => {
+    // The production CSP is `default-src 'self'` with no 'unsafe-inline' for scripts
+    // (frontend/nginx.conf), so an inline bootstrap works in dev and is blocked in prod — the
+    // worst possible split, and invisible from inside the app.
+    expect(INDEX_HTML).toContain('<script src="/theme-boot.js"></script>');
+    expect(existsSync(BOOT)).toBe(true);
+  });
+
+  it("runs before the app bundle, so there is no flash of the wrong theme", () => {
+    expect(INDEX_HTML.indexOf("/theme-boot.js")).toBeLessThan(
+      INDEX_HTML.indexOf("/src/main.tsx"),
+    );
+  });
+
+  it("agrees with lib/theme.ts about the key and the default", () => {
+    // The bootstrap cannot import the module (that would need the bundler, which is the whole
+    // point of not doing it), so the two carry the same literals and this is what keeps them
+    // honest. A drift here does not throw — the saved theme just stops applying before paint.
+    const boot = readFileSync(BOOT, "utf8");
+    const module = readFileSync(resolve(HERE, "lib/theme.ts"), "utf8");
+    const key = module.match(/THEME_STORAGE_KEY = "([^"]+)"/)?.[1];
+    const fallback = module.match(/DEFAULT_THEME_PREF: ThemePref = "([^"]+)"/)?.[1];
+    expect(key, "could not read THEME_STORAGE_KEY from lib/theme.ts").toBeTruthy();
+    expect(boot).toContain(`STORAGE_KEY = "${key}"`);
+    expect(boot).toContain(`DEFAULT = "${fallback}"`);
   });
 });

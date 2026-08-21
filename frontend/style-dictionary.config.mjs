@@ -15,24 +15,48 @@
 // excluded so no stray --0/--warmgray-* leak into :root). color/css and
 // size/rem are intentionally OMITTED so OKLCH colors and px sizes pass through
 // verbatim (per RESEARCH §Style Dictionary v5 Pipeline build-wiring note).
+//
+// Ф1 — DARK THEME. tokens.dark.json carries a SECOND value for the SAME token
+// names (colors + shadows only; radii/space/type/motion are theme-invariant).
+// It is not a separate SD platform: its values are all literals, so the format
+// below walks it directly with the same flat-name rule and appends two more
+// blocks to the ONE generated file:
+//
+//     :root                                  { light }
+//     [data-theme="dark"]                    { dark  }
+//     @media (prefers-color-scheme: dark) {
+//       [data-theme="system"], :root:not([data-theme]) { dark }
+//     }
+//
+// `[data-theme="system"]` is the default the app writes on <html> (lib/theme.ts,
+// set by an inline script in index.html before first paint). The bare
+// `:root:not([data-theme])` sibling keeps a dark-preferring OS correct in the
+// instant before that script runs and in any context that renders the CSS
+// without the app (Storybook-ish previews, a printed stylesheet).
 
+import { readFileSync } from "node:fs";
 import StyleDictionary from "style-dictionary";
+
+// --- the ONE naming rule, shared by the light build and the dark walk -------
+function flatName(path) {
+  const [group] = path;
+  const last = path[path.length - 1];
+  if (group === "space") return `sp-${last}`;
+  if (group === "radius") return `r-${last}`;
+  if (group === "size") return last === "rail" ? "rail-w" : last; // container, shell-max
+  if (group === "type" && path[1] === "family") return `font-${last}`;
+  if (group === "motion" && path[1] === "duration") return `dur-${last}`;
+  if (group === "motion" && path[1] === "easing") return `ease-${last}`;
+  if (group === "duet") return `duet-${path[1]}-${path[2]}`; // duet.3.b -> --duet-3-b
+  if (group === "brand") return `brand-${last}`; // brand.segment -> --brand-segment
+  return last; // color.semantic.*, shadow.* -> bare semantic name (bg, fg-muted, e1, accent-ring, ...)
+}
 
 // --- custom name transform: token.path -> bare flat CSS var name ---
 StyleDictionary.registerTransform({
   name: "name/tbp-flat",
   type: "name",
-  transform: (token) => {
-    const [group] = token.path;
-    const last = token.path[token.path.length - 1];
-    if (group === "space") return `sp-${last}`;
-    if (group === "radius") return `r-${last}`;
-    if (group === "size") return last === "rail" ? "rail-w" : last; // container, shell-max
-    if (group === "type" && token.path[1] === "family") return `font-${last}`;
-    if (group === "motion" && token.path[1] === "duration") return `dur-${last}`;
-    if (group === "motion" && token.path[1] === "easing") return `ease-${last}`;
-    return last; // color.semantic.*, shadow.* -> bare semantic name (bg, fg-muted, e1, accent-ring, ...)
-  },
+  transform: (token) => flatName(token.path),
 });
 
 // --- filter: emit ONLY the flat vars design-system.css consumes ---
@@ -51,8 +75,76 @@ StyleDictionary.registerFilter({
     // type: only the font families (weight/scale/numeric are class-level, not :root vars)
     if (group === "type") return sub === "family";
     if (group === "motion") return true;
+    // duet.*: the 8 fallback-avatar gradients (.avatar.duet-N reads --duet-N-a/b/c)
+    if (group === "duet") return true;
+    // brand.*: the «Донат» tile (.brand-tile / components/BrandMark.tsx)
+    if (group === "brand") return true;
     // border.* hairline/strong are not :root vars in design-system.css
     return false;
+  },
+});
+
+// --- the dark overlay, flattened to [name, value, description] triples ------
+// Walked by hand rather than run through SD: every value is a literal (no {alias}
+// references), so the whole of SD's resolution machinery would be a no-op here,
+// and one generated file beats two plus a concat step.
+function darkDeclarations(filePath) {
+  const tree = JSON.parse(readFileSync(filePath, "utf8"));
+  const out = [];
+  const walk = (node, path) => {
+    if (node == null || typeof node !== "object") return;
+    if (Object.hasOwn(node, "$value")) {
+      out.push({ name: flatName(path), value: node.$value, description: node.$description });
+      return;
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (key.startsWith("$")) continue;
+      walk(child, [...path, key]);
+    }
+  };
+  walk(tree, []);
+  return out;
+}
+
+const DARK = darkDeclarations("tokens.dark.json");
+
+function block(selector, declarations, indent = "  ", outdent = "") {
+  const body = declarations
+    .map(({ name, value, description }) =>
+      `${indent}--${name}: ${value};${description ? ` /** ${description} */` : ""}`,
+    )
+    .join("\n");
+  return `${outdent}${selector} {\n${body}\n${outdent}}`;
+}
+
+// --- format: :root (light, from the dictionary) + the two dark blocks -------
+StyleDictionary.registerFormat({
+  name: "tbp/css-themed",
+  format: ({ dictionary }) => {
+    const light = dictionary.allTokens.map((token) => ({
+      name: token.name,
+      value: token.$value ?? token.value,
+      description: token.$description ?? token.comment,
+    }));
+    return [
+      "/**",
+      " * Do not edit directly, this file was auto-generated.",
+      " *",
+      " * Light values come from tokens.build.json, dark from tokens.dark.json.",
+      " * Same names, two value sets — see style-dictionary.config.mjs.",
+      " */",
+      "",
+      block(":root", light),
+      "",
+      "/* ── dark: an explicit user choice ─────────────────────────────────────── */",
+      block('[data-theme="dark"]', DARK),
+      "",
+      "/* ── dark: «как в системе» (the default) ───────────────────────────────── */",
+      "@media (prefers-color-scheme: dark) {",
+      block('[data-theme="system"],\n  :root:not([data-theme])', DARK, "    ", "  "),
+      "}",
+      "",
+    ].join("\n");
   },
 });
 
@@ -65,7 +157,7 @@ const sd = new StyleDictionary({
       files: [
         {
           destination: "tokens.css",
-          format: "css/variables",
+          format: "tbp/css-themed",
           filter: "tbp/consumed",
           options: { outputReferences: false },
         },

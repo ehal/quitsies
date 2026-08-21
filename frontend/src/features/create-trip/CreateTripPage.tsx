@@ -448,6 +448,10 @@ function PayerPreview({
         {groups.map((g) => (
           <div key={g.payer.tempId} className={styles.pvGroup}>
             <div className={styles.pvPayer}>
+              {/* Ф1: deliberately NOT duet-coloured. These people do not exist on the server yet,
+                  so the only id available is a local tempId — and it would hash to a different
+                  colour than the real id does two seconds later, on the very next screen. A
+                  neutral avatar that stays neutral beats a colour that changes. */}
               <span className="avatar payer" aria-hidden="true">
                 {(g.payer.display_name.trim() || "?").slice(0, 2)}
               </span>

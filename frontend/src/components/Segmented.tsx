@@ -25,6 +25,12 @@ export interface SegmentedProps<V extends string> {
   onChange: (value: V) => void;
   /** Accessible group label. */
   "aria-label"?: string;
+  /**
+   * Id of the element that labels the group. Use this instead of `aria-label` when the label is
+   * already ON SCREEN — a visible caption plus an invisible duplicate is two names for one thing,
+   * and they drift.
+   */
+  "aria-labelledby"?: string;
   className?: string;
 }
 
@@ -33,6 +39,7 @@ export function Segmented<V extends string>({
   value,
   onChange,
   "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
   className,
 }: SegmentedProps<V>) {
   return (
@@ -40,6 +47,7 @@ export function Segmented<V extends string>({
       className={["segmented", className].filter(Boolean).join(" ")}
       role="radiogroup"
       aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
     >
       {options.map((opt) => {
         const active = opt.value === value;

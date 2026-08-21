@@ -83,7 +83,9 @@
   height: 10px;
   border-radius: var(--r-sm);
   background: var(--surface-sunken);
-  box-shadow: inset 0 1px 2px oklch(22% 0.011 48 / 0.05);
+  /* A hairline, not a literal drop shadow: the old `inset 0 1px 2px oklch(22% …/0.05)` was a
+     light-theme value that vanished on a dark track, and a track with no edge reads as a gap. */
+  box-shadow: inset 0 0 0 1px var(--border);
   overflow: hidden;
 }
 :global(.bar-fill) {

@@ -7,7 +7,7 @@
 // "Все в расчёте 🎉" is explicitly replaced by a calm check seal). The avatars are the trip's payer
 // nodes (the 3 people who actually owe/are owed); names come from the caller (ActiveTrip persons).
 
-import { Card } from "../../components";
+import { Avatar, Card } from "../../components";
 
 export interface SettledPayer {
   /** The payer node's person id (stable key). */
@@ -19,13 +19,6 @@ export interface SettledPayer {
 export interface AllSettledProps {
   /** The trip's payer nodes — shown as overlapping avatars under the seal. */
   payers: SettledPayer[];
-}
-
-/** Up to two leading letters of a display name (matches the Avatar primitive's derivation). */
-function initialsOf(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return "";
-  return trimmed.split(/\s+/)[0].slice(0, 2);
 }
 
 export function AllSettled({ payers }: AllSettledProps) {
@@ -61,9 +54,10 @@ export function AllSettled({ payers }: AllSettledProps) {
         {payers.length > 0 ? (
           <div className="settled-chips" aria-label="Участники, рассчитавшиеся между собой">
             {payers.map((p) => (
-              <span key={p.id} className="avatar payer" aria-label={p.name}>
-                {initialsOf(p.name)}
-              </span>
+              // Ф1: the hand-rolled <span class="avatar payer"> became the real primitive, so
+              // these get their duet colour like every other avatar. The overlap separator and
+              // the payer ring are box-shadows in the CSS and still draw over the gradient.
+              <Avatar key={p.id} payer name={p.name} personId={p.id} />
             ))}
           </div>
         ) : null}

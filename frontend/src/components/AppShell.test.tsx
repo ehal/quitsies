@@ -20,20 +20,69 @@ function renderShell(ui: Parameters<typeof AppShell>[0]) {
   );
 }
 
+// Ф1 §4: the shell only renders navigation when it is INSIDE a trip, and `hrefFor` is what says
+// so — it is the screen that owns the trip id. Most cases below are in-trip, so they go through
+// this helper; the out-of-trip cases pass no hrefFor on purpose.
+const tripHref = (item: string) => `/trips/1/${item}`;
+function renderInTrip(ui: Parameters<typeof AppShell>[0]) {
+  return renderShell({ hrefFor: tripHref as never, ...ui });
+}
+
 describe("AppShell", () => {
   it("renders all the nav labels (Copywriting Contract)", () => {
-    renderShell({ active: "balances", children: <div>content</div> });
+    renderInTrip({ active: "balances", children: <div>content</div> });
     // Each reading label appears in both the rail and the bottom-nav.
     expect(screen.getAllByText("Балансы").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("История").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("Отчёты").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("Поездки").length).toBeGreaterThanOrEqual(1);
-    // brand subtitle
-    expect(screen.getByText("кто кому должен")).toBeInTheDocument();
+    // Ф1 §1: «Quitsies» and the «Донат» sign, in place of «Trip Budget» and its tagline.
+    expect(screen.getByText("Quitsies")).toBeInTheDocument();
+    expect(screen.queryByText("Trip Budget")).toBeNull();
+    expect(screen.queryByText("кто кому должен")).toBeNull();
+  });
+
+  it('Ф1 §4 — «Поездки» is no longer a nav item, in either chrome', () => {
+    const { container } = renderInTrip({ active: "balances", children: <div>content</div> });
+    // Switching trips lives in the header (and the rail trip-card), both of which are still here.
+    expect(screen.queryByText("Поездки")).toBeNull();
+    expect(screen.getAllByLabelText("Сменить поездку").length).toBeGreaterThanOrEqual(1);
+    // Four cells: Балансы · История · [+] · Отчёты.
+    const bar = container.querySelector(".bottom-nav") as HTMLElement;
+    expect(bar).not.toBeNull();
+    expect(bar.children).toHaveLength(4);
+    // The grid column count comes from the item list, not from a hardcoded 5.
+    expect(bar.style.getPropertyValue("--nav-cells")).toBe("4");
+    // None of the four targets the trip list.
+    for (const link of within(bar).getAllByRole("link")) {
+      expect(link.getAttribute("href")).not.toBe("/trips");
+    }
+  });
+
+  it('Ф1 §4 — a screen with an active="trips" has no active nav item', () => {
+    // /trips, /members and /settings all pass active="trips". With «Поездки» gone from the bar
+    // that simply matches nothing, which is the intent: those screens are not a destination the
+    // bar claims to own.
+    renderInTrip({ active: "trips", children: <div>content</div> });
+    expect(screen.queryAllByRole("link", { current: "page" })).toHaveLength(0);
+  });
+
+  it("Ф1 §4 — outside a trip there is no bottom bar at all", () => {
+    // Every destination would need a trip id. They used to all resolve to /trips, so the bar was
+    // four buttons that did one thing and none of them what their label said (R03/R04:
+    // «вне поездки нижнего бара нет»).
+    const { container } = renderShell({
+      variant: "rootless",
+      active: "trips",
+      children: <div>content</div>,
+    });
+    expect(container.querySelector(".bottom-nav")).toBeNull();
+    expect(container.querySelector(".rail-nav")).toBeNull();
+    // …and the room the bar would have taken is not left as a hole at the end of the page.
+    expect(container.querySelector(".app")?.className).toContain("no-nav");
   });
 
   it('marks active="balances" with aria-current="page" on the Balances nav links', () => {
-    renderShell({ active: "balances", children: <div>content</div> });
+    renderInTrip({ active: "balances", children: <div>content</div> });
     const current = screen.getAllByRole("link", { current: "page" });
     expect(current.length).toBeGreaterThanOrEqual(1);
     // Every current link is a Balances link, and at least one says "Балансы".
@@ -47,8 +96,9 @@ describe("AppShell", () => {
     const { container } = renderShell({ variant: "rootless", active: "trips", children: <div>content</div> });
     expect(screen.queryByLabelText("Сменить поездку")).toBeNull();
     expect(container.querySelector(".rail-trip")).toBeNull();
-    // The rootless mobile header shows the wordmark, not a trip name.
-    expect(screen.getByText("Trip Budget", { selector: ".trip-name" })).toBeInTheDocument();
+    // The rootless mobile header shows the brand lockup, not a trip name.
+    expect(container.querySelector(".trip-name")).toBeNull();
+    expect(screen.getAllByText("Quitsies").length).toBeGreaterThanOrEqual(1);
   });
 
   it('variant="form-back" shows a back control (and a cancel control)', () => {
@@ -60,6 +110,8 @@ describe("AppShell", () => {
   });
 
   it('default variant shows the trip-switch (a real link), no cog, no back/cancel controls', () => {
+    // No hrefFor here on purpose: the trip-switch must still target the trip list when the shell
+    // has no per-trip link builder.
     const { container } = renderShell({
       variant: "default",
       tripName: "Greek Islands",
@@ -82,7 +134,7 @@ describe("AppShell", () => {
   });
 
   it("renders title + subtitle in the desktop page-head", () => {
-    const { container } = renderShell({
+    const { container } = renderInTrip({
       active: "balances",
       title: "Балансы",
       subtitle: "Кто кому должен по поездке Greek Islands",

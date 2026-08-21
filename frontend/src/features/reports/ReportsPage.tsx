@@ -470,7 +470,7 @@ function PersonPanel({
                 <tr key={p.id} className={isLead ? "lead" : undefined}>
                   <td>
                     <span className="who-cell">
-                      <Avatar payer name={p.display_name} />
+                      <Avatar payer name={p.display_name} personId={p.id} />
                       <span>
                         <span className="wc-name">{p.display_name}</span>
                         {subHint ? <span className="wc-sub">{subHint}</span> : null}

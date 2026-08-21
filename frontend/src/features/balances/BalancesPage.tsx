@@ -214,6 +214,8 @@ function BalancesNormal({
               key={`${edge.debtor}-${edge.creditor}-${i}`}
               debtorName={nameOf(edge.debtor)}
               creditorName={nameOf(edge.creditor)}
+              debtorId={edge.debtor}
+              creditorId={edge.creditor}
               amount={edge.amount}
               currency={currency}
               minorUnits={minorUnits}

@@ -74,7 +74,75 @@
       "debit":         { "$value": "oklch(56% 0.130 52)",           "$type": "color", "$description": "You owe — aligned to CSS (56% 0.130 52, was amber.600 60% 0.120 60)" },
       "debit-weak":    { "$value": "oklch(96% 0.038 64)",           "$type": "color", "$description": "Aligned to CSS (was 96% 0.035 72)" },
       "danger":        { "$value": "oklch(56% 0.185 27)",           "$type": "color", "$description": "Aligned to CSS (56% 0.185 27, was red.500 57% 0.180 27)" },
-      "danger-weak":   { "$value": "oklch(96% 0.032 27)",           "$type": "color", "$description": "Aligned to CSS (was 96% 0.03 27)" }
+      "danger-weak":   { "$value": "oklch(96% 0.032 27)",           "$type": "color", "$description": "Aligned to CSS (was 96% 0.03 27)" },
+      "danger-ring":   { "$value": "oklch(56% 0.185 27 / 0.22)",    "$type": "color", "$description": "ADDED (Ф1) — focus ring on an invalid input (.input-error:focus). The danger sibling of accent-ring; was a literal in design-system.css and therefore could not follow the theme." },
+      "scrim":         { "$value": "oklch(23% 0.012 50 / 0.34)",    "$type": "color", "$description": "ADDED (Ф1) — the overlay behind a sheet/dialog (.sheet-scrim). Dark needs its own, deeper value (D0: «theme-color / scrim … #231F1B · 8% / .55»)." },
+      "scrim-strong":  { "$value": "oklch(10% 0.006 55 / 0.76)",    "$type": "color", "$description": "ADDED (Ф1) — the receipt lightbox backdrop. The ONE colour token with no dark counterpart, on purpose: a photo needs a dark surround to be judged against in either theme, and the .34-alpha --scrim would let the page show through it." },
+      "toast-bg":      { "$value": "oklch(23% 0.012 50)",           "$type": "color", "$description": "ADDED (Ф1) — the toast plate. Light INVERTS (near-black on a cream app) because a confirmation should read as a chip laid over the page, not as another card. Dark cannot invert — a near-white chip would be the brightest thing on screen — so it takes the raised-surface step instead. Two tokens rather than a themed rule keeps design-system.css theme-agnostic." },
+      "toast-fg":      { "$value": "oklch(98.5% 0.004 75)",       "$type": "color", "$description": "ADDED (Ф1) — text on --toast-bg." },
+      "skeleton-hi":   { "$value": "oklch(94% 0.006 72)",           "$type": "color", "$description": "ADDED (Ф1) — the travelling highlight of the .skeleton shimmer. One step lighter than surface-sunken in BOTH themes; a literal here made every loading state glow white in dark." }
+    }
+  },
+
+  "brand": {
+    "$type": "color",
+    "$description": "ADDED (Ф1) — the «Донат» sign on its tile (Компоненты, паттерн 18). Theme-INVARIANT: the identity tile is coral in both themes exactly as an app icon is, so there is no dark counterpart. UI chrome must keep using the semantic colours; only the mark reads these.",
+    "from":    { "$value": "oklch(67% 0.165 36)", "$type": "color", "$description": "Tile gradient start (150deg)" },
+    "to":      { "$value": "oklch(60% 0.165 32)", "$type": "color", "$description": "Tile gradient end" },
+    "on":      { "$value": "oklch(100% 0 0)",     "$type": "color", "$description": "Ring + knife ON the tile" },
+    "segment": { "$value": "oklch(93% 0.050 45)", "$type": "color", "$description": "The lifted wedge on the tile — the «доля». Drawn at 0.85 opacity." }
+  },
+
+  "duet": {
+    "$type": "color",
+    "$description": "ADDED (Ф1) — the 8 fallback-avatar duets (Профиль и аватарки, артборд P0). a = gradient start, b = gradient end (linear-gradient 160deg), c = the initials on top, always the same hue family as the pair. Picked by hash(personId) % 8 (lib/avatarDuet.ts), so this table is indexed, never iterated: reordering it re-colours everyone.",
+    "1": {
+      "$description": "терракота",
+      "a": { "$value": "oklch(88% 0.045 40)", "$type": "color" },
+      "b": { "$value": "oklch(70% 0.070 35)", "$type": "color" },
+      "c": { "$value": "oklch(38% 0.080 35)", "$type": "color" }
+    },
+    "2": {
+      "$description": "роза",
+      "a": { "$value": "oklch(88% 0.040 350)", "$type": "color" },
+      "b": { "$value": "oklch(71% 0.055 345)", "$type": "color" },
+      "c": { "$value": "oklch(38% 0.070 345)", "$type": "color" }
+    },
+    "3": {
+      "$description": "серо-синий",
+      "a": { "$value": "oklch(88% 0.035 250)", "$type": "color" },
+      "b": { "$value": "oklch(70% 0.050 255)", "$type": "color" },
+      "c": { "$value": "oklch(36% 0.060 255)", "$type": "color" }
+    },
+    "4": {
+      "$description": "эвкалипт",
+      "a": { "$value": "oklch(88% 0.040 165)", "$type": "color" },
+      "b": { "$value": "oklch(70% 0.055 170)", "$type": "color" },
+      "c": { "$value": "oklch(36% 0.060 172)", "$type": "color" }
+    },
+    "5": {
+      "$description": "олива",
+      "a": { "$value": "oklch(89% 0.045 95)", "$type": "color" },
+      "b": { "$value": "oklch(71% 0.060 105)", "$type": "color" },
+      "c": { "$value": "oklch(38% 0.070 108)", "$type": "color" }
+    },
+    "6": {
+      "$description": "лаванда",
+      "a": { "$value": "oklch(88% 0.040 290)", "$type": "color" },
+      "b": { "$value": "oklch(70% 0.050 285)", "$type": "color" },
+      "c": { "$value": "oklch(37% 0.060 285)", "$type": "color" }
+    },
+    "7": {
+      "$description": "глина",
+      "a": { "$value": "oklch(89% 0.050 70)", "$type": "color" },
+      "b": { "$value": "oklch(71% 0.070 62)", "$type": "color" },
+      "c": { "$value": "oklch(39% 0.080 62)", "$type": "color" }
+    },
+    "8": {
+      "$description": "шалфей",
+      "a": { "$value": "oklch(88% 0.035 200)", "$type": "color" },
+      "b": { "$value": "oklch(70% 0.050 205)", "$type": "color" },
+      "c": { "$value": "oklch(36% 0.060 205)", "$type": "color" }
     }
   },
 

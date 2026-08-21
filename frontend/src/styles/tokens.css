@@ -1,5 +1,8 @@
 /**
  * Do not edit directly, this file was auto-generated.
+ *
+ * Light values come from tokens.build.json, dark from tokens.dark.json.
+ * Same names, two value sets — see style-dictionary.config.mjs.
  */
 
 :root {
@@ -24,6 +27,40 @@
   --debit-weak: oklch(96% 0.038 64); /** Aligned to CSS (was 96% 0.035 72) */
   --danger: oklch(56% 0.185 27); /** Aligned to CSS (56% 0.185 27, was red.500 57% 0.180 27) */
   --danger-weak: oklch(96% 0.032 27); /** Aligned to CSS (was 96% 0.03 27) */
+  --danger-ring: oklch(56% 0.185 27 / 0.22); /** ADDED (Ф1) — focus ring on an invalid input (.input-error:focus). The danger sibling of accent-ring; was a literal in design-system.css and therefore could not follow the theme. */
+  --scrim: oklch(23% 0.012 50 / 0.34); /** ADDED (Ф1) — the overlay behind a sheet/dialog (.sheet-scrim). Dark needs its own, deeper value (D0: «theme-color / scrim … #231F1B · 8% / .55»). */
+  --scrim-strong: oklch(10% 0.006 55 / 0.76); /** ADDED (Ф1) — the receipt lightbox backdrop. The ONE colour token with no dark counterpart, on purpose: a photo needs a dark surround to be judged against in either theme, and the .34-alpha --scrim would let the page show through it. */
+  --toast-bg: oklch(23% 0.012 50); /** ADDED (Ф1) — the toast plate. Light INVERTS (near-black on a cream app) because a confirmation should read as a chip laid over the page, not as another card. Dark cannot invert — a near-white chip would be the brightest thing on screen — so it takes the raised-surface step instead. Two tokens rather than a themed rule keeps design-system.css theme-agnostic. */
+  --toast-fg: oklch(98.5% 0.004 75); /** ADDED (Ф1) — text on --toast-bg. */
+  --skeleton-hi: oklch(94% 0.006 72); /** ADDED (Ф1) — the travelling highlight of the .skeleton shimmer. One step lighter than surface-sunken in BOTH themes; a literal here made every loading state glow white in dark. */
+  --brand-from: oklch(67% 0.165 36); /** Tile gradient start (150deg) */
+  --brand-to: oklch(60% 0.165 32); /** Tile gradient end */
+  --brand-on: oklch(100% 0 0); /** Ring + knife ON the tile */
+  --brand-segment: oklch(93% 0.050 45); /** The lifted wedge on the tile — the «доля». Drawn at 0.85 opacity. */
+  --duet-1-a: oklch(88% 0.045 40);
+  --duet-1-b: oklch(70% 0.070 35);
+  --duet-1-c: oklch(38% 0.080 35);
+  --duet-2-a: oklch(88% 0.040 350);
+  --duet-2-b: oklch(71% 0.055 345);
+  --duet-2-c: oklch(38% 0.070 345);
+  --duet-3-a: oklch(88% 0.035 250);
+  --duet-3-b: oklch(70% 0.050 255);
+  --duet-3-c: oklch(36% 0.060 255);
+  --duet-4-a: oklch(88% 0.040 165);
+  --duet-4-b: oklch(70% 0.055 170);
+  --duet-4-c: oklch(36% 0.060 172);
+  --duet-5-a: oklch(89% 0.045 95);
+  --duet-5-b: oklch(71% 0.060 105);
+  --duet-5-c: oklch(38% 0.070 108);
+  --duet-6-a: oklch(88% 0.040 290);
+  --duet-6-b: oklch(70% 0.050 285);
+  --duet-6-c: oklch(37% 0.060 285);
+  --duet-7-a: oklch(89% 0.050 70);
+  --duet-7-b: oklch(71% 0.070 62);
+  --duet-7-c: oklch(39% 0.080 62);
+  --duet-8-a: oklch(88% 0.035 200);
+  --duet-8-b: oklch(70% 0.050 205);
+  --duet-8-c: oklch(36% 0.060 205);
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -54,4 +91,121 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1); /** Enter */
   --ease-inout: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1); /** Physical action — sheet slide only. Aligned to CSS 1.4 variant (was 1.56). */
+}
+
+/* ── dark: an explicit user choice ─────────────────────────────────────── */
+[data-theme="dark"] {
+  --bg: oklch(17.5% 0.008 60); /** Warm near-black, not #000 — same hue family as the cream light canvas */
+  --surface: oklch(21.5% 0.010 60); /** Cards sit +4L above the canvas — hierarchy by lightness, not by shadow */
+  --surface-sunken: oklch(19.5% 0.009 60); /** Between canvas and card (wells, skeletons, inset cells) */
+  --surface-raised: oklch(25% 0.011 60); /** Sheets, popovers, toasts — the top step */
+  --fg: oklch(93% 0.008 75); /** Warm near-white; deliberately not 100% — fewer halos on OLED */
+  --fg-muted: oklch(73% 0.010 70); /** Secondary text, ~7:1 on surface */
+  --fg-subtle: oklch(64% 0.012 66); /** Captions/placeholders — holds ≥4.5:1 on surface, same discipline as light */
+  --border: oklch(29% 0.012 60); /** Hairlines a step lighter than the surfaces they divide */
+  --border-strong: oklch(37% 0.014 62); /** Input outlines and unselected chips. D0 says 37% and the D1/D2 screens draw inputs with exactly oklch(37% 0.014 62); the package README's 33% is the SHEET's top hairline, not this token. */
+  --accent: oklch(72% 0.140 38); /** Lighter and calmer so it does not vibrate; text in it clears 4.5:1 on bg */
+  --accent-hover: oklch(76% 0.145 40); /** Dark inverts the light ramp — hover goes UP in lightness, not down */
+  --accent-press: oklch(80% 0.150 42); /** One further step up, continuing the hover direction */
+  --accent-weak: oklch(27% 0.045 40); /** Peach plates (banners, selected chips, active nav) */
+  --accent-ring: oklch(72% 0.140 38 / 0.25); /** Focus ring, verbatim from the D2 amount field */
+  --on-accent: oklch(17% 0.015 45); /** On the lifted coral white falls to ~2:1 — button text goes DARK (~7:1) */
+  --credit: oklch(78% 0.100 165); /** «+ получает» — light mint on a dark plate; the sign and the word carry the meaning too */
+  --credit-weak: oklch(24.5% 0.035 170);
+  --debit: oklch(80% 0.100 70); /** «− отдаёт» — warm amber, hue kept apart from coral and mint for colour-vision deficiency */
+  --debit-weak: oklch(26.5% 0.040 65);
+  --danger: oklch(72% 0.150 25);
+  --danger-weak: oklch(25.5% 0.050 25);
+  --danger-ring: oklch(72% 0.150 25 / 0.22);
+  --toast-bg: oklch(25% 0.011 60); /** The raised step, not an inversion: a near-white toast would be the brightest thing on a dark screen */
+  --toast-fg: oklch(93% 0.008 75);
+  --scrim: oklch(8% 0.005 60 / 0.55); /** D0: dark scrim is 8% at .55 (light is 23% at .34) — a light-theme scrim over a dark app barely darkens anything */
+  --skeleton-hi: oklch(25% 0.011 60); /** One step above the dark surface-sunken, so the shimmer still travels without flashing white */
+  --duet-1-a: oklch(48% 0.070 35);
+  --duet-1-b: oklch(34% 0.055 35);
+  --duet-1-c: oklch(90% 0.040 40);
+  --duet-2-a: oklch(46% 0.060 345);
+  --duet-2-b: oklch(33% 0.050 345);
+  --duet-2-c: oklch(89% 0.035 350);
+  --duet-3-a: oklch(45% 0.050 255);
+  --duet-3-b: oklch(32% 0.040 255);
+  --duet-3-c: oklch(88% 0.030 250);
+  --duet-4-a: oklch(45% 0.055 170);
+  --duet-4-b: oklch(32% 0.045 170);
+  --duet-4-c: oklch(88% 0.040 165);
+  --duet-5-a: oklch(47% 0.055 105);
+  --duet-5-b: oklch(33% 0.045 105);
+  --duet-5-c: oklch(89% 0.040 95);
+  --duet-6-a: oklch(46% 0.050 285);
+  --duet-6-b: oklch(33% 0.040 285);
+  --duet-6-c: oklch(88% 0.035 290);
+  --duet-7-a: oklch(47% 0.070 62);
+  --duet-7-b: oklch(33% 0.055 62);
+  --duet-7-c: oklch(89% 0.040 70);
+  --duet-8-a: oklch(45% 0.050 205);
+  --duet-8-b: oklch(32% 0.040 205);
+  --duet-8-c: oklch(88% 0.030 200);
+  --e1: 0 1px 2px oklch(4% 0.004 60 / 0.40), 0 1px 3px oklch(4% 0.004 60 / 0.32);
+  --e2: 0 4px 14px -3px oklch(4% 0.004 60 / 0.55), 0 2px 6px -2px oklch(4% 0.004 60 / 0.40);
+  --e3: 0 16px 40px -12px oklch(4% 0.004 60 / 0.70), 0 4px 12px -6px oklch(4% 0.004 60 / 0.50);
+}
+
+/* ── dark: «как в системе» (the default) ───────────────────────────────── */
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"],
+  :root:not([data-theme]) {
+    --bg: oklch(17.5% 0.008 60); /** Warm near-black, not #000 — same hue family as the cream light canvas */
+    --surface: oklch(21.5% 0.010 60); /** Cards sit +4L above the canvas — hierarchy by lightness, not by shadow */
+    --surface-sunken: oklch(19.5% 0.009 60); /** Between canvas and card (wells, skeletons, inset cells) */
+    --surface-raised: oklch(25% 0.011 60); /** Sheets, popovers, toasts — the top step */
+    --fg: oklch(93% 0.008 75); /** Warm near-white; deliberately not 100% — fewer halos on OLED */
+    --fg-muted: oklch(73% 0.010 70); /** Secondary text, ~7:1 on surface */
+    --fg-subtle: oklch(64% 0.012 66); /** Captions/placeholders — holds ≥4.5:1 on surface, same discipline as light */
+    --border: oklch(29% 0.012 60); /** Hairlines a step lighter than the surfaces they divide */
+    --border-strong: oklch(37% 0.014 62); /** Input outlines and unselected chips. D0 says 37% and the D1/D2 screens draw inputs with exactly oklch(37% 0.014 62); the package README's 33% is the SHEET's top hairline, not this token. */
+    --accent: oklch(72% 0.140 38); /** Lighter and calmer so it does not vibrate; text in it clears 4.5:1 on bg */
+    --accent-hover: oklch(76% 0.145 40); /** Dark inverts the light ramp — hover goes UP in lightness, not down */
+    --accent-press: oklch(80% 0.150 42); /** One further step up, continuing the hover direction */
+    --accent-weak: oklch(27% 0.045 40); /** Peach plates (banners, selected chips, active nav) */
+    --accent-ring: oklch(72% 0.140 38 / 0.25); /** Focus ring, verbatim from the D2 amount field */
+    --on-accent: oklch(17% 0.015 45); /** On the lifted coral white falls to ~2:1 — button text goes DARK (~7:1) */
+    --credit: oklch(78% 0.100 165); /** «+ получает» — light mint on a dark plate; the sign and the word carry the meaning too */
+    --credit-weak: oklch(24.5% 0.035 170);
+    --debit: oklch(80% 0.100 70); /** «− отдаёт» — warm amber, hue kept apart from coral and mint for colour-vision deficiency */
+    --debit-weak: oklch(26.5% 0.040 65);
+    --danger: oklch(72% 0.150 25);
+    --danger-weak: oklch(25.5% 0.050 25);
+    --danger-ring: oklch(72% 0.150 25 / 0.22);
+    --toast-bg: oklch(25% 0.011 60); /** The raised step, not an inversion: a near-white toast would be the brightest thing on a dark screen */
+    --toast-fg: oklch(93% 0.008 75);
+    --scrim: oklch(8% 0.005 60 / 0.55); /** D0: dark scrim is 8% at .55 (light is 23% at .34) — a light-theme scrim over a dark app barely darkens anything */
+    --skeleton-hi: oklch(25% 0.011 60); /** One step above the dark surface-sunken, so the shimmer still travels without flashing white */
+    --duet-1-a: oklch(48% 0.070 35);
+    --duet-1-b: oklch(34% 0.055 35);
+    --duet-1-c: oklch(90% 0.040 40);
+    --duet-2-a: oklch(46% 0.060 345);
+    --duet-2-b: oklch(33% 0.050 345);
+    --duet-2-c: oklch(89% 0.035 350);
+    --duet-3-a: oklch(45% 0.050 255);
+    --duet-3-b: oklch(32% 0.040 255);
+    --duet-3-c: oklch(88% 0.030 250);
+    --duet-4-a: oklch(45% 0.055 170);
+    --duet-4-b: oklch(32% 0.045 170);
+    --duet-4-c: oklch(88% 0.040 165);
+    --duet-5-a: oklch(47% 0.055 105);
+    --duet-5-b: oklch(33% 0.045 105);
+    --duet-5-c: oklch(89% 0.040 95);
+    --duet-6-a: oklch(46% 0.050 285);
+    --duet-6-b: oklch(33% 0.040 285);
+    --duet-6-c: oklch(88% 0.035 290);
+    --duet-7-a: oklch(47% 0.070 62);
+    --duet-7-b: oklch(33% 0.055 62);
+    --duet-7-c: oklch(89% 0.040 70);
+    --duet-8-a: oklch(45% 0.050 205);
+    --duet-8-b: oklch(32% 0.040 205);
+    --duet-8-c: oklch(88% 0.030 200);
+    --e1: 0 1px 2px oklch(4% 0.004 60 / 0.40), 0 1px 3px oklch(4% 0.004 60 / 0.32);
+    --e2: 0 4px 14px -3px oklch(4% 0.004 60 / 0.55), 0 2px 6px -2px oklch(4% 0.004 60 / 0.40);
+    --e3: 0 16px 40px -12px oklch(4% 0.004 60 / 0.70), 0 4px 12px -6px oklch(4% 0.004 60 / 0.50);
+  }
 }

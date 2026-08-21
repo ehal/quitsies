@@ -91,7 +91,7 @@ export function BalanceAnswerCard({ viewer, perPayer, currency, minorUnits }: Ba
         <div className="payer-net">
           {perPayer.map((p) => (
             <div className="pn" key={p.payer}>
-              <Avatar payer name={p.name} />
+              <Avatar payer name={p.name} personId={p.payer} />
               <span className="pn-name">{p.isViewer ? `${p.name} · вы` : p.name}</span>
               <Money
                 value={p.balance}
