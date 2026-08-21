@@ -379,6 +379,25 @@ export const ExpenseDetail = z.object({
       }),
     )
     .optional(),
+  // Ф5 — «Что купили»: the archived shopping list this bill came from, with the rows that went
+  // through the till (alcohol rows flagged so the card can tint them). NULL for every expense
+  // entered by hand, and `.nullish()` so a server without Ф5 (an older deploy, mid-rollout) omits
+  // it entirely rather than failing .parse() and blanking the whole card over one extra section.
+  shopping: z
+    .object({
+      list: z.number(),
+      list_name: z.string(),
+      state: z.string(),
+      items: z.array(
+        z.object({
+          id: z.number(),
+          title: z.string(),
+          qty_text: z.string(),
+          is_alcohol: z.boolean(),
+        }),
+      ),
+    })
+    .nullish(),
   balances: Balances,
 });
 
@@ -510,6 +529,67 @@ export const Reminders = z.object({
 });
 
 // --------------------------------------------------------------------------- //
+// Ф5 — shopping lists (apps/shopping/services.serialize_list / serialize_item).
+// --------------------------------------------------------------------------- //
+
+// One row on a list. NOTHING here is money: `qty_text` is free text («×2», «2 кг», «пара
+// пучков»), which is why it is a string and not {value, unit} — the ledger's money comes from the
+// receipt total at checkout, never from multiplying a list.
+export const ListItem = z.object({
+  id: z.number(),
+  list: z.number(),
+  title: z.string(),
+  qty_text: z.string(),
+  is_alcohol: z.boolean(),
+  // Who added it / who put it in the basket, as PERSON ids (resolved to names + duet avatars
+  // client-side like everywhere else). Null when that person has no claimed participant yet.
+  added_by_person: z.number().nullable(),
+  is_checked: z.boolean(),
+  checked_by_person: z.number().nullable(),
+  checked_at: z.string().nullable(),
+  // The server's clock for the last check-state change — the input to the last-write-wins merge
+  // (features/shopping/queue.ts). Always present; a row always has a state.
+  state_at: z.string(),
+});
+
+// The list CARD (Л1): identity, progress, freshness, presence, and the expense it became.
+// `state` is "active" | "archived" — a COMPUTED word, not the soft-delete `status` every other
+// DTO carries (a disabled list is not returned at all).
+export const ShoppingList = z.object({
+  id: z.number(),
+  trip: z.number(),
+  name: z.string(),
+  is_alcohol: z.boolean(),
+  state: z.enum(["active", "archived"]),
+  archived_at: z.string().nullable(),
+  expense: z.number().nullable(),
+  total_count: z.number(),
+  open_count: z.number(),
+  updated_at: z.string(),
+  // Person ids with a live heartbeat — «Толя и Вика сейчас в списке». Never includes the viewer.
+  present: z.array(z.number()),
+});
+
+export const ShoppingLists = z.array(ShoppingList);
+
+// The list SCREEN (Л2) — the card plus every row.
+export const ShoppingListDetail = ShoppingList.extend({
+  items: z.array(ListItem),
+});
+
+// POST /lists/:id/checkout/ — the expense that was created, the now-archived list, and the
+// carry-over list (null when nothing was left unbought).
+export const CheckoutResult = z.object({
+  expense: ExpenseDetail,
+  list: ShoppingListDetail,
+  new_list: ShoppingListDetail.nullable(),
+});
+
+// POST /lists/:id/presence/ — the heartbeat echoes back who else is there, so one call both
+// announces the viewer and answers the question the viewer has.
+export const PresenceResult = z.object({ present: z.array(z.number()) });
+
+// --------------------------------------------------------------------------- //
 // Inferred TS types — the single source of DTO types for the whole SPA.
 // --------------------------------------------------------------------------- //
 export type Status = z.infer<typeof StatusEnum>;
@@ -537,4 +617,8 @@ export type JwtT = z.infer<typeof Jwt>;
 export type InvitationT = z.infer<typeof Invitation>;
 export type InvitationCreatedT = z.infer<typeof InvitationCreated>;
 export type InvitationPreviewT = z.infer<typeof InvitationPreview>;
+export type ListItemT = z.infer<typeof ListItem>;
+export type ShoppingListT = z.infer<typeof ShoppingList>;
+export type ShoppingListDetailT = z.infer<typeof ShoppingListDetail>;
+export type CheckoutResultT = z.infer<typeof CheckoutResult>;
 export type PaginatedT<T> = { next: string | null; previous: string | null; results: T[] };

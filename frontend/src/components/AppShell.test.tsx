@@ -46,16 +46,70 @@ describe("AppShell", () => {
     // Switching trips lives in the header (and the rail trip-card), both of which are still here.
     expect(screen.queryByText("Поездки")).toBeNull();
     expect(screen.getAllByLabelText("Сменить поездку").length).toBeGreaterThanOrEqual(1);
-    // Four cells: Балансы · История · [+] · Отчёты.
+    // Ф5 §Л1 filled the cell Ф1 freed: Балансы · История · [+] · Отчёты · Покупки.
     const bar = container.querySelector(".bottom-nav") as HTMLElement;
     expect(bar).not.toBeNull();
-    expect(bar.children).toHaveLength(4);
-    // The grid column count comes from the item list, not from a hardcoded 5.
-    expect(bar.style.getPropertyValue("--nav-cells")).toBe("4");
-    // None of the four targets the trip list.
+    expect(bar.children).toHaveLength(5);
+    // The grid column count comes from the item list, never from a hardcoded number — which is
+    // exactly why adding «Покупки» needed no CSS change.
+    expect(bar.style.getPropertyValue("--nav-cells")).toBe("5");
+    // None of the five targets the trip list.
     for (const link of within(bar).getAllByRole("link")) {
       expect(link.getAttribute("href")).not.toBe("/trips");
     }
+  });
+
+  it("Ф5 §Л1 — «Покупки» is the fifth cell, in both chromes", () => {
+    const { container } = renderInTrip({ active: "shopping", children: <div>content</div> });
+    expect(screen.getAllByText("Покупки").length).toBe(2); // rail + bottom bar
+
+    const bar = container.querySelector(".bottom-nav") as HTMLElement;
+    const cells = within(bar).getAllByRole("link");
+    expect(cells[cells.length - 1].getAttribute("href")).toBe("/trips/1/shopping");
+    // Active marking comes from the `active` prop, in both chromes.
+    expect(screen.getAllByRole("link", { current: "page" }).length).toBe(2);
+  });
+
+  it("Ф5 §Л1 — the badge shows the unbought count and says what it means", () => {
+    const { container } = renderInTrip({
+      active: "balances",
+      badges: { shopping: 9 },
+      children: <div>content</div>,
+    });
+    // Two chromes → two pills with the same digits.
+    const pills = container.querySelectorAll(".nav-badge");
+    expect(pills).toHaveLength(2);
+    expect(pills[0].textContent).toBe("9");
+    // The digits are decorative; the cell's own accessible name carries the meaning.
+    expect(pills[0].getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getAllByLabelText("Покупки: 9 не куплено").length).toBe(2);
+  });
+
+  it("Ф5 §Л1 — no badge at zero: a pill reading «0» means the opposite of what a badge is for", () => {
+    const { container } = renderInTrip({
+      active: "balances",
+      badges: { shopping: 0 },
+      children: <div>content</div>,
+    });
+    expect(container.querySelectorAll(".nav-badge")).toHaveLength(0);
+    // …and the cell keeps its plain label rather than an aria-label about nothing.
+    expect(screen.queryByLabelText(/не куплено/)).toBeNull();
+  });
+
+  it("Ф5 §Л1 — a huge count is capped so the pill cannot outgrow its cell", () => {
+    const { container } = renderInTrip({
+      active: "balances",
+      badges: { shopping: 210 },
+      children: <div>content</div>,
+    });
+    expect(container.querySelector(".nav-badge")?.textContent).toBe("99+");
+    // The SPOKEN count is the real one — capping is a layout concern, not a fact.
+    expect(screen.getAllByLabelText("Покупки: 210 не куплено").length).toBe(2);
+  });
+
+  it("Ф5 — a shell with no badges renders exactly as before", () => {
+    const { container } = renderInTrip({ active: "balances", children: <div>content</div> });
+    expect(container.querySelectorAll(".nav-badge")).toHaveLength(0);
   });
 
   it('Ф1 §4 — a screen with an active="trips" has no active nav item', () => {

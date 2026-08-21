@@ -28,6 +28,9 @@ urlpatterns = [
     path("api/", include("apps.expenses.urls")),
     # Trip-scoped domain routers: /api/trips/, /api/persons/ (02-04).
     path("api/", include("apps.trips.urls")),
+    # Ф5 — shared shopping lists: /api/shopping/lists/, /api/shopping/items/. Its OWN prefix, so
+    # none of its routes can ever collide with the two `api/` routers above.
+    path("api/shopping/", include("apps.shopping.urls")),
     # OpenAPI 3 schema (the 3-surface API contract).
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
 ]

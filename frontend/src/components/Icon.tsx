@@ -27,6 +27,7 @@ export type IconName =
   | "info" // info circle — info banner
   | "alert" // alert circle — error banner
   | "luggage" // suitcase glyph — trip avatar placeholder
+  | "cart" // shopping trolley — Покупки nav (Ф5)
   | "pin" // map marker — a stay's address (Ф6)
   | "link" // chain — the listing a stay was booked from (Ф6)
   | "bell" // bell — a pinned reminder (Ф6)
@@ -129,6 +130,14 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <>
       <path d="M12 19V5" />
       <path d="M5 12l7-7 7 7" />
+    </>
+  ),
+  // «Покупки и предоплата» Л1 — the trolley, ported verbatim from the mockup's nav cell.
+  cart: (
+    <>
+      <path d="M2 4h3l2.2 11h11.3l2-8H6" />
+      <circle cx="9" cy="20" r="1.4" />
+      <circle cx="17" cy="20" r="1.4" />
     </>
   ),
 };

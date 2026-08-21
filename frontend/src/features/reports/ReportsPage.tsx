@@ -35,6 +35,8 @@ import { billsWord, participantsWord, peopleWord } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { tripHrefFor } from "../../lib/tripNav";
+import { useShoppingBadge } from "../shopping/useShoppingBadge";
 import { useSession } from "../../app/SessionProvider";
 import {
   AppShell,
@@ -52,7 +54,7 @@ import {
   Skeleton,
   Status,
 } from "../../components";
-import type { MoneyKind, NavItem } from "../../components";
+import type { MoneyKind } from "../../components";
 import type { BalancesT, PersonT, ReportsT } from "../../api/dto";
 import { barFraction, maxTotalOf, sharePercent } from "./reportScale";
 import { ReportRow } from "./ReportRow";
@@ -68,19 +70,6 @@ const TAB_OPTIONS: { value: ReportTab; label: string }[] = [
   { value: "ppl", label: "По людям" },
 ];
 
-/** Build the per-tripId nav href map for AppShell (reports stays active here). */
-function tripHrefFor(tripId: number) {
-  return (item: NavItem): string => {
-    switch (item) {
-      case "trips":
-        return TRIPS_ROUTE;
-      case "add":
-        return `/trips/${tripId}/expenses/new`;
-      default:
-        return `/trips/${tripId}/${item}`;
-    }
-  };
-}
 
 /**
  * Classify a SIGNED server balance string into its display kind by reading its SIGN (presentation
@@ -169,6 +158,9 @@ export function ReportsPage() {
 
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
+  // Ф5 — the «Покупки» nav cell carries the number of unbought rows, and it has to move while
+  // someone else is shopping, so it is a query rather than a prop threaded from anywhere.
+  const badges = useShoppingBadge(tripId);
 
   const state = screenState({
     isError: reportsQuery.isError || tripFailed,
@@ -193,6 +185,7 @@ export function ReportsPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
+      badges={badges}
       settingsHref={`/trips/${tripId}/settings`}
     >
       {/* The net position is a SEPARATE request. When it fails the spend figures still render, so
