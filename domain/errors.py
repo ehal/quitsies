@@ -65,3 +65,14 @@ OVERLAY_DUPLICATE_PERSON = "OVERLAY_DUPLICATE_PERSON"
 #: the ideal shares sum into [total - n, total]; a caller that violates this would otherwise get a
 #: SILENT under/over-distribution (sum(result) != total_minor), breaking INV-1. MON-2.
 IDEAL_SHARES_MISMATCH = "IDEAL_SHARES_MISMATCH"
+
+#: a stay's check-out is not strictly after its check-in (zero or negative nights). A stay whose
+#: dates do not bracket at least one night has no «N ночей · €X/ночь» reading at all, and the
+#: per-night division would be by zero or by a negative. Ф6 (Ж1).
+STAY_DATES_INVALID = "STAY_DATES_INVALID"
+
+#: a booking's recorded payments exceed its full price. Shares are always taken from what was
+#: ACTUALLY paid, so an over-payment would split more money than the booking is worth and leave a
+#: negative remainder standing in for «остаток». Rejected rather than clamped: the client either
+#: mistyped the amount or is settling a booking that is already paid. Ф6 (Э2).
+BOOKING_OVERPAID = "BOOKING_OVERPAID"
