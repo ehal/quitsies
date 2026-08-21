@@ -161,6 +161,22 @@ describe("TripsPage — the create action", () => {
     expect(cta.className).toContain("btn-block");
   });
 
+  it("does NOT double up on an empty list — the empty state owns the only CTA", async () => {
+    // The page-head action and the empty state's CTA are both primary and both say the same
+    // thing; on a desktop first run they landed ~100px apart, asking a brand-new visitor to
+    // choose between two identical buttons.
+    server.use(
+      http.get("*/api/trips/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
+
+    renderTrips();
+
+    await screen.findByText("Пока нет поездок");
+    expect(screen.getAllByRole("button", { name: /Создать поездку/ })).toHaveLength(1);
+  });
+
   it("also offers it in the desktop page-head, where the full-width one is hidden", async () => {
     // The mobile CTA is `display: none` at >=1024 (a full-width primary across a 1000px column is
     // a wall) and for a long time NOTHING replaced it: a desktop user who already had one trip

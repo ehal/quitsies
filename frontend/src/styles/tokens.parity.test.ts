@@ -151,7 +151,7 @@ describe("tokens.css dark parity (Ф1)", () => {
     // The default the app writes on <html>. Without this selector «Система» would render light
     // on a dark-preferring OS — the setting would look broken rather than absent.
     expect(system).toContain('[data-theme="system"]');
-    // The pre-hydration sibling: correct in the instant before the inline bootstrap script runs.
+    // The pre-hydration sibling: correct in the instant before theme-boot.js runs.
     expect(system).toContain(":root:not([data-theme])");
   });
 

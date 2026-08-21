@@ -13,10 +13,12 @@
 // `[data-theme="system"]`. So a system-following user who flips their OS theme re-renders with no
 // JS involved at all — no listener, no re-render, no flash.
 //
-// The attribute is written twice: once by an inline script in index.html BEFORE first paint (so a
-// dark-preferring device never flashes a cream screen), and once here on mount, which is what
-// keeps the two in sync after a change. Both read the same key with the same default; the key is
-// exported so the inline script can be checked against it in a test rather than by eye.
+// The attribute is written twice: once by public/theme-boot.js BEFORE first paint (so a device
+// set to dark never flashes a cream screen), and once here on mount, which is what keeps the two
+// in sync after a change. That bootstrap is a separate FILE, not an inline <script>, because the
+// production CSP is `default-src 'self'` with no 'unsafe-inline' for scripts — inlining it would
+// work in dev and be silently blocked in prod, so do not "simplify" it back. Both read the same
+// key with the same default, and src/pwa.manifest.test.ts pins the two together.
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -102,9 +104,11 @@ function safeStorage(): Storage | undefined {
 export function useThemePref(): [ThemePref, (pref: ThemePref) => void] {
   const [pref, setPref] = useState<ThemePref>(() => readThemePref());
 
-  // Keep <html> in step with the stored value on mount. The inline bootstrap in index.html has
-  // already done this before paint; this covers the case where storage changed in another tab
-  // before this one mounted, and makes the component the single writer from here on.
+  // Keep <html> in step with the stored value on mount. theme-boot.js has already done this
+  // before paint; this covers the case where storage changed in another tab before this one
+  // mounted, and makes the component the single writer from here on. (It does NOT follow another
+  // tab live — no `storage` listener — because two tabs of the same app disagreeing about the
+  // theme until one is reloaded is a smaller problem than a listener nobody remembers exists.)
   useEffect(() => {
     applyThemePref(pref);
   }, [pref]);

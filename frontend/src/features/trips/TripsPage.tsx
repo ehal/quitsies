@@ -67,6 +67,9 @@ export function TripsPage() {
   });
 
   const goCreate = () => navigate(CREATE_ROUTE);
+  // Drives the desktop page-head action below: the empty state owns the CTA when there is nothing
+  // to list, so the head must not add a second one.
+  const hasTrips = (query.data?.length ?? 0) > 0;
 
   return (
     <AppShell
@@ -77,10 +80,16 @@ export function TripsPage() {
       // Desktop only: the full-width button below is hidden at >=1024 (a full-width primary
       // across a 1000px column is a wall), and until now nothing replaced it — the desktop trip
       // list had no way to create a trip at all once it had one.
+      //
+      // ONLY when there are trips. The empty state's own CTA is the screen's single call to
+      // action at every width, and a second identical primary 100px above it would just make a
+      // first-time visitor pick between two buttons that do the same thing.
       titleAction={
-        <Button variant="primary" onClick={goCreate}>
-          <Icon name="add" size={18} /> Создать поездку
-        </Button>
+        hasTrips ? (
+          <Button variant="primary" onClick={goCreate}>
+            <Icon name="add" size={18} /> Создать поездку
+          </Button>
+        ) : undefined
       }
       accountName="Аккаунт"
       accountEmail={user?.email}

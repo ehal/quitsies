@@ -111,8 +111,13 @@ const NAV_ICONS: Record<NavItem, IconName> = {
 // Ф1 §4 — «Поездки» is gone from the bar. Switching trips lives in the HEADER (the up/down
 // control left of the trip name, and the rail trip-card on desktop); a bar item pointing at the
 // same place made the bar claim a fifth destination that was really a mode switch, and it sat
-// where a thumb hits by accident. Four cells remain: Балансы · История · [+] · Отчёты, with "add"
-// in the middle as the FAB (design/balances.html L332-352).
+// where a thumb hits by accident. Four cells remain, in the order the phase brief spells out:
+// Балансы · История · [+] · Отчёты.
+//
+// The FAB is therefore THIRD OF FOUR, not centred — it sits at 62.5% of the bar until Ф5 adds
+// «Покупки» and the row becomes 2 + FAB + 2. That asymmetry is the brief's own (every mockup
+// draws the finished five-cell bar; the four-cell state is described only in words), so it is
+// left alone rather than special-cased into a centred overlay that Ф5 would immediately undo.
 //
 // The COUNT is derived from this array, never hardcoded — `--nav-cells` drives the CSS grid — so
 // Ф5 adds «Покупки» by adding one entry here.

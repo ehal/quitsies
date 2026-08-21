@@ -29,7 +29,8 @@
 //     }
 //
 // `[data-theme="system"]` is the default the app writes on <html> (lib/theme.ts,
-// set by an inline script in index.html before first paint). The bare
+// stamped by public/theme-boot.js before first paint — a file rather than an
+// inline script, because the production CSP forbids inline ones). The bare
 // `:root:not([data-theme])` sibling keeps a dark-preferring OS correct in the
 // instant before that script runs and in any context that renders the CSS
 // without the app (Storybook-ish previews, a printed stylesheet).
@@ -58,6 +59,11 @@ StyleDictionary.registerTransform({
   type: "name",
   transform: (token) => flatName(token.path),
 });
+
+// Top-level groups that reach the stylesheet at all. The filter below decides WHICH tokens
+// inside them ship; this set is what darkDeclarations() checks a dark token against, so the two
+// value sets cannot drift into carrying different names.
+const CONSUMED_GROUPS = new Set(["color", "space", "size", "radius", "shadow", "type", "motion", "duet", "brand"]);
 
 // --- filter: emit ONLY the flat vars design-system.css consumes ---
 StyleDictionary.registerFilter({
@@ -88,13 +94,32 @@ StyleDictionary.registerFilter({
 // Walked by hand rather than run through SD: every value is a literal (no {alias}
 // references), so the whole of SD's resolution machinery would be a no-op here,
 // and one generated file beats two plus a concat step.
+//
+// That shortcut costs two of SD's safety nets, so both are re-asserted here — and
+// LOUDLY, because the parity test only checks that a name is DECLARED, never that
+// its value is usable. Without these, an `{alias}` would ship the literal string
+// `{color.semantic.bg}` as a CSS value and an unfiltered group would ship stray
+// vars, both with a green build and a green test suite.
 function darkDeclarations(filePath) {
   const tree = JSON.parse(readFileSync(filePath, "utf8"));
   const out = [];
   const walk = (node, path) => {
     if (node == null || typeof node !== "object") return;
     if (Object.hasOwn(node, "$value")) {
-      out.push({ name: flatName(path), value: node.$value, description: node.$description });
+      const name = flatName(path);
+      if (typeof node.$value === "string" && /^\{.*\}$/.test(node.$value.trim())) {
+        throw new Error(
+          `tokens.dark.json: ${path.join(".")} is an alias (${node.$value}). The dark set is ` +
+            `walked directly, so references are never resolved — write the literal value.`,
+        );
+      }
+      if (!CONSUMED_GROUPS.has(path[0])) {
+        throw new Error(
+          `tokens.dark.json: ${path.join(".")} is in group "${path[0]}", which the light build ` +
+            `filters out — it would emit --${name} into the dark blocks and nowhere else.`,
+        );
+      }
+      out.push({ name, value: node.$value, description: node.$description });
       return;
     }
     for (const [key, child] of Object.entries(node)) {

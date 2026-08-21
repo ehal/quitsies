@@ -95,9 +95,15 @@ def oklch_to_srgb(value: str) -> tuple[int, int, int]:
 
 
 # --------------------------------------------------------------------------- #
-# SVG path -> polygon. Supports exactly what the mark uses: M, L, A, Z (absolute).
+# SVG path -> polygon. Supports exactly what the mark uses: M, L, A, Z — ABSOLUTE only.
+#
+# Absolute-only is enforced, not assumed. The lowercase (relative) commands mean something
+# genuinely different, and reading them as absolute would not fail — it would rasterise a
+# different shape, quietly, into six committed binaries. Since read_paths() lifts the geometry
+# straight out of BrandMark.tsx, that is one careless `m` away from shipping a wrong icon.
 # --------------------------------------------------------------------------- #
-TOKEN = re.compile(r"([MLAZmlaz])|(-?\d*\.?\d+)")
+TOKEN = re.compile(r"([A-Za-z])|(-?\d*\.?\d+)")
+ABSOLUTE = {"M", "L", "A", "Z"}
 
 
 def flatten_path(d: str, steps_per_arc: int = 240) -> list[tuple[float, float]]:
@@ -105,23 +111,32 @@ def flatten_path(d: str, steps_per_arc: int = 240) -> list[tuple[float, float]]:
     points: list[tuple[float, float]] = []
     i = 0
     cur = (0.0, 0.0)
-    command = ""
+    command = None
     while i < len(tokens):
         token = tokens[i]
         if token.isalpha():
+            if token not in ABSOLUTE:
+                raise SystemExit(
+                    f"path command {token!r} in {d!r} is not supported: this renderer handles "
+                    f"absolute M/L/A/Z only, and would read a relative command as absolute"
+                )
             command = token
             i += 1
-            if command in "Zz":
+            if command == "Z":
                 continue
-        if command in "Mm":
+        if command is None:
+            # `""` used to sit here as the initial value, and `"" in "Mm"` is True in Python — so
+            # a path starting with a number was silently parsed as an implicit moveto.
+            raise SystemExit(f"path {d!r} starts with data before any command")
+        if command == "M":
             cur = (float(tokens[i]), float(tokens[i + 1]))
             points.append(cur)
             i += 2
-        elif command in "Ll":
+        elif command == "L":
             cur = (float(tokens[i]), float(tokens[i + 1]))
             points.append(cur)
             i += 2
-        elif command in "Aa":
+        elif command == "A":
             rx, ry = float(tokens[i]), float(tokens[i + 1])
             rotation = float(tokens[i + 2])
             large_arc = bool(int(float(tokens[i + 3])))
@@ -130,8 +145,6 @@ def flatten_path(d: str, steps_per_arc: int = 240) -> list[tuple[float, float]]:
             points.extend(arc_points(cur, rx, ry, rotation, large_arc, sweep, end, steps_per_arc))
             cur = end
             i += 7
-        else:
-            raise SystemExit(f"unsupported path command {command!r} in {d!r}")
     return points
 
 

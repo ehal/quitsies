@@ -11,8 +11,8 @@
  * no stored choice is already correct before this file runs, via :root:not([data-theme]).
  *
  * The key and the default are DUPLICATED from src/lib/theme.ts — a module import here would need
- * the bundler, which is the whole thing being avoided. src/lib/theme.boot.test.ts reads this file
- * and fails if the two ever drift.
+ * the bundler, which is the whole thing being avoided. The «the theme bootstrap (Ф1)» block in
+ * src/pwa.manifest.test.ts reads both files and fails if the two ever drift.
  */
 (function () {
   var STORAGE_KEY = "quitsies.theme";

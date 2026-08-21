@@ -99,8 +99,13 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 }
 /* Ф1 / R03-R04: outside a trip there IS no bottom bar — every trip-scoped destination would be a
    dead link, and a bar of dead links is worse than no bar. Without the bar there is nothing to
-   clear, so the reserved 88px becomes a gap at the end of the list. */
-.app.no-nav { padding-bottom: var(--sp-8); }
+   clear, so the reserved 88px becomes a gap at the end of the list.
+   Scoped to the breakpoints that HAVE a bar: at >=1024 the desktop grid zeroes the padding, and
+   `.app.no-nav` (0,2,0) would otherwise outrank the `.app` (0,1,0) reset inside that media query
+   — media queries add no specificity. */
+@media (max-width: 1023px) {
+  .app.no-nav { padding-bottom: var(--sp-8); }
+}
 
 /* mobile top bar (trip switcher) */
 .app-header {
@@ -124,8 +129,9 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
   position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
   width: 100%; max-width: var(--container); z-index: 30;
   /* Ф1: the cell count follows the nav item LIST (AppShell sets --nav-cells from its array), so
-     Ф5 can add «Покупки» without touching this rule. 4 is the current shape:
-     Балансы · История · [+] · Отчёты. */
+     Ф5 can add «Покупки» without touching this rule. 4 is the current shape —
+     Балансы · История · [+] · Отчёты — which puts the FAB in cell 3 of 4 rather than dead
+     centre; see the note on BOTTOM_NAV_ORDER for why that is left as the brief has it. */
   display: grid; grid-template-columns: repeat(var(--nav-cells, 4), 1fr);
   background: color-mix(in oklab, var(--surface) 94%, transparent);
   backdrop-filter: blur(14px);
