@@ -244,6 +244,46 @@ class Category(SoftDeleteModel):
     # migration touching the single line the whole correctness story hangs on.
     supports_alcohol = models.BooleanField(default=False)
 
+    # --- Ф6: WHICH ENTRY SHAPE THIS CATEGORY USES --------------------------------------------- #
+    # «plain» is a bill: money already spent, split now. «booking» adds the prepayment pattern — a
+    # full price, a deposit that is the only thing balances see, a deadline and a «внести остаток»
+    # (Э1-Э4). «stay» is a booking that also has a roof: check-in/check-out (and so nights and a
+    # per-night figure), an address, a listing link and a refundable deposit that is NOT split
+    # (Ж1-Ж2).
+    #
+    # THIS IS A FLAG, NOT A NAME MATCH, for the same reason ``supports_alcohol`` is: UX-10 removed
+    # the closed 'food'|'store'|'exc' vocabulary precisely because a trip's own «Вилла в Ханье»
+    # category could never join it. Deriving the booking form from ``name =~ /жиль|hotel/`` would
+    # put that coupling straight back, and a trip that files its lodging under «Дом у моря» would
+    # silently get the plain form. The seeds set it (Экскурсия=booking, Жильё=stay); every other
+    # category — seeded or invented — starts «plain» and can be promoted from trip settings.
+    #
+    # LIVE, NOT SNAPSHOTTED — and unlike ``supports_alcohol`` that is safe: ``kind`` decides which
+    # FIELDS the form offers and which panels the card draws. It feeds NO money path (a Booking row
+    # is what makes an expense a booking, and the row survives a category re-kind), so changing it
+    # cannot re-split a recorded bill. The one thing it must not do is orphan data, which is why
+    # demoting a category still carrying bookings is refused at the write surface
+    # (``assert_category_kind_demotable``).
+    KIND_PLAIN = "plain"
+    KIND_BOOKING = "booking"
+    KIND_STAY = "stay"
+    KIND_CHOICES = [
+        (KIND_PLAIN, "Plain expense"),
+        (KIND_BOOKING, "Booking (prepayment)"),
+        (KIND_STAY, "Stay (booking + dates, address, deposit)"),
+    ]
+    kind = models.CharField(max_length=8, choices=KIND_CHOICES, default=KIND_PLAIN)
+
+    @property
+    def supports_booking(self) -> bool:
+        """True when this category's expenses may carry a Booking row (prepayment pattern)."""
+        return self.kind in (self.KIND_BOOKING, self.KIND_STAY)
+
+    @property
+    def supports_stay(self) -> bool:
+        """True when this category's bookings may additionally carry stay/deposit fields."""
+        return self.kind == self.KIND_STAY
+
     class Meta:
         # A user-managed list needs a stable order, or the picker tiles reshuffle between requests.
         # Insertion order (id) keeps the three seeds in their documented order and appends new ones.

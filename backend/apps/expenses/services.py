@@ -30,7 +30,8 @@ import json
 from decimal import Decimal
 
 from django.core.files.base import ContentFile
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, models, transaction
+from django.utils import timezone
 from PIL import Image, UnidentifiedImageError
 
 from apps.audit.services import disable, serialize_snapshot, write_audit
@@ -44,16 +45,24 @@ from domain import (
     PayerOverlay,
     PaymentInput,
     compute_expense_breakdown,
+    days_left,
     from_minor,
     net_balances,
+    nights_between,
     per_head_nominal,
+    per_night_minor,
+    projected_per_head_minor,
+    reminder_is_due,
+    remaining_minor,
     to_minor,
 )
 from domain.errors import DomainValidationError
 
 from .models import (
     AlcoholLine,
+    Booking,
     Expense,
+    ExpenseMessage,
     IdempotencyKey,
     Participation,
     Payment,
@@ -124,6 +133,36 @@ ALLOWED_RECEIPT_FORMATS = {"JPEG", "PNG", "WEBP"}
 #: ``DATA_UPLOAD_MAX_MEMORY_SIZE`` to 11 MB so THIS service cap is the binding limit (clean 400,
 #: not an opaque RequestDataTooBig — T-04-06).
 MAX_RECEIPT_BYTES = 10 * 1024 * 1024
+
+#: The two Ф6 coherence codes the SERIALIZER raises (a booking block on a plain category, stay
+#: fields on a non-stay one) live in ``.exceptions`` instead of here — ``serializers.py`` has to
+#: import them and ``services.py`` already imports ``serializers``, so defining them here would
+#: close a cycle. See the note there.
+
+#: a booking action (settle the remainder / cancel / return the deposit) was aimed at an expense
+#: that has no Booking row (Ф6). Distinct from a 404: the expense exists and the caller may see it,
+#: it simply is not a booking. Mapped to HTTP 400.
+BOOKING_ABSENT = "BOOKING_ABSENT"
+
+#: a booking action was aimed at a booking that is already paid in full or cancelled (Ф6). A
+#: CONFLICT, not a bad request — the same shape as the re-disable guard, and the same reason: two
+#: members tapping «Внести остаток» at once must not both succeed. Mapped to HTTP 409.
+BOOKING_CLOSED = "BOOKING_CLOSED"
+
+#: «вернули залог» on a booking that never recorded one (Ф6). Mapped to HTTP 400.
+DEPOSIT_ABSENT = "DEPOSIT_ABSENT"
+
+#: «вернули залог» on a deposit already marked returned (Ф6) — a conflict, like the re-disable
+#: guard, so a double tap is idempotent-looking to the user rather than writing a second audit row.
+#: Mapped to HTTP 409.
+DEPOSIT_ALREADY_RETURNED = "DEPOSIT_ALREADY_RETURNED"
+
+#: an attempt to demote a category out of its booking/stay ``kind`` while bookings are already
+#: filed under it (Ф6). The sibling of ``CATEGORY_ALCOHOL_LOCKED``: the demotion does not touch a
+#: single stored number, but it hides the FORM fields and CARD panels those bookings are made of,
+#: so a €720 villa would become an ordinary €216 expense on screen with its price, dates, address
+#: and deposit still in the database and no way to see or correct them. Mapped to HTTP 400.
+CATEGORY_KIND_LOCKED = "CATEGORY_KIND_LOCKED"
 
 #: Pixel cap for an uploaded receipt — the bound the 10 MB byte cap cannot provide, since image
 #: compression ratios are unbounded. 40 megapixels is ~8000x5000: far beyond any phone photo of a
@@ -245,6 +284,122 @@ def _serialize_breakdown(breakdown, exponent: int) -> dict:
     }
 
 
+# --------------------------------------------------------------------------- #
+# Ф6 — the booking overlay: read helpers (the write path is further down).
+# --------------------------------------------------------------------------- #
+def booking_of(expense):
+    """The expense's :class:`Booking`, or ``None``.
+
+    ``expense.booking`` is a reverse OneToOne, so touching it on an ordinary expense raises
+    ``Booking.DoesNotExist`` — a read path that throws for the overwhelmingly common case. This
+    wrapper is the single place that swallows it, and it is deliberately ``select_related``-friendly:
+    when the caller prefetched ``booking`` the attribute is already cached and no query runs.
+    """
+    try:
+        return expense.booking
+    except Booking.DoesNotExist:
+        return None
+
+
+def _booking_snapshot(booking) -> dict | None:
+    """A jsonb-safe dict of a booking's stored fields, for the expense's before/after audit.
+
+    ``serialize_snapshot`` walks the PARENT's own fields only, so without this an edit that changed
+    the price, the deadline, the address or the deposit — and nothing on the Expense row — would
+    leave an audit entry whose before and after are identical. The booking is a detail row of the
+    expense in exactly the sense ``_serialize_children`` already means, so it rides along there.
+    """
+    if booking is None:
+        return None
+    return {
+        "full_price": str(booking.full_price),
+        "due_date": str(booking.due_date) if booking.due_date else None,
+        "status": booking.status,
+        "cancel_outcome": booking.cancel_outcome,
+        "check_in": str(booking.check_in) if booking.check_in else None,
+        "check_out": str(booking.check_out) if booking.check_out else None,
+        "address": booking.address,
+        "listing_url": booking.listing_url,
+        "deposit_amount": str(booking.deposit_amount) if booking.deposit_amount is not None else None,
+        "deposit_holder_id": booking.deposit_holder_id,
+        "deposit_returned_at": (
+            booking.deposit_returned_at.isoformat() if booking.deposit_returned_at else None
+        ),
+    }
+
+
+def _serialize_booking(expense, booking, exponent: int, members: int, today) -> dict | None:
+    """The wire shape of a booking — every derived reading computed HERE, none on the client.
+
+    ``None`` for an ordinary expense, so a client can branch on presence alone. Everything else is
+    the engine's answer to a question the card asks:
+
+    * ``paid`` IS ``expense.total`` (a booking's ledger total is what has actually been handed
+      over — the whole point), and ``remaining`` is ``domain.remaining_minor`` of the two.
+    * ``projected_per_head`` is «после полной оплаты · по €40.00» — the same per-head nominal the
+      live line uses, applied to the full price. It is a PROJECTION and never enters a balance.
+    * ``nights`` / ``per_night`` turn the stay dates into «6 ночей · €120.00/ночь».
+    * ``days_left`` is signed, so an overdue deadline reads as overdue rather than as «сегодня».
+
+    A note on failing loudly: ``remaining_minor`` REJECTS ``paid > full_price`` rather than clamping
+    to zero, and this read path does not catch it. Every write that could produce that state is
+    guarded (create, edit and settle all go through the same check), so reaching it means the row is
+    corrupt — and a card that quietly rendered «остаток €0.00» over a booking whose payments exceed
+    its price would be the ledger hiding exactly the kind of error it exists to prevent. The blast
+    radius is one expense's detail endpoint; balances never read this block.
+    """
+    if booking is None:
+        return None
+
+    paid_minor = to_minor(expense.total, exponent)
+    full_minor = to_minor(booking.full_price, exponent)
+    remaining = remaining_minor(full_minor, paid_minor)
+
+    nights = None
+    per_night = None
+    if booking.check_in and booking.check_out:
+        nights = nights_between(booking.check_in, booking.check_out)
+        per_night = str(from_minor(per_night_minor(full_minor, nights), exponent))
+
+    projected = projected_per_head_minor(full_minor, members)
+
+    deposit = None
+    if booking.deposit_amount is not None:
+        deposit = {
+            "amount": str(booking.deposit_amount),
+            "holder": booking.deposit_holder_id,
+            "returned_at": (
+                booking.deposit_returned_at.isoformat() if booking.deposit_returned_at else None
+            ),
+        }
+
+    return {
+        "status": booking.status,
+        # "" on the wire would make the client test a falsy string where every other optional
+        # field is null; normalise the blank-means-absent column to None at the boundary.
+        "cancel_outcome": booking.cancel_outcome or None,
+        "full_price": str(booking.full_price),
+        "paid": str(expense.total),
+        "remaining": str(from_minor(remaining, exponent)),
+        "due_date": str(booking.due_date) if booking.due_date else None,
+        # Signed, and None when there is no deadline at all — «осталось N дней» has nothing to
+        # count down to for a booking whose remainder is due whenever.
+        "days_left": days_left(booking.due_date, today) if booking.due_date else None,
+        # NULL when nobody shares the bill, exactly like ``food_per_eater``: the card omits the
+        # line rather than quoting a per-head price to an empty set.
+        "projected_per_head": (
+            str(from_minor(projected, exponent)) if members > 0 else None
+        ),
+        "check_in": str(booking.check_in) if booking.check_in else None,
+        "check_out": str(booking.check_out) if booking.check_out else None,
+        "nights": nights,
+        "per_night": per_night,
+        "address": booking.address,
+        "listing_url": booking.listing_url,
+        "deposit": deposit,
+    }
+
+
 def _serialize_expense_result(expense) -> dict:
     """Build the standard service return: ``{expense, breakdown, balances}``.
 
@@ -342,7 +497,14 @@ def _serialize_expense_result(expense) -> dict:
             for p in expense.participations.all()
         ],
         "payments": [
-            {"payer": pay.payer_id, "amount": str(pay.amount)}
+            {
+                "payer": pay.payer_id,
+                "amount": str(pay.amount),
+                # Ф6 — when THIS contribution was handed over, so a part-paid booking can say
+                # «предоплату внёс Женя · 21.08» and «остаток внёс Толя · 25.08». NULL on an
+                # ordinary bill, where the expense's own date is the answer for every row.
+                "paid_on": str(pay.paid_on) if pay.paid_on else None,
+            }
             for pay in expense.payments.all()
         ],
         "alcohol_lines": [
@@ -351,8 +513,93 @@ def _serialize_expense_result(expense) -> dict:
         ],
         # FULL ReceiptRead shape (auth-gated url) for the ACTIVE receipt, or None.
         "receipt": ReceiptReadSerializer(active_receipt).data if active_receipt else None,
+        # Ф6 — the prepayment overlay, or None for an ordinary bill. Divided over the SAME set the
+        # live per-head figure uses (``eater_count``), so «сейчас по ~€8.33» and «после полной
+        # оплаты по €40.00» are two readings of one split rather than two different splits.
+        "booking": _serialize_booking(
+            expense, booking_of(expense), exponent, eater_count, timezone.localdate()
+        ),
         "balances": compute_trip_balances(expense.trip),
     }
+
+
+def forget_cached_children(expense):
+    """Drop the request's cached child rows so a post-write read sees what was just written.
+
+    TWO caches, and BOTH of them will lie to you the moment a write path touches a child:
+
+    * ``_prefetched_objects_cache`` — ``ExpenseViewSet.get_queryset`` prefetches ``payments`` (so
+      the history feed is one query rather than one per row), and ``get_object()`` therefore hands
+      the write path an expense whose ``expense.payments.all()`` is a FROZEN LIST from before the
+      request. Add a payment and re-read it and the new row is simply not there. That is not a
+      cosmetic staleness: the next thing every write path does is feed those rows to the engine,
+      which checks Σpayments == total — so «Внести остаток» would sum the OLD payments against the
+      NEW total and reject itself with PAYMENTS_SUM_MISMATCH. (It did, until this existed.)
+    * ``_state.fields_cache["booking"]`` — the reverse OneToOne memoises the same way, and the very
+      next reader after ``_apply_booking`` is the audit snapshot, which would record the wrong
+      "after".
+
+    Both attributes are Django internals with stable shapes since 2.0, and clearing them is what
+    ``refresh_from_db()`` does for the same reason — done explicitly here because a full
+    ``refresh_from_db`` would also re-read (and so silently discard) parent fields the caller has
+    deliberately just assigned in memory.
+    """
+    expense._prefetched_objects_cache = {}
+    expense._state.fields_cache.pop("booking", None)
+
+
+def _apply_booking(expense, booking_data, exponent):
+    """Create / update / remove the expense's :class:`Booking` from a validated write payload.
+
+    UPDATE IN PLACE, never delete-and-recreate — the sibling child rows (payments, participations,
+    alcohol lines) ARE replaced wholesale by ``edit_expense``, and doing the same here would be a
+    quiet data loss of a different kind: ``status``, ``cancel_outcome`` and the deposit-return
+    timestamp are LIFECYCLE facts owned by «внести остаток» / «отменить» / «вернули залог», not by
+    the edit form. Recreating the row on every title fix would reset a paid booking to «забронировано»
+    and un-return a deposit.
+
+    ``status`` is the one lifecycle field this function does touch, and only in the two live states:
+    editing the full price DOWN to what has already been paid genuinely does close the booking, and
+    editing it back UP genuinely re-opens it. A CANCELLED booking keeps its status and outcome — an
+    edit is not an un-cancel (that is a restore, and it has its own path).
+
+    ``booking_data is None`` REMOVES the booking (the user collapsed «Предоплата» on a bill that no
+    longer needs it). That is a hard row delete, matching how ``edit_expense`` treats every other
+    child row, and it is recoverable for the same reason: ``_serialize_children`` puts the whole
+    booking into the edit audit's ``before`` snapshot before this runs.
+
+    Raises:
+        DomainValidationError: ``BOOKING_OVERPAID`` when the payments already recorded exceed the
+            full price being set — the guard that keeps ``remaining`` from ever going negative.
+    """
+    existing = Booking.objects.filter(expense=expense).first()
+
+    if booking_data is None:
+        if existing is not None:
+            existing.delete()
+            forget_cached_children(expense)
+        return None
+
+    # The single arithmetic guard, applied identically on create, edit and settle: what has been
+    # paid can never exceed what the thing costs.
+    remaining = remaining_minor(
+        to_minor(booking_data["full_price"], exponent), to_minor(expense.total, exponent)
+    )
+
+    booking = existing or Booking(expense=expense)
+    booking.full_price = booking_data["full_price"]
+    booking.due_date = booking_data.get("due_date")
+    booking.check_in = booking_data.get("check_in")
+    booking.check_out = booking_data.get("check_out")
+    booking.address = (booking_data.get("address") or "").strip()
+    booking.listing_url = (booking_data.get("listing_url") or "").strip()
+    booking.deposit_amount = booking_data.get("deposit_amount")
+    booking.deposit_holder_id = booking_data.get("deposit_holder")
+    if booking.status != Booking.STATUS_CANCELLED:
+        booking.status = Booking.STATUS_PAID if remaining == 0 else Booking.STATUS_BOOKED
+    booking.save()
+    forget_cached_children(expense)
+    return booking
 
 
 # --------------------------------------------------------------------------- #
@@ -573,6 +820,7 @@ def create_expense(
     participations,
     alcohol,
     payments,
+    booking=None,
     idempotency_key=None,
 ):
     """Persist an expense + its child rows + a create audit, atomically, and return
@@ -608,6 +856,7 @@ def create_expense(
         alcohol=alcohol,
         payments=payments,
         title=title,
+        booking=booking,
     )
 
     # Fast-path replay: a prior submit with this key (scoped to THIS trip — T-03-08) returns the
@@ -627,6 +876,7 @@ def create_expense(
             participations=participations,
             alcohol=alcohol,
             payments=payments,
+            booking=booking,
             idempotency_key=idempotency_key,
             payload_hash=payload_hash,
         )
@@ -657,14 +907,16 @@ def _create_expense_atomic(
     participations,
     alcohol,
     payments,
+    booking,
     idempotency_key,
     payload_hash,
 ):
     """The atomic body of ``create_expense`` (one ``transaction.atomic()``):
 
     1. Capture the overlay snapshot (CC-23 freeze).
-    2. Persist ``Expense`` + ``Payment[]`` + ``Participation[]`` + ``AlcoholLine[]``. The
-       person/payer/category ids arrive already validated same-trip by the Plan-03 serializer.
+    2. Persist ``Expense`` + ``Payment[]`` + ``Participation[]`` + ``AlcoholLine[]`` (+ the
+       optional Ф6 ``Booking``). The person/payer/category ids arrive already validated same-trip
+       by the Plan-03 serializer.
     3. Build the DTO and call ``compute_expense_breakdown`` — THIS VALIDATES the arithmetic
        (Sigma payments != total, alcohol with no drinker, no participants, negative total, ...)
        and raises ``DomainValidationError``, which rolls back the step-2 inserts. (persist-then-
@@ -689,7 +941,11 @@ def _create_expense_atomic(
     )
     for pay in payments:
         Payment.objects.create(
-            expense=expense, trip=trip, payer_id=pay["payer"], amount=pay["amount"]
+            expense=expense,
+            trip=trip,
+            payer_id=pay["payer"],
+            amount=pay["amount"],
+            paid_on=pay.get("paid_on"),
         )
     for part in participations:
         Participation.objects.create(
@@ -708,8 +964,12 @@ def _create_expense_atomic(
             qty=line["qty"],
         )
 
-    # 3. Validate via the engine (raises DomainValidationError -> rolls back the atomic block).
+    # 2b. Ф6 — the optional booking overlay. AFTER the payments, because the overpay guard compares
+    #     the full price against the total those payments make up.
     exponent = _exponent_for(trip)
+    _apply_booking(expense, booking, exponent)
+
+    # 3. Validate via the engine (raises DomainValidationError -> rolls back the atomic block).
     e = _build_expense_input(expense, exponent)
     compute_expense_breakdown(e, _overlay_from_snapshot(snapshot))
 
@@ -745,7 +1005,7 @@ def _serialize_children(expense) -> dict:
     """
     return {
         "payments": [
-            {"payer_id": p.payer_id, "amount": str(p.amount)}
+            {"payer_id": p.payer_id, "amount": str(p.amount), "paid_on": str(p.paid_on) if p.paid_on else None}
             for p in expense.payments.all().order_by("id")
         ],
         "participations": [
@@ -756,12 +1016,28 @@ def _serialize_children(expense) -> dict:
             {"kind": a.kind, "unit_price": str(a.unit_price), "qty": str(a.qty)}
             for a in expense.alcohol_lines.all().order_by("id")
         ],
+        # Ф6 — the booking overlay is a detail row of the expense in exactly the sense this
+        # function already means: an edit that only changes the price, the deadline, the address or
+        # the deposit leaves the Expense row untouched, and without this the audit's before/after
+        # would be identical and the previous booking unrecoverable. NULL for an ordinary bill.
+        "booking": _booking_snapshot(booking_of(expense)),
     }
 
 
 @transaction.atomic
 def edit_expense(
-    *, expense, actor, reason, category, date, total, participations, alcohol, payments, title=""
+    *,
+    expense,
+    actor,
+    reason,
+    category,
+    date,
+    total,
+    participations,
+    alcohol,
+    payments,
+    title="",
+    booking=None,
 ):
     """In-place update of an expense + its child rows in one atomic txn, audited before/after.
 
@@ -771,7 +1047,9 @@ def edit_expense(
     2. update parent fields + RE-CAPTURE the overlay snapshot (the edit reflects the overlay
        as-of the edit — CONTEXT);
     3. delete-and-recreate the child rows (children are detail rows, not independently audited —
-       the parent before/after IS the version record);
+       the parent before/after IS the version record). The Ф6 booking is the ONE child updated in
+       place rather than replaced, because it carries lifecycle state an edit must not reset — see
+       ``_apply_booking``;
     4. re-validate via the engine (a rejection rolls back the whole edit);
     5. write the ``action="edit"`` audit (accountable -> actor + non-blank reason required, else
        ``AUDIT_ACTOR_REASON_REQUIRED`` from ``write_audit``);
@@ -800,7 +1078,11 @@ def edit_expense(
     expense.alcohol_lines.all().delete()
     for pay in payments:
         Payment.objects.create(
-            expense=expense, trip=expense.trip, payer_id=pay["payer"], amount=pay["amount"]
+            expense=expense,
+            trip=expense.trip,
+            payer_id=pay["payer"],
+            amount=pay["amount"],
+            paid_on=pay.get("paid_on"),
         )
     for part in participations:
         Participation.objects.create(
@@ -819,8 +1101,15 @@ def edit_expense(
             qty=line["qty"],
         )
 
-    # 4. Re-validate via the engine (rejections roll back the edit).
+    # 3b. The child rows were just hard-replaced, so the request's prefetched copies of them are
+    #     stale — and step 4 feeds exactly those rows to the engine (see forget_cached_children).
+    forget_cached_children(expense)
+
+    # 3c. Ф6 — the booking overlay, updated in place (or removed when the payload drops it).
     exponent = _exponent_for(expense.trip)
+    _apply_booking(expense, booking, exponent)
+
+    # 4. Re-validate via the engine (rejections roll back the edit).
     e = _build_expense_input(expense, exponent)
     compute_expense_breakdown(e, _overlay_from_snapshot(expense.overlay_snapshot))
 
@@ -1233,9 +1522,20 @@ def detach_receipt(*, receipt, actor, reason):
 # (the documented invite/link-token flow), never a side effect of trip creation by a third party.
 # --------------------------------------------------------------------------- #
 
-#: The three default categories seeded per trip; only Food supports the alcohol sub-split path
-#: (Runtime State line 474 / Pitfall 4 — supports_alcohol drives ExpenseInput.is_food).
-_DEFAULT_CATEGORIES = (("Еда", True), ("Магазин", False), ("Экскурсия", False))
+#: The four default categories seeded per trip, as ``(name, supports_alcohol, kind)``.
+#:
+#: Only Food supports the alcohol sub-split path (Runtime State line 474 / Pitfall 4 —
+#: supports_alcohol drives ExpenseInput.is_food). Ф6 adds the second axis: «Экскурсия» is a
+#: ``booking`` (a deposit now, the rest later) and «Жильё» is a ``stay`` (a booking that also has
+#: dates, an address and a refundable deposit). Existing trips are brought to this same shape by
+#: ``trips/migrations/0006_seed_housing_category.py`` — the two lists have to stay in step, which is
+#: why that migration names both changes explicitly rather than re-running this tuple.
+_DEFAULT_CATEGORIES = (
+    ("Еда", True, Category.KIND_PLAIN),
+    ("Магазин", False, Category.KIND_PLAIN),
+    ("Экскурсия", False, Category.KIND_BOOKING),
+    ("Жильё", False, Category.KIND_STAY),
+)
 
 
 @transaction.atomic
@@ -1253,7 +1553,8 @@ def setup_trip(*, actor, name, currency, participants):
        ``person.settled_by`` to the indexed person and run ``validate_overlay`` (the same-trip +
        single-level acyclic guard — a chain/cross-trip ref raises ``OVERLAY_INVALID`` -> 400 and
        rolls the whole setup back).
-    4. Seed the three default categories (only Food ``supports_alcohol``).
+    4. Seed the four default categories (only Food ``supports_alcohol``; «Экскурсия» is a
+       ``booking`` and «Жильё» a ``stay`` — the Ф6 entry shapes).
     5. Write the create audit for the trip.
     6. Return ``{trip, persons, categories}`` (ids + flat fields) for the 201 body.
 
@@ -1292,10 +1593,13 @@ def setup_trip(*, actor, name, currency, participants):
     for person in persons:
         validate_overlay(person)
 
-    # 4. Seed the three default categories (only Food supports the alcohol sub-split).
+    # 4. Seed the four default categories (only Food supports the alcohol sub-split; Экскурсия
+    #    and Жильё carry the Ф6 booking/stay entry shapes).
     categories: list[Category] = [
-        Category.objects.create(trip=trip, name=cat_name, supports_alcohol=supports_alcohol)
-        for cat_name, supports_alcohol in _DEFAULT_CATEGORIES
+        Category.objects.create(
+            trip=trip, name=cat_name, supports_alcohol=supports_alcohol, kind=kind
+        )
+        for cat_name, supports_alcohol, kind in _DEFAULT_CATEGORIES
     ]
 
     # 5. Append-only create audit for the trip (create is not accountable — no reason required).
@@ -1322,7 +1626,12 @@ def setup_trip(*, actor, name, currency, participants):
             for p in persons
         ],
         "categories": [
-            {"id": c.id, "name": c.name, "supports_alcohol": c.supports_alcohol}
+            {
+                "id": c.id,
+                "name": c.name,
+                "supports_alcohol": c.supports_alcohol,
+                "kind": c.kind,
+            }
             for c in categories
         ],
     }
@@ -1332,7 +1641,7 @@ def setup_trip(*, actor, name, currency, participants):
 # Idempotency (A4 / Pitfall 7) — replay a duplicate composite POST to the SAME expense.
 # --------------------------------------------------------------------------- #
 def _idempotency_payload_hash(
-    *, category, date, total, participations, alcohol, payments, title=""
+    *, category, date, total, participations, alcohol, payments, title="", booking=None
 ) -> str:
     """Stable sha256-hex of the LOGICAL composite payload (G1) — deterministic ordering.
 
@@ -1379,6 +1688,29 @@ def _idempotency_payload_hash(
             ({"payer": pay["payer"], "amount": str(pay["amount"])} for pay in payments),
             key=lambda r: (r["payer"], r["amount"]),
         ),
+        # Ф6 — the booking block is persisted, so it is part of the logical request for exactly the
+        # reason the title is (see the note above): a retry that corrects only the full price, the
+        # deadline or the address would otherwise match the stored hash, replay the ORIGINAL
+        # booking and report success over unchanged data. Every value is stringified so
+        # ``Decimal("240")`` and ``Decimal("240.00")`` hash alike, and the keys are fixed rather
+        # than taken from the dict so a serializer default that starts being sent (or stops)
+        # cannot change the hash of an unchanged request.
+        "booking": None
+        if not booking
+        else {
+            "full_price": str(booking.get("full_price")),
+            "due_date": str(booking.get("due_date")) if booking.get("due_date") else None,
+            "check_in": str(booking.get("check_in")) if booking.get("check_in") else None,
+            "check_out": str(booking.get("check_out")) if booking.get("check_out") else None,
+            "address": (booking.get("address") or "").strip(),
+            "listing_url": (booking.get("listing_url") or "").strip(),
+            "deposit_amount": (
+                str(booking["deposit_amount"])
+                if booking.get("deposit_amount") is not None
+                else None
+            ),
+            "deposit_holder": booking.get("deposit_holder"),
+        },
     }
     blob = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
@@ -1495,4 +1827,430 @@ def assert_person_not_in_ledger(person):
             PERSON_IN_LEDGER,
             "This participant already appears in recorded expenses or transfers and cannot be "
             "removed; their share would be redistributed and the balances would stop naming them.",
+        )
+
+
+# =========================================================================== #
+# Ф6 — the booking lifecycle (Э2/Э4/Ж2).
+#
+# Three actions, all of them one-tap on the card and none of them asking the user for anything the
+# card does not already know. Each is atomic and each leaves an append-only trail on the EXPENSE —
+# that is the «след в истории правок» the brief asks for, and the expense is genuinely what changed
+# (its total moved, or it stopped counting).
+#
+# The reason strings the two unprompted actions supply are written in Russian on purpose: they land
+# in the same audit column a user-typed reason does, so a human reading the trail sees one
+# consistent voice rather than an English machine line between two Russian ones.
+# =========================================================================== #
+
+#: The audit reason recorded for «Внести остаток». The user is not asked for one — the action is
+#: additive, self-explanatory and reversible by editing — so the service names it precisely.
+_SETTLE_REASON = "Внесён платёж по брони"
+
+#: The audit reason recorded for «Вернули залог» (the deposit never entered the ledger, so this
+#: records the FACT, not a money movement).
+_DEPOSIT_RETURN_REASON = "Залог отмечен возвращённым"
+
+
+def _locked_booking(expense, *, allow_paid=False):
+    """Re-read the expense's booking ``select_for_update`` and assert it can still be acted on.
+
+    The lock is what makes «Внести остаток» safe when two members tap it at once: without it both
+    read ``remaining = €190``, both add a payment, and the booking ends up paid twice. The loser now
+    re-reads a booking whose status is already ``paid`` and gets a clean 409 instead. A no-op on
+    sqlite-fast; correct on the Postgres target (the same reasoning as ``disable_expense``).
+
+    Raises:
+        DomainValidationError: ``BOOKING_ABSENT`` when the expense is not a booking at all (a 400 —
+            the expense exists and is visible, it simply has no booking), or ``BOOKING_CLOSED`` when
+            it is already settled/cancelled (a 409 conflict).
+    """
+    booking = Booking.objects.select_for_update().filter(expense=expense).first()
+    if booking is None:
+        raise DomainValidationError(
+            BOOKING_ABSENT, "this expense is not a booking."
+        )
+    open_states = {Booking.STATUS_BOOKED}
+    if allow_paid:
+        open_states.add(Booking.STATUS_PAID)
+    if booking.status not in open_states:
+        raise DomainValidationError(
+            BOOKING_CLOSED,
+            f"this booking is already {booking.status} and cannot be changed that way.",
+        )
+    return booking
+
+
+def _audit_booking_edit(*, expense, actor, reason, before):
+    """Write the ``action="edit"`` audit row for a booking mutation, carrying the child snapshot.
+
+    Factored out because all three lifecycle actions need the identical shape, and because getting
+    it wrong is invisible: the booking lives in ``_children``, so an audit that captured only
+    ``serialize_snapshot(expense)`` would record "nothing changed" for a cancellation.
+    """
+    after = serialize_snapshot(expense)
+    after["_children"] = _serialize_children(expense)
+    write_audit(
+        trip=expense.trip,
+        actor=actor,
+        action="edit",
+        target=expense,
+        before=before,
+        after=after,
+        reason=reason,
+    )
+
+
+def _booking_before(expense):
+    """The before-snapshot every booking mutation captures (parent fields + the child rows)."""
+    before = serialize_snapshot(expense)
+    before["_children"] = _serialize_children(expense)
+    return before
+
+
+@transaction.atomic
+def settle_booking(*, expense, actor, amount, payer, paid_on=None):
+    """«Внести остаток» — record one more payment against a booking and re-split from the new total.
+
+    This is the whole «доли всегда от суммы payments» rule in one function: the payment is a real
+    :class:`Payment` row, ``expense.total`` moves to match (the engine's ``PAYMENTS_SUM_MISMATCH``
+    guard means it has no choice), and the next balance recompute divides €240 where it divided €50
+    — no separate re-split code, no second source of truth.
+
+    ANY trip member may settle, and the payer is ASKED rather than assumed: the person who put down
+    the deposit is often not the one who pays the rest, and silently crediting the deposit-payer
+    would move real money onto the wrong wallet.
+
+    A PARTIAL settlement is allowed (pay €100 of the remaining €190): the booking simply stays
+    «забронировано» with a smaller remainder. The status flips to ``paid`` exactly when nothing is
+    left, which is why the flip is derived from ``remaining_minor`` rather than from "did the caller
+    send the full amount".
+
+    Raises:
+        DomainValidationError: ``BOOKING_ABSENT`` / ``BOOKING_CLOSED`` from the lock; or
+            ``BOOKING_OVERPAID`` when the amount would take the payments past the full price.
+    """
+    booking = _locked_booking(expense)
+    before = _booking_before(expense)
+
+    exponent = _exponent_for(expense.trip)
+    new_total = expense.total + amount
+    # The overpay guard, on the total this settlement WOULD produce (never on the amount alone —
+    # €190 is fine on a €50-paid €240 booking and a €10 overshoot on a €230-paid one).
+    remaining = remaining_minor(to_minor(booking.full_price, exponent), to_minor(new_total, exponent))
+
+    Payment.objects.create(
+        expense=expense, trip=expense.trip, payer=payer, amount=amount, paid_on=paid_on
+    )
+    expense.total = new_total
+    expense.save(update_fields=["total"])
+
+    booking.status = Booking.STATUS_PAID if remaining == 0 else Booking.STATUS_BOOKED
+    booking.save(update_fields=["status"])
+    # The new Payment is invisible to the request's prefetched ``expense.payments`` until this
+    # runs, and the engine call below reads exactly that relation.
+    forget_cached_children(expense)
+
+    # Re-validate through the engine — Σpayments == total again, and the new split is legal.
+    # A rejection rolls the whole settlement back (the @transaction.atomic).
+    compute_expense_breakdown(
+        _build_expense_input(expense, exponent), _overlay_from_snapshot(expense.overlay_snapshot)
+    )
+
+    _audit_booking_edit(
+        expense=expense, actor=actor, reason=f"{_SETTLE_REASON}: {amount}", before=before
+    )
+    return _serialize_expense_result(expense)
+
+
+@transaction.atomic
+def cancel_booking(*, expense, actor, outcome, reason):
+    """«Отменить бронь» — with the two outcomes that are genuinely different money.
+
+    ``refunded`` («Вернули»): the deposit came back, so the expense must stop existing as far as
+    balances are concerned. That is precisely what the project's soft-delete already does — every
+    share drops to zero, the money returns to whoever fronted it, and the row stays in history with
+    an actor and a reason. There is deliberately NO reversing Payment row: a negative payment would
+    break ``Σpayments == total`` and put a fictional line in a ledger whose whole claim is that
+    every line is real.
+
+    ``burned`` («Сгорела»): nobody got the money back, so the loss is real and stays exactly where
+    it already was — split across the people who were going, with the person who fronted it owed
+    their shares through the normal balances. The expense is therefore left ACTIVE and untouched;
+    the only change is the booking's status, which is what makes the feed read «Катамаран
+    (отменено)» on €50.
+
+    Both write an ``edit`` audit with the user's REQUIRED reason first, so the trail says what
+    happened and why even for the refunded case, where the following soft-delete adds its own
+    ``disable`` row.
+
+    A PAID booking can be cancelled too (a fully paid excursion still gets stormed off), which is
+    why the lock here allows ``paid``.
+    """
+    booking = _locked_booking(expense, allow_paid=True)
+    before = _booking_before(expense)
+
+    booking.status = Booking.STATUS_CANCELLED
+    booking.cancel_outcome = outcome
+    booking.save(update_fields=["status", "cancel_outcome"])
+    forget_cached_children(expense)
+
+    _audit_booking_edit(expense=expense, actor=actor, reason=reason, before=before)
+
+    if outcome == Booking.OUTCOME_REFUNDED and expense.status != Expense.Status.ACTIVE:
+        # Already hidden (someone deleted the expense first). The refund has nothing left to take
+        # out of the balances, and re-disabling would 409 and roll the cancellation back with it.
+        return _serialize_expense_result(expense)
+    if outcome == Booking.OUTCOME_REFUNDED:
+        disable_expense(expense=expense, actor=actor, reason=reason)
+        expense.refresh_from_db()
+
+    return _serialize_expense_result(expense)
+
+
+@transaction.atomic
+def return_deposit(*, expense, actor):
+    """«Вернули» on the refundable deposit — a one-tap fact, not a money movement.
+
+    The deposit never entered the ledger (it is not split and not part of ``expense.total`` — see
+    :class:`Booking`), so marking it returned changes no balance and needs no reversing row. What it
+    does change is the card: «Залог €200.00 · не делится · вернут при выезде» becomes a settled
+    line, and the group stops wondering whether anyone chased it.
+
+    Raises:
+        DomainValidationError: ``BOOKING_ABSENT`` when the expense is not a booking,
+            ``DEPOSIT_ABSENT`` when it records no deposit, ``DEPOSIT_ALREADY_RETURNED`` (409) on a
+            double tap — a second audit row saying the same thing helps nobody read the trail.
+    """
+    booking = Booking.objects.select_for_update().filter(expense=expense).first()
+    if booking is None:
+        raise DomainValidationError(BOOKING_ABSENT, "this expense is not a booking.")
+    if booking.deposit_amount is None:
+        raise DomainValidationError(DEPOSIT_ABSENT, "this booking records no deposit.")
+    if booking.deposit_returned_at is not None:
+        raise DomainValidationError(
+            DEPOSIT_ALREADY_RETURNED, "this deposit is already marked as returned."
+        )
+
+    before = _booking_before(expense)
+    booking.deposit_returned_at = timezone.now()
+    booking.deposit_returned_by = actor
+    booking.save(update_fields=["deposit_returned_at", "deposit_returned_by"])
+    forget_cached_children(expense)
+
+    _audit_booking_edit(
+        expense=expense, actor=actor, reason=_DEPOSIT_RETURN_REASON, before=before
+    )
+    return _serialize_expense_result(expense)
+
+
+# =========================================================================== #
+# Ф6 — the card's discussion thread (Ж2) and its one pinned reminder.
+# =========================================================================== #
+
+#: Audit reasons for the two pin actions. A pin is audited and a plain message is NOT, deliberately:
+#: the audit log is the LEDGER's tamper-evident trail, and filling it with chat would make the rows
+#: that matter unfindable. A message already carries its own author and timestamp on the row, which
+#: is all the accountability a comment needs. A pin is different — it puts a banner on every
+#: member's balances screen on a date they did not choose — so who did that, and when, is recorded.
+_PIN_REASON = "Сообщение закреплено напоминанием"
+_UNPIN_REASON = "Напоминание снято"
+
+
+@transaction.atomic
+def post_message(*, expense, actor, text):
+    """Add one message to an expense's thread. Returns the created row.
+
+    No audit row (see ``_PIN_REASON`` above for why). The write is still atomic and still goes
+    through a service rather than the view, so the trip scoping and the author are set in exactly
+    one place.
+    """
+    return ExpenseMessage.objects.create(
+        expense=expense, trip=expense.trip, author=actor, text=text.strip()
+    )
+
+
+@transaction.atomic
+def pin_message(*, message, actor, pin_at):
+    """Make ``message`` the expense's ONE active pinned reminder, shown from ``pin_at`` onwards.
+
+    Any previously pinned message on the same expense is unpinned FIRST, in the same transaction —
+    not because tidiness demands it but because the partial ``uq_expensemessage_one_active_pin``
+    constraint would otherwise reject the write. The constraint is the real guarantee; this is how
+    the service satisfies it.
+
+    Re-pinning the message that is already pinned is a legal way to CHANGE the date, and it must not
+    unpin-then-fail: the clearing query excludes the target row for exactly that reason.
+    """
+    ExpenseMessage.objects.filter(expense=message.expense, pin_at__isnull=False).exclude(
+        pk=message.pk
+    ).update(pin_at=None, pinned_by=None)
+
+    before = serialize_snapshot(message)
+    message.pin_at = pin_at
+    message.pinned_by = actor
+    message.save(update_fields=["pin_at", "pinned_by"])
+    write_audit(
+        trip=message.trip,
+        actor=actor,
+        action="edit",
+        target=message,
+        before=before,
+        after=serialize_snapshot(message),
+        reason=_PIN_REASON,
+    )
+    return message
+
+
+@transaction.atomic
+def unpin_message(*, message, actor):
+    """Drop the reminder from ``message`` (the banner stops showing). A no-op if it is not pinned.
+
+    The no-op is deliberate rather than a 409: unpinning is idempotent by nature, two members
+    tapping «Открепить» is a normal race, and the second one should see the pin gone — which it is.
+    """
+    if message.pin_at is None:
+        return message
+    before = serialize_snapshot(message)
+    message.pin_at = None
+    message.pinned_by = None
+    message.save(update_fields=["pin_at", "pinned_by"])
+    write_audit(
+        trip=message.trip,
+        actor=actor,
+        action="edit",
+        target=message,
+        before=before,
+        after=serialize_snapshot(message),
+        reason=_UNPIN_REASON,
+    )
+    return message
+
+
+# =========================================================================== #
+# Ф6 — what the balances screen has to say about bookings and pins (Э3 / Ж2).
+# =========================================================================== #
+def compute_trip_reminders(trip) -> dict:
+    """The two things the balances screen must surface that are not balances.
+
+    ``bookings`` — every ACTIVE expense whose booking is still «забронировано» with something left
+    to pay, soonest deadline first. One of them renders as the full banner («Бронь „Катамаран“:
+    остаток €190.00 до 25.08 · внесено €50 из €240 · осталось 4 дня»); several collapse into one
+    line («2 брони ждут остатка — €340»), which is why ``outstanding_total`` is computed HERE: that
+    collapsed line is a SUM OF MONEY, and the client is not allowed to add money together.
+
+    ``pins`` — pinned messages whose appointed moment has arrived, so «Выезд до 15:00» shows up on
+    everyone's balances on the 26th. Filtering by ``reminder_is_due`` in Python rather than as a
+    ``pin_at__lte`` query keeps the "is it time?" rule in the engine, where it is tested, instead of
+    splitting it between a pure function and an ORM lookup that could drift apart.
+
+    A corrupt booking (payments beyond the price — unreachable through any guarded write) is SKIPPED
+    here rather than allowed to raise. This is a trip-wide aggregate feeding a banner on the home
+    screen: one bad row must not blank the reminders for the whole group. The expense's own detail
+    endpoint still fails loudly on it, which is where a corruption should be noticed.
+    """
+    exponent = _exponent_for(trip)
+    today = timezone.localdate()
+    now = timezone.now()
+
+    open_bookings = (
+        Booking.objects.filter(
+            expense__trip=trip,
+            expense__status=Expense.Status.ACTIVE,
+            status=Booking.STATUS_BOOKED,
+        )
+        .select_related("expense", "expense__category")
+        # Soonest deadline first; the ones with no deadline at all sort last (they are not urgent,
+        # they are just unfinished). ``nulls_last`` is honoured on both sqlite and Postgres.
+        .order_by(models.F("due_date").asc(nulls_last=True), "expense_id")
+    )
+
+    rows = []
+    outstanding_minor = 0
+    for booking in open_bookings:
+        expense = booking.expense
+        try:
+            remaining = remaining_minor(
+                to_minor(booking.full_price, exponent), to_minor(expense.total, exponent)
+            )
+        except DomainValidationError:
+            continue  # see the docstring: one corrupt row must not take the banner down
+        if remaining == 0:
+            continue  # nothing to chase (a status that never got flipped — harmless here)
+        outstanding_minor += remaining
+        rows.append(
+            {
+                "expense": expense.id,
+                "title": expense.title,
+                "category_name": expense.category.name,
+                "full_price": str(booking.full_price),
+                "paid": str(expense.total),
+                "remaining": str(from_minor(remaining, exponent)),
+                "due_date": str(booking.due_date) if booking.due_date else None,
+                "days_left": days_left(booking.due_date, today) if booking.due_date else None,
+            }
+        )
+
+    # Person display names for «закрепил Женя» — the pin's author is a USER, and the trip speaks in
+    # participants. An author who is not a participant (rare, but possible for a trip owner who
+    # never claimed a person) falls back to None and the client omits the clause.
+    name_by_user = {
+        person.user_id: person.display_name
+        for person in trip.persons.all()
+        if person.user_id is not None
+    }
+
+    pins = []
+    pinned = (
+        ExpenseMessage.objects.filter(
+            trip=trip, pin_at__isnull=False, expense__status=Expense.Status.ACTIVE
+        )
+        .select_related("expense")
+        .order_by("pin_at", "id")
+    )
+    for message in pinned:
+        if not reminder_is_due(message.pin_at, now):
+            continue
+        pins.append(
+            {
+                "expense": message.expense_id,
+                "expense_title": message.expense.title,
+                "message": message.id,
+                "text": message.text,
+                "pinned_by": name_by_user.get(message.pinned_by_id),
+                "pin_at": message.pin_at.isoformat(),
+            }
+        )
+
+    return {
+        "bookings": rows,
+        "outstanding_total": str(from_minor(outstanding_minor, exponent)),
+        "pins": pins,
+    }
+
+
+def assert_category_kind_demotable(category, new_kind):
+    """Raise ``CATEGORY_KIND_LOCKED`` if dropping this category's booking/stay shape orphans data.
+
+    The third member of the family that starts with ``assert_alcohol_flag_removable``: a category
+    edit that is free in general but destructive once the ledger depends on it. Demoting «Жильё»
+    to a plain category changes no stored number — but the form stops offering the price, the
+    dates, the address and the deposit, and the card stops drawing the panels that show them. A
+    €720 villa would read as a €216 expense with four fields of invisible data behind it.
+
+    Only DEMOTIONS are guarded (stay -> booking -> plain). Promoting is always safe: an ordinary
+    expense simply gains fields it does not use, and no existing row changes meaning.
+    """
+    if new_kind == category.kind:
+        return
+    demoting = (category.supports_booking and new_kind == Category.KIND_PLAIN) or (
+        category.kind == Category.KIND_STAY and new_kind != Category.KIND_STAY
+    )
+    if not demoting:
+        return
+    if Booking.objects.filter(expense__category=category).exists():
+        raise DomainValidationError(
+            CATEGORY_KIND_LOCKED,
+            "Bookings are already filed under this category, so its type can no longer be "
+            "downgraded — their price, dates and deposit would stop being editable.",
         )
