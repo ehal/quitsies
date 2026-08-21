@@ -499,6 +499,61 @@ def test_the_carried_list_inherits_the_alcohol_default(authenticated_client, use
     assert body["new_list"]["is_alcohol"] is True
 
 
+def test_a_long_list_name_still_fits_the_carry_over_list(authenticated_client, user):
+    """80 chars + « · 22.08» is 88 — Postgres would reject the row outright."""
+    trip, people = _trip_with_roster(user)
+    long_name = "Ш" * 80
+    shopping_list = create_list(trip=trip, actor=user, name=long_name)
+    rows = add_items(
+        shopping_list=shopping_list,
+        actor=user,
+        items=[{"title": "Хлеб"}, {"title": "Кофе"}],
+    )
+    set_item_checked(item=rows[0], actor=user, is_checked=True)
+
+    body = _checkout(
+        authenticated_client,
+        shopping_list,
+        total="3.00",
+        payer=people["tolya"].id,
+        item_ids=[rows[0].id],
+        date="2026-08-22",
+    ).json()
+
+    carried = body["new_list"]["name"]
+    assert len(carried) <= 80
+    assert carried.endswith(" · 22.08"), "the DATE survives; the base name is what gets trimmed"
+
+
+def test_the_store_category_is_created_once_even_from_two_tills(authenticated_client, user):
+    """The savepoint case: a concurrent create loses the unique constraint, not the checkout."""
+    trip, people = _trip_with_roster(user)
+    first, _r1, basket1 = _stocked_list(trip, user, left=())
+    second, _r2, basket2 = _stocked_list(trip, user, bought=("Молоко",), left=())
+
+    assert (
+        _checkout(
+            authenticated_client,
+            first,
+            total="5.00",
+            payer=people["tolya"].id,
+            item_ids=[r.id for r in basket1],
+        ).status_code
+        == 201
+    )
+    assert (
+        _checkout(
+            authenticated_client,
+            second,
+            total="6.00",
+            payer=people["tolya"].id,
+            item_ids=[r.id for r in basket2],
+        ).status_code
+        == 201
+    )
+    assert Category.objects.filter(trip=trip, name="Магазин").count() == 1
+
+
 def test_the_default_date_is_today(authenticated_client, user):
     trip, people = _trip_with_roster(user)
     shopping_list, _rows, basket = _stocked_list(trip, user)

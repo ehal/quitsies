@@ -42,6 +42,7 @@ from .serializers import (
 # recursive call, and that is not something a reviewer should have to re-derive.
 from .services import (
     LIST_ALREADY_ARCHIVED,
+    LIST_GONE,
     add_items as add_items_to_list,
     checkout as checkout_list,
     create_list,
@@ -59,7 +60,7 @@ from .services import (
 )
 
 #: Service codes that are CONFLICTS rather than bad requests (mirrors ``expenses.views``).
-_CONFLICT_CODES = frozenset({LIST_ALREADY_ARCHIVED})
+_CONFLICT_CODES = frozenset({LIST_ALREADY_ARCHIVED, LIST_GONE})
 
 
 def _conflict_or_reraise(exc):

@@ -170,6 +170,75 @@ describe("ShoppingListPage — ticking", () => {
     expect(screen.getByRole("heading", { name: /В корзине · 7/ })).toBeInTheDocument();
   });
 
+  it("does not flicker back when the poll in flight still says the row was unticked", async () => {
+    // The GET keeps returning the PRE-tick payload (the default handler does exactly that), so if
+    // an acknowledged tap were simply dropped from the queue the row would flip back on the next
+    // 2-second poll — a visible flicker after every single tick.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderList();
+
+    await screen.findByRole("checkbox", { name: /Оливки/ });
+    await user.click(screen.getByRole("checkbox", { name: /Оливки/ }));
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: /Оливки/ })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      ),
+    );
+
+    // Two full poll cycles later, the tick is still there.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(screen.getByRole("checkbox", { name: /Оливки/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  });
+
+  it("a successful tick never raises the offline note", async () => {
+    const user = userEvent.setup();
+    renderList();
+
+    await user.click(await screen.findByRole("checkbox", { name: /Оливки/ }));
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: /Оливки/ })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      ),
+    );
+    expect(screen.queryByText(/Нет сети/)).toBeNull();
+  });
+
+  it("a tap that LOSES a race leaves the row where it was, not parked in the basket", async () => {
+    // Someone else changed this row AFTER my tap: the server's clock is newer, so my tick loses
+    // (which is correct) — and the row must stay in the section it was in rather than sliding to
+    // the basket on a checkbox that is not ticked.
+    server.use(
+      http.get("*/api/shopping/lists/:id/", () =>
+        HttpResponse.json({
+          ...greek.supermarketDetail,
+          items: greek.supermarketItems.map((row) =>
+            row.id === 7001 ? { ...row, state_at: "2030-01-01T00:00:00.000Z" } : row,
+          ),
+        }),
+      ),
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderList();
+
+    await screen.findByRole("checkbox", { name: /Оливки/ });
+    await user.click(screen.getByRole("checkbox", { name: /Оливки/ }));
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(rowNames()[0]).toContain("Оливки");
+    expect(screen.getByRole("checkbox", { name: /Оливки/ })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    expect(screen.getByRole("heading", { name: /В корзине · 7/ })).toBeInTheDocument();
+  });
+
   it("keeps a tick made with no network and says it is waiting", async () => {
     server.use(http.patch("*/api/shopping/items/:id/", () => HttpResponse.error()));
     const user = userEvent.setup();

@@ -150,6 +150,21 @@ def test_bulk_add_rejects_an_empty_batch(authenticated_client, user):
     assert resp.status_code == 400
 
 
+def test_bulk_add_is_capped(authenticated_client, user):
+    """A quick-add box is not an insert endpoint for a hundred thousand rows."""
+    from apps.shopping.serializers import MAX_BULK_ITEMS
+
+    shopping_list = _list(_trip_for(user), user)
+    too_many = [{"title": f"пункт {i}"} for i in range(MAX_BULK_ITEMS + 1)]
+    assert (
+        authenticated_client.post(
+            f"{LISTS}{shopping_list.id}/items/", {"items": too_many}, format="json"
+        ).status_code
+        == 400
+    )
+    assert ListItem.objects.filter(shopping_list=shopping_list).count() == 0
+
+
 def test_tick_records_who_and_untick_clears_it(authenticated_client, user):
     trip = _trip_for(user)
     me = Person.objects.create(trip=trip, display_name="Женя", user=user)

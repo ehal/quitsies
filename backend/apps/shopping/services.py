@@ -19,7 +19,7 @@ and a rejection persists nothing.
 
 from datetime import timedelta
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.audit.services import disable, serialize_snapshot, write_audit
@@ -54,6 +54,10 @@ LIST_ARCHIVED_READONLY = "SHOPPING_LIST_ARCHIVED_READONLY"
 #: The named payer is not a participant of this trip. The HTTP surface rejects this in the
 #: serializer; the code exists so a direct service call cannot mint an expense paid by nobody.
 PAYER_NOT_IN_TRIP = "SHOPPING_PAYER_NOT_IN_TRIP"
+
+#: The list was soft-deleted between the view resolving it and the checkout taking its lock. A
+#: hair-thin window, but the alternative to naming it is an unhandled DoesNotExist -> 500.
+LIST_GONE = "SHOPPING_LIST_GONE"
 
 #: The category a store checkout must file under. Resolved (or created) per trip at checkout time.
 STORE_CATEGORY_NAME = "Магазин"
@@ -309,12 +313,24 @@ def _store_category(*, trip, actor, needs_alcohol):
     expense recorded before this flip has no alcohol line and keeps exactly the split it had. The
     dangerous direction — flipping it OFF once alcohol expenses exist — is refused elsewhere
     (``assert_alcohol_flag_removable``) and is not reachable from here.
+
+    The create is savepointed: two people at two different tills, in a trip that has no «Магазин»
+    category yet, would both try to create it and the second would hit
+    ``uq_category_trip_name_active``. Without the savepoint that IntegrityError poisons the whole
+    checkout transaction and the second person gets a 500 on a receipt that is perfectly valid.
     """
     category = trip.categories.filter(name=STORE_CATEGORY_NAME).first()
     if category is None:
-        return create_category(
-            trip=trip, actor=actor, name=STORE_CATEGORY_NAME, supports_alcohol=needs_alcohol
-        )
+        try:
+            with transaction.atomic():
+                return create_category(
+                    trip=trip,
+                    actor=actor,
+                    name=STORE_CATEGORY_NAME,
+                    supports_alcohol=needs_alcohol,
+                )
+        except IntegrityError:
+            category = trip.categories.get(name=STORE_CATEGORY_NAME)
     if needs_alcohol and not category.supports_alcohol:
         return update_category(category=category, actor=actor, supports_alcohol=True)
     return category
@@ -349,6 +365,16 @@ def checkout(
     Returns ``{"expense": <create_expense result>, "list": ShoppingList, "new_list": ShoppingList
     | None}``.
     """
+    # LOCK FIRST, then look. Two people can be standing at the same till with the same list open;
+    # without the row lock both read "not archived", both create an expense, and the receipt is
+    # billed twice — the exact failure the 409 exists to prevent, just moved a few milliseconds
+    # earlier. (SQLite has no SELECT ... FOR UPDATE, so this is a no-op on the fast test database
+    # and real on the Postgres the app runs against.)
+    shopping_list = (
+        ShoppingList.objects.select_for_update().filter(pk=shopping_list.pk).first()
+    )
+    if shopping_list is None:
+        raise DomainValidationError(LIST_GONE, "this list is no longer available.")
     if shopping_list.is_archived:
         raise DomainValidationError(
             LIST_ALREADY_ARCHIVED,
@@ -441,7 +467,7 @@ def checkout(
         new_list = create_list(
             trip=trip,
             actor=actor,
-            name=f"{shopping_list.name} · {day.strftime('%d.%m')}",
+            name=_carry_over_name(shopping_list.name, day),
             is_alcohol=shopping_list.is_alcohol,
         )
         for item in leftovers:
@@ -479,6 +505,19 @@ def checkout(
     )
 
     return {"expense": result, "list": shopping_list, "new_list": new_list}
+
+
+def _carry_over_name(base, day):
+    """«Супермаркет · 22.08», trimmed so it still fits the column.
+
+    ``name`` is 80 characters. A list already named at (or near) that length plus the eight-
+    character date suffix is 88, which Postgres rejects outright — a checkout that fails on a
+    receipt because somebody typed a long list name once. The BASE is what gets trimmed, never the
+    date, because the date is what distinguishes the new list from the archived one.
+    """
+    suffix = f" · {day.strftime('%d.%m')}"
+    limit = ShoppingList._meta.get_field("name").max_length
+    return base[: limit - len(suffix)].rstrip() + suffix
 
 
 # --------------------------------------------------------------------------- #

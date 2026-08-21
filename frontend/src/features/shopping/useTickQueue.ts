@@ -1,9 +1,10 @@
 // useTickQueue.ts — the offline-tolerant checkbox (Л2). Wires the pure queue.ts to the network.
 //
 // One idea holds the whole thing together: THE QUEUE IS ALSO THE OPTIMISTIC OVERLAY. A tap goes
-// into the queue first, so the row flips instantly; the request is then sent; on success the entry
-// is removed and the server's own row takes over. There is no second "pending changes" structure
-// to keep in sync with the queue, which is where this kind of screen usually goes wrong.
+// into the queue first, so the row flips instantly; the request is then sent; and the entry stops
+// mattering the moment the server's own row says the same thing. There is no second "pending
+// changes" structure to keep in sync with the queue, which is where this kind of screen usually
+// goes wrong.
 //
 // What that buys, in the supermarket this is for:
 //   - the tick is visible before the network is consulted;
@@ -13,6 +14,19 @@
 //
 // A 4xx is different from a dead network and is treated differently: the tap is dropped from the
 // queue and surfaced, because retrying a rejection forever is how a queue becomes a poltergeist.
+//
+// ONE SUBTLETY WORTH THE PARAGRAPH — why an acknowledged tap is REWRITTEN rather than removed.
+// The list is polled every 2s, so at the moment a PATCH succeeds the newest poll response in hand
+// is usually the one that started BEFORE the tap and still says the row is unticked. Dropping the
+// entry there would flip the row back for the ~200ms until the refetch lands — a visible flicker
+// on every single tick. So on success the entry is restamped with the SERVER's returned state and
+// clock: it keeps winning over the stale payload, then ties with the fresh one and `dropSettled`
+// retires it. That restamp is also what protects a phone whose clock runs fast — the server caps
+// the tap's moment at its own now, and an entry left carrying the future timestamp would out-rank
+// every later change forever.
+//
+// The offline banner therefore does NOT read "is the queue non-empty" (it briefly is, after every
+// successful tap). It reads a flag set only when a send actually failed on the network.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -29,12 +43,12 @@ import {
 import type { QueuedTick } from "./queue";
 
 export interface TickQueue {
-  /** The pending ticks — pass to `applyQueue` to render, and read `.length` for the offline note. */
+  /** The optimistic overlay — pass to `applyQueue` to render. */
   queue: QueuedTick[];
   /** Tick or untick a row. Applies immediately, sends in the background. */
   toggle: (item: Pick<ListItemT, "id" | "is_checked">) => void;
-  /** True while at least one tap is waiting for the network. */
-  hasPending: boolean;
+  /** True only when a send has actually FAILED on the network (see the file header). */
+  isOffline: boolean;
   /** A rejection the server gave back (a 4xx) — the tap was dropped, and the user should know. */
   failure: string | null;
   dismissFailure: () => void;
@@ -54,6 +68,7 @@ export function useTickQueue(
 ): TickQueue {
   const [queue, setQueue] = useState<QueuedTick[]>(() => loadQueue(listId));
   const [failure, setFailure] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
 
   // The sender runs from an event listener and from a callback, neither of which re-subscribes on
   // every render — so the current queue is read through a ref rather than closed over.
@@ -67,6 +82,8 @@ export function useTickQueue(
     const restored = loadQueue(listId);
     queueRef.current = restored;
     setQueue(restored);
+    setIsOffline(false);
+    setFailure(null);
   }, [listId]);
 
   useEffect(() => {
@@ -88,18 +105,26 @@ export function useTickQueue(
   const send = useCallback(
     async (entry: QueuedTick) => {
       try {
-        await setItemChecked(entry.itemId, entry.isChecked, entry.at);
-        // Retire THIS tap only if it is still the pending one: the person may have tapped again
-        // while this request was in flight, and that newer tap must not be dropped with this ack.
+        const applied = await setItemChecked(entry.itemId, entry.isChecked, entry.at);
+        setIsOffline(false);
+        // Restamp THIS tap with what the server committed — but only if it is still the pending
+        // one: the person may have tapped again while this request was in flight, and that newer
+        // tap must not be overwritten by this ack. (See the file header for why restamp, not drop.)
         setQueue((current) =>
-          current.some((row) => row.itemId === entry.itemId && row.at === entry.at)
-            ? dequeueTick(current, entry.itemId)
-            : current,
+          current.map((row) =>
+            row.itemId === entry.itemId && row.at === entry.at
+              ? { itemId: row.itemId, isChecked: applied.is_checked, at: applied.state_at }
+              : row,
+          ),
         );
         onAppliedRef.current();
       } catch (e) {
         const ui = toUiError(e);
-        if (ui.kind === "retry") return; // network / 5xx — keep it queued for the reconnect
+        if (ui.kind === "retry") {
+          // Network / 5xx — keep it queued for the reconnect, and say so.
+          setIsOffline(true);
+          return;
+        }
         // A rejection: drop the tap and say why, rather than retrying it forever.
         setQueue((current) => dequeueTick(current, entry.itemId));
         setFailure(
@@ -141,7 +166,7 @@ export function useTickQueue(
   return {
     queue,
     toggle,
-    hasPending: queue.length > 0,
+    isOffline,
     failure,
     dismissFailure: () => setFailure(null),
   };

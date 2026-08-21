@@ -29,7 +29,7 @@ import type { ListItemT, PersonT } from "../../api/dto";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import { toUiError } from "../../lib/errors";
-import { itemsWord, participantsWord } from "../../lib/plural";
+import { participantsWord } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { tripHrefFor } from "../../lib/tripNav";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
@@ -48,7 +48,7 @@ import {
 import { CheckoutSheet } from "./CheckoutSheet";
 import { applyQueue } from "./queue";
 import { QuickAdd } from "./QuickAdd";
-import { presenceSentence } from "./ShoppingListsPage";
+import { presenceSentence } from "./listMeta";
 import { ShoppingError } from "./ShoppingError";
 import { useShoppingBadge } from "./useShoppingBadge";
 import { OFFLINE_HINT, useTickQueue } from "./useTickQueue";
@@ -113,52 +113,56 @@ export function ShoppingListPage() {
   // ── presence heartbeat ────────────────────────────────────────────────────
   useEffect(() => {
     if (!validListId || detail.data?.state === "archived") return;
-    let cancelled = false;
     const beat = () => {
-      // A failed beat is not worth surfacing: presence is a courtesy, and an error banner about
-      // it would sit on top of the list someone is trying to read.
+      // A failed beat is not worth surfacing: presence is a courtesy, and an error banner about it
+      // would sit on top of the list someone is trying to read.
       sendHeartbeat(listId).catch(() => undefined);
-      void cancelled;
     };
     beat();
     const timer = window.setInterval(beat, HEARTBEAT_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
+    return () => window.clearInterval(timer);
   }, [validListId, listId, detail.data?.state]);
 
   // ── the 1.5s grace before a ticked row moves ──────────────────────────────
-  const [graceIds, setGraceIds] = useState<Set<number>>(new Set());
+  //
+  // The held value is the SECTION the row was in when it was tapped — not "the opposite of what it
+  // is now". Those look identical until the tap LOSES a race: someone else's newer change arrives,
+  // `applyQueue` correctly drops the local tick, and an inverted rule would then park an unticked
+  // row in the basket for the rest of the window. Remembering the side it came from is right in
+  // both cases, and it is what «не ловя ускакавшую строку» actually asks for.
+  const [held, setHeld] = useState<Map<number, boolean>>(new Map());
   const graceTimers = useRef(new Map<number, number>());
 
-  const holdInPlace = useCallback((itemId: number) => {
-    const timers = graceTimers.current;
-    const running = timers.get(itemId);
-    if (running !== undefined) {
-      // A second tap inside the window: the row is going back where it was, so release it now
-      // rather than holding an already-corrected state on screen.
-      window.clearTimeout(running);
-      timers.delete(itemId);
-      setGraceIds((current) => {
-        if (!current.has(itemId)) return current;
-        const next = new Set(current);
-        next.delete(itemId);
-        return next;
-      });
-      return;
-    }
-    setGraceIds((current) => new Set(current).add(itemId));
-    const handle = window.setTimeout(() => {
-      timers.delete(itemId);
-      setGraceIds((current) => {
-        const next = new Set(current);
-        next.delete(itemId);
-        return next;
-      });
-    }, MOVE_DELAY_MS);
-    timers.set(itemId, handle);
+  const releaseHold = useCallback((itemId: number) => {
+    setHeld((current) => {
+      if (!current.has(itemId)) return current;
+      const next = new Map(current);
+      next.delete(itemId);
+      return next;
+    });
   }, []);
+
+  const holdInPlace = useCallback(
+    (itemId: number, wasInBasket: boolean) => {
+      const timers = graceTimers.current;
+      const running = timers.get(itemId);
+      if (running !== undefined) {
+        // A second tap inside the window: the row is going back where it was anyway, so release it
+        // now rather than holding an already-corrected state on screen.
+        window.clearTimeout(running);
+        timers.delete(itemId);
+        releaseHold(itemId);
+        return;
+      }
+      setHeld((current) => new Map(current).set(itemId, wasInBasket));
+      const handle = window.setTimeout(() => {
+        timers.delete(itemId);
+        releaseHold(itemId);
+      }, MOVE_DELAY_MS);
+      timers.set(itemId, handle);
+    },
+    [releaseHold],
+  );
 
   useEffect(() => {
     const timers = graceTimers.current;
@@ -191,8 +195,7 @@ export function ShoppingListPage() {
   // its box already filled. Both the section count and the header progress read off THIS split,
   // so every number on screen agrees with every row on screen — a header saying «8 в корзине»
   // over seven visible rows is the kind of small lie that makes people recount by hand.
-  const inBasket = (item: ListItemT) =>
-    graceIds.has(item.id) ? !item.is_checked : item.is_checked;
+  const inBasket = (item: ListItemT) => held.get(item.id) ?? item.is_checked;
   const openRows = rows.filter((item) => !inBasket(item));
   const basketRows = rows.filter(inBasket);
 
@@ -306,9 +309,7 @@ export function ShoppingListPage() {
             </Banner>
           ) : null}
 
-          {ticks.hasPending ? (
-            <Banner kind="info">{OFFLINE_HINT}</Banner>
-          ) : null}
+          {ticks.isOffline ? <Banner kind="info">{OFFLINE_HINT}</Banner> : null}
           {ticks.failure ? (
             <Banner
               kind="error"
@@ -340,7 +341,7 @@ export function ShoppingListPage() {
                       disabled={archived}
                       onToggle={() => {
                         ticks.toggle(item);
-                        holdInPlace(item.id);
+                        holdInPlace(item.id, false);
                       }}
                     />
                   ))}
@@ -361,7 +362,7 @@ export function ShoppingListPage() {
                         disabled={archived}
                         onToggle={() => {
                           ticks.toggle(item);
-                          holdInPlace(item.id);
+                          holdInPlace(item.id, true);
                         }}
                       />
                     ))}
@@ -481,5 +482,4 @@ function ItemRow({
   );
 }
 
-export { itemsWord };
 export default ShoppingListPage;

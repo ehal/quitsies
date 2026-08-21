@@ -43,10 +43,16 @@ class _ItemRowSerializer(serializers.Serializer):
     is_alcohol = serializers.BooleanField(required=False, allow_null=True, default=None)
 
 
+#: The most rows one quick-add may carry. Far above any real paste (a week of groceries for six
+#: people is tens of lines), and low enough that the endpoint cannot be used to insert a hundred
+#: thousand rows in one request.
+MAX_BULK_ITEMS = 200
+
+
 class ItemBulkAddSerializer(serializers.Serializer):
     """The quick-add payload: 1..N rows in one action (a pasted list is one act, not eight)."""
 
-    items = _ItemRowSerializer(many=True, allow_empty=False)
+    items = _ItemRowSerializer(many=True, allow_empty=False, max_length=MAX_BULK_ITEMS)
 
 
 class ItemPatchSerializer(serializers.Serializer):

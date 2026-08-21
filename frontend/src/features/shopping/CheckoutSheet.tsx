@@ -15,7 +15,7 @@
 //     floating point, and the server enforces the same rule independently
 //     (ALCOHOL_EXCEEDS_TOTAL) — this only makes the rejection arrive before the request does.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 
@@ -25,6 +25,7 @@ import type { ListItemT, PersonT, ShoppingListDetailT } from "../../api/dto";
 import { toUiError } from "../../lib/errors";
 import { itemsWord, naCollective } from "../../lib/plural";
 import { Banner, Button, Chip, Icon, Money, Sheet } from "../../components";
+import { dot, toMinorUnits } from "./minorUnits";
 
 export interface CheckoutSheetProps {
   open: boolean;
@@ -39,27 +40,6 @@ export interface CheckoutSheetProps {
   tripId: number;
 }
 
-/** A non-negative decimal with at most 2 places, comma or dot (mirrors addExpenseSchema). */
-const MONEY_RE = /^\d+([.,]\d{1,2})?$/;
-
-/** Comma → dot at the wire boundary; DRF's DecimalField rejects «64,30». Not math. */
-const dot = (s: string): string => s.trim().replace(",", ".");
-
-/**
- * A money string as an integer count of minor units, or `null` when it is not a money string.
- *
- * Integer minor units — never `Number("64.30") * 100`, which is 6429.999999999999. Used ONLY to
- * compare two amounts (is the alcohol sum bigger than the receipt?) and to ask whether an amount
- * is zero; nothing here is ever added, divided, or displayed.
- */
-export function toMinorUnits(value: string, minorUnits = 2): number | null {
-  const trimmed = dot(value);
-  if (!MONEY_RE.test(trimmed)) return null;
-  const [whole, fraction = ""] = trimmed.split(".");
-  const padded = (fraction + "0".repeat(minorUnits)).slice(0, minorUnits);
-  return Number(whole) * 10 ** minorUnits + Number(padded || "0");
-}
-
 export function CheckoutSheet({
   open,
   onClose,
@@ -72,6 +52,7 @@ export function CheckoutSheet({
 }: CheckoutSheetProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const totalRef = useRef<HTMLInputElement>(null);
 
   const [total, setTotal] = useState("");
   const [payer, setPayer] = useState<number | null>(null);
@@ -97,6 +78,10 @@ export function CheckoutSheet({
     setItemsOpen(false);
     setError(null);
     setConflict(false);
+    // «сумма чека (decimal, в фокусе)». NOT the `autoFocus` attribute: Sheet moves focus to the
+    // dialog itself when it opens, and since Sheet is this component's CHILD its effect runs
+    // FIRST — an autoFocus applied at commit time would be silently overridden a moment later.
+    totalRef.current?.focus({ preventScroll: true });
   }, [open]);
 
   const bought = basket.filter((item) => !dropped.includes(item.id));
@@ -212,10 +197,10 @@ export function CheckoutSheet({
           </div>
           <input
             id="checkout-total"
+            ref={totalRef}
             className="input money-input"
             type="text"
             inputMode="decimal"
-            autoFocus
             value={total}
             placeholder="0.00"
             aria-invalid={total.trim() !== "" && totalMinor === null}

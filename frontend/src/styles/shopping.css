@@ -446,6 +446,14 @@
   width: 100%;
   margin-top: var(--sp-3);
 }
+/* «Создать расход €64.30» renders a <Money> inside a FILLED button. `.money .cur` / `.money .minor`
+   are `--fg-subtle` by design — subordinate against a page — and on an accent fill that lands well
+   under the contrast floor. Inside a primary button the whole amount takes the button's own ink. */
+.btn-primary .money,
+.btn-primary .money .cur,
+.btn-primary .money .minor {
+  color: var(--on-accent);
+}
 
 /* ---- Л5: the composition block on the expense card ---------------------- */
 .shop-composition-block {

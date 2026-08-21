@@ -16,7 +16,7 @@ import * as greek from "../../test/fixtures/greek-trip";
 import { SessionProvider } from "../../app/SessionProvider";
 import { ActiveTripProvider } from "../../app/ActiveTripProvider";
 import { ShoppingListsPage } from "./ShoppingListsPage";
-import { freshness, presenceSentence } from "./ShoppingListsPage";
+import { freshness, presenceSentence } from "./listMeta";
 
 function renderLists() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
