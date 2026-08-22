@@ -382,8 +382,21 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
    the duet rather than replacing it, so the initials are still underneath when the image 404s (a
    member removed from the trip between render and fetch) instead of an empty disc.
    Absolutely positioned over the PADDING box, so the 1px border stays OUTSIDE the image and can
-   be used as a rim (below). The payer ring and the stack separators are box-shadows and therefore
-   still draw on top of both. */
+   be used as a rim (below).
+
+   A RULE FOR WHOEVER DRAWS THE NEXT AVATAR STACK, because this one is load-bearing and easy to
+   break by accident: SEPARATE OVERLAPPING AVATARS WITH A `box-shadow`, NEVER WITH A BORDER OR A
+   BACKGROUND. The image below fills the padding box, so anything painted INSIDE the disc is
+   covered by it and the separation silently disappears the moment someone in that stack has a
+   photo — while every screenshot taken with initials-only avatars still looks correct. A
+   box-shadow is painted outside the box and survives.
+
+   Every stack in the app already does this — `.avatar-pair` (Ф3, read-screens.css) and
+   `.shop-row-who` (Ф5, shopping.css) — but neither was written with photos in mind: the second
+   copied the first, and Ф4 did not exist yet. So this is an inherited precedent that happens to
+   hold, not a designed allowance, which is exactly why it is worth writing down as a rule instead
+   of leaving it to be rediscovered. The payer ring is a box-shadow for its own reasons and draws
+   on top of everything either way. */
 .avatar .avatar-photo {
   position: absolute; inset: 0;
   width: 100%; height: 100%;
