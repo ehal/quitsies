@@ -9,6 +9,8 @@ import "./styles/tokens.css";
 import "./styles/design-system.css";
 // The read screens' own component vocabulary (Ф3) — composes with the two above, adds no tokens.
 import "./styles/read-screens.css";
+// The shopping screens' vocabulary (Ф5) — same rules, same ordering constraint.
+import "./styles/shopping.css";
 
 import { router } from "./app/routes";
 import { SessionProvider } from "./app/SessionProvider";

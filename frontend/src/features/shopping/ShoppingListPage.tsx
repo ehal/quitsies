@@ -1,0 +1,484 @@
+// ShoppingListPage.tsx — one list at /trips/:tripId/shopping/:listId (Ф5 Л2/Л3).
+//
+// The screen people actually stand in a shop holding. Three mechanics carry it, and each exists
+// because of something that goes wrong without it:
+//
+//   LIVE (poll, 2s + ETag). Two people shop the same list from opposite ends of the supermarket.
+//     Without the poll they buy the olives twice. The 304 makes a 2-second loop cheap enough to
+//     leave running (api/shopping.readList).
+//   PRESENCE (heartbeat, 15s). «Толя и Вика сейчас в списке» is what stops the third person from
+//     starting on the same aisle.
+//   GRACE (1.5s). A ticked row does NOT move to the basket immediately — «успеть отменить
+//     случайный тап, не ловя ускакавшую строку». A thumb on a moving list is how the wrong thing
+//     gets ticked, and then the row you meant is somewhere else entirely.
+//
+// Offline is the fourth, and it lives in useTickQueue: a tap with no signal is kept, shown, and
+// sent on reconnect, with the same last-write-wins rule the server applies.
+//
+// NO MONEY IS COMPUTED HERE. The checkout sheet takes a total the person reads off the receipt and
+// hands it to the server; this screen never adds anything up.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams } from "react-router-dom";
+
+import { addItems, forgetListCache, readList, sendHeartbeat } from "../../api/shopping";
+import type { ItemDraft } from "../../api/shopping";
+import { queryKeys } from "../../api/queryKeys";
+import type { ListItemT, PersonT } from "../../api/dto";
+import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { useSession } from "../../app/SessionProvider";
+import { toUiError } from "../../lib/errors";
+import { participantsWord } from "../../lib/plural";
+import { screenState } from "../../lib/screenState";
+import { tripHrefFor } from "../../lib/tripNav";
+import { useDelayedFlag } from "../../lib/useDelayedFlag";
+import { useLogout } from "../../lib/useLogout";
+import {
+  AppShell,
+  Avatar,
+  Banner,
+  Button,
+  EmptyState,
+  Icon,
+  Skeleton,
+  Tag,
+  Toast,
+} from "../../components";
+import { CheckoutSheet } from "./CheckoutSheet";
+import { applyQueue } from "./queue";
+import { QuickAdd } from "./QuickAdd";
+import { presenceSentence } from "./listMeta";
+import { ShoppingError } from "./ShoppingError";
+import { useShoppingBadge } from "./useShoppingBadge";
+import { OFFLINE_HINT, useTickQueue } from "./useTickQueue";
+
+/** «чужие галочки видны через ~1–2 с» — the brief's own number. */
+const LIST_POLL_MS = 2_000;
+
+/** Heartbeat cadence. Three of these fit inside the server's 45s presence window. */
+const HEARTBEAT_MS = 15_000;
+
+/** «Отмеченное уезжает вниз … с задержкой ~1.5 с». */
+export const MOVE_DELAY_MS = 1_500;
+
+const ADDED_TOAST = "Добавлено";
+const NETWORK_ERROR = "Сервер не ответил. Попробуйте ещё раз.";
+
+export function ShoppingListPage() {
+  const {
+    tripId,
+    trip,
+    persons,
+    currency,
+    payerNodes,
+    isError: tripFailed,
+    error: tripError,
+    retry: retryTrip,
+    isRetrying,
+  } = useActiveTrip();
+  const { user } = useSession();
+  const { listId: listIdParam } = useParams<{ listId: string }>();
+  const listId = Number(listIdParam);
+  const validListId = Number.isFinite(listId);
+  const queryClient = useQueryClient();
+  const signOut = useLogout();
+  const navigate = useNavigate();
+  const badges = useShoppingBadge(tripId);
+
+  const [toast, setToast] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+
+  const detail = useQuery({
+    queryKey: queryKeys.shoppingList(listId),
+    queryFn: () => readList(listId),
+    enabled: validListId,
+    refetchInterval: LIST_POLL_MS,
+  });
+
+  // The conditional-GET validator is per list and per session; dropping it on unmount keeps a
+  // long-lived tab from holding tags for lists nobody is looking at any more.
+  useEffect(() => () => forgetListCache(listId), [listId]);
+
+  const refresh = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.shoppingList(listId) });
+    // The nav badge reads a different key, and a tick that does not move it reads as a stuck badge.
+    void queryClient.invalidateQueries({ queryKey: queryKeys.shoppingLists(tripId) });
+  }, [queryClient, listId, tripId]);
+
+  const serverItems = detail.data?.items;
+  const ticks = useTickQueue(listId, serverItems, refresh);
+
+  // ── presence heartbeat ────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!validListId || detail.data?.state === "archived") return;
+    const beat = () => {
+      // A failed beat is not worth surfacing: presence is a courtesy, and an error banner about it
+      // would sit on top of the list someone is trying to read.
+      sendHeartbeat(listId).catch(() => undefined);
+    };
+    beat();
+    const timer = window.setInterval(beat, HEARTBEAT_MS);
+    return () => window.clearInterval(timer);
+  }, [validListId, listId, detail.data?.state]);
+
+  // ── the 1.5s grace before a ticked row moves ──────────────────────────────
+  //
+  // The held value is the SECTION the row was in when it was tapped — not "the opposite of what it
+  // is now". Those look identical until the tap LOSES a race: someone else's newer change arrives,
+  // `applyQueue` correctly drops the local tick, and an inverted rule would then park an unticked
+  // row in the basket for the rest of the window. Remembering the side it came from is right in
+  // both cases, and it is what «не ловя ускакавшую строку» actually asks for.
+  const [held, setHeld] = useState<Map<number, boolean>>(new Map());
+  const graceTimers = useRef(new Map<number, number>());
+
+  const releaseHold = useCallback((itemId: number) => {
+    setHeld((current) => {
+      if (!current.has(itemId)) return current;
+      const next = new Map(current);
+      next.delete(itemId);
+      return next;
+    });
+  }, []);
+
+  const holdInPlace = useCallback(
+    (itemId: number, wasInBasket: boolean) => {
+      const timers = graceTimers.current;
+      const running = timers.get(itemId);
+      if (running !== undefined) {
+        // A second tap inside the window: the row is going back where it was anyway, so release it
+        // now rather than holding an already-corrected state on screen.
+        window.clearTimeout(running);
+        timers.delete(itemId);
+        releaseHold(itemId);
+        return;
+      }
+      setHeld((current) => new Map(current).set(itemId, wasInBasket));
+      const handle = window.setTimeout(() => {
+        timers.delete(itemId);
+        releaseHold(itemId);
+      }, MOVE_DELAY_MS);
+      timers.set(itemId, handle);
+    },
+    [releaseHold],
+  );
+
+  useEffect(() => {
+    const timers = graceTimers.current;
+    return () => {
+      timers.forEach((handle) => window.clearTimeout(handle));
+      timers.clear();
+    };
+  }, []);
+
+  const add = useMutation({
+    mutationFn: (rows: ItemDraft[]) => addItems(listId, rows),
+    onSuccess: async () => {
+      refresh();
+      setError(null);
+      setToast(ADDED_TOAST);
+    },
+    onError: (e: unknown) => {
+      const ui = toUiError(e);
+      setError(ui.kind === "domain" ? ui.detail : NETWORK_ERROR);
+    },
+  });
+
+  // ── the rendered rows: server truth + still-winning local taps ────────────
+  const rows = useMemo(
+    () => applyQueue(serverItems ?? [], ticks.queue),
+    [serverItems, ticks.queue],
+  );
+
+  // The partition is what the GRACE delays: a row ticked moments ago renders where it was, with
+  // its box already filled. Both the section count and the header progress read off THIS split,
+  // so every number on screen agrees with every row on screen — a header saying «8 в корзине»
+  // over seven visible rows is the kind of small lie that makes people recount by hand.
+  const inBasket = (item: ListItemT) => held.get(item.id) ?? item.is_checked;
+  const openRows = rows.filter((item) => !inBasket(item));
+  const basketRows = rows.filter(inBasket);
+
+  const list = detail.data;
+  const archived = list?.state === "archived";
+  const presence = list ? presenceSentence(list.present, persons) : null;
+
+  const state = screenState({
+    isError: detail.isError || tripFailed,
+    isLoading: detail.isLoading,
+    ready: Boolean(currency),
+    isEmpty: false, // an empty list is a real, usable screen — you are about to fill it
+  });
+  const showSkeleton = useDelayedFlag(state === "loading");
+
+  return (
+    <AppShell
+      active="shopping"
+      // The page-head names the SCREEN, not the thing on it — «История», «Расход», «Отчёты».
+      // Naming the list here too would print «Супермаркет» twice on desktop, once in the head and
+      // once in the header line below it — the rule the expense card had to be taught.
+      title="Список покупок"
+      subtitle="Отмечайте купленное — остальные видят это сразу"
+      tripName={trip?.name}
+      currency={currency || undefined}
+      tripMeta={
+        currency ? `${currency} · ${persons.length} ${participantsWord(persons.length)}` : undefined
+      }
+      accountName="Аккаунт"
+      accountEmail={user?.email}
+      hrefFor={tripHrefFor(tripId)}
+      settingsHref={`/trips/${tripId}/settings`}
+      badges={badges}
+      onLogout={signOut.run}
+    >
+      {!validListId ? (
+        <Banner
+          kind="error"
+          title="Список не найден"
+          action={
+            <Button
+              as="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate(`/trips/${tripId}/shopping`)}
+            >
+              К спискам
+            </Button>
+          }
+        >
+          Ссылка выглядит неправильно.
+        </Banner>
+      ) : state === "error" ? (
+        <ShoppingError
+          error={detail.isError ? detail.error : tripError}
+          what="список"
+          onRetry={() => {
+            if (detail.isError) void detail.refetch();
+            if (tripFailed) retryTrip();
+          }}
+          retrying={detail.isFetching || isRetrying}
+        />
+      ) : state === "loading" ? (
+        showSkeleton ? (
+          <div className="shop-rows">
+            <Skeleton height={52} radius={0} />
+            <Skeleton height={52} radius={0} />
+            <Skeleton height={52} radius={0} />
+          </div>
+        ) : null
+      ) : list ? (
+        <>
+          {/* ── the header line: back, presence, progress ─────────────────── */}
+          <div className="shop-head">
+            <Link className="icon-btn" to={`/trips/${tripId}/shopping`} aria-label="К спискам">
+              <Icon name="chevron-left" />
+            </Link>
+            <span className="txt">
+              <span className="nm">{list.name}</span>
+              {presence ? (
+                <span className="live">
+                  <span className="shop-live-dot" aria-hidden="true" />
+                  {presence}
+                </span>
+              ) : null}
+            </span>
+            <span className="shop-progress-count">
+              {basketRows.length} из {rows.length}
+            </span>
+          </div>
+
+          {archived ? (
+            <Banner
+              kind="info"
+              title="Список в архиве"
+              action={
+                list.expense ? (
+                  <Button
+                    as="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => navigate(`/trips/${tripId}/expenses/${list.expense}`)}
+                  >
+                    Открыть расход
+                  </Button>
+                ) : undefined
+              }
+            >
+              Он записывает состав уже созданного расхода, поэтому не меняется.
+            </Banner>
+          ) : null}
+
+          {ticks.isOffline ? <Banner kind="info">{OFFLINE_HINT}</Banner> : null}
+          {ticks.failure ? (
+            <Banner
+              kind="error"
+              action={
+                <Button as="button" variant="secondary" size="sm" onClick={ticks.dismissFailure}>
+                  Понятно
+                </Button>
+              }
+            >
+              {ticks.failure}
+            </Banner>
+          ) : null}
+          {error ? <Banner kind="error">{error}</Banner> : null}
+
+          {/* ── the open rows ─────────────────────────────────────────────── */}
+          {rows.length === 0 ? (
+            <EmptyState title="Список пуст">
+              Напишите ниже, что нужно купить — одна строка станет одним пунктом.
+            </EmptyState>
+          ) : (
+            <>
+              {openRows.length > 0 ? (
+                <div className="shop-rows">
+                  {openRows.map((item) => (
+                    <ItemRow
+                      key={item.id}
+                      item={item}
+                      persons={persons}
+                      disabled={archived}
+                      onToggle={() => {
+                        ticks.toggle(item);
+                        holdInPlace(item.id, false);
+                      }}
+                    />
+                  ))}
+                </div>
+              ) : null}
+
+              {basketRows.length > 0 ? (
+                <>
+                  <div className="section-label">
+                    <h2 className="t-caption">В корзине · {basketRows.length}</h2>
+                  </div>
+                  <div className="shop-rows shop-basket">
+                    {basketRows.map((item) => (
+                      <ItemRow
+                        key={item.id}
+                        item={item}
+                        persons={persons}
+                        disabled={archived}
+                        onToggle={() => {
+                          ticks.toggle(item);
+                          holdInPlace(item.id, true);
+                        }}
+                      />
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </>
+          )}
+
+          {/* ── quick add + «Мы на кассе» ─────────────────────────────────── */}
+          {!archived ? (
+            <section className="shop-foot">
+              <QuickAdd
+                listName={list.name}
+                listIsAlcohol={list.is_alcohol}
+                disabled={add.isPending}
+                // `mutateAsync` REJECTS on failure, and QuickAdd needs that: it keeps what was
+                // typed instead of clearing a textarea whose contents never reached the server.
+                onAdd={(drafts) => add.mutateAsync(drafts).then(() => undefined)}
+              />
+              <Button
+                variant="secondary"
+                disabled={basketRows.length === 0}
+                onClick={() => setCheckoutOpen(true)}
+              >
+                Мы на кассе — создать расход
+              </Button>
+              {basketRows.length === 0 ? (
+                <span className="hint">
+                  Отметьте купленное — тогда из корзины можно будет собрать расход.
+                </span>
+              ) : null}
+            </section>
+          ) : null}
+
+          <CheckoutSheet
+            open={checkoutOpen}
+            onClose={() => setCheckoutOpen(false)}
+            list={list}
+            // The rows the sheet offers as «купленное» are the ones in the basket RIGHT NOW,
+            // including a tap still inside its grace window — what you see is what you check out.
+            basket={basketRows}
+            persons={persons}
+            payerNodes={payerNodes}
+            currency={currency}
+            tripId={tripId}
+          />
+        </>
+      ) : null}
+
+      {toast ? (
+        <Toast kind="success" onDismiss={() => setToast(null)}>
+          {toast}
+        </Toast>
+      ) : null}
+    </AppShell>
+  );
+}
+
+// --------------------------------------------------------------------------- //
+// One row (Л2). The WHOLE row is the target (≥52px), not just the checkbox.
+// --------------------------------------------------------------------------- //
+function ItemRow({
+  item,
+  persons,
+  onToggle,
+  disabled,
+}: {
+  item: ListItemT;
+  persons: PersonT[];
+  onToggle: () => void;
+  disabled: boolean;
+}) {
+  const nameOf = (id: number | null) =>
+    id == null ? undefined : persons.find((p) => p.id === id)?.display_name;
+  const addedBy = nameOf(item.added_by_person);
+  const checkedBy = nameOf(item.checked_by_person);
+
+  return (
+    <button
+      type="button"
+      className={`shop-row${item.is_checked ? " is-checked" : ""}`}
+      role="checkbox"
+      aria-checked={item.is_checked}
+      disabled={disabled}
+      onClick={onToggle}
+    >
+      <span className="shop-box" aria-hidden="true">
+        <Icon name="check" size={14} />
+      </span>
+      <span className="shop-row-title">
+        {item.title}
+        {item.qty_text ? <span className="shop-qty"> {item.qty_text}</span> : null}
+        {item.is_alcohol ? <Tag className="tag-alcohol">алко</Tag> : null}
+      </span>
+      <span className="shop-row-who">
+        {/* Who ADDED it is always shown; who TICKED it appears only once it is ticked — and when
+            two phones raced, that second avatar is the answer to "whose tick won". */}
+        {item.added_by_person != null ? (
+          <Avatar
+            size="sm"
+            personId={item.added_by_person}
+            name={addedBy}
+            aria-label={addedBy ? `добавил ${addedBy}` : undefined}
+          />
+        ) : null}
+        {item.checked_by_person != null ? (
+          <Avatar
+            size="sm"
+            personId={item.checked_by_person}
+            name={checkedBy}
+            aria-label={checkedBy ? `отметил ${checkedBy}` : undefined}
+          />
+        ) : null}
+      </span>
+    </button>
+  );
+}
+
+export default ShoppingListPage;

@@ -1,0 +1,274 @@
+"""Shopping DRF views — thin over ``apps.shopping.services``.
+
+The IDOR spine is copied verbatim from the expense viewset: ``TripScopedQuerysetMixin`` scopes
+every queryset by trip membership (DRF object permissions do NOT cover list endpoints — Pitfall
+10), ``IsTripMember`` enforces the object level, and the create path resolves its target trip
+THROUGH the user's memberships so a foreign trip 404s before any insert.
+
+THE POLLING CONTRACT (Л2 «чужие галочки видны через ~1–2 с»): there is no WebSocket/SSE
+infrastructure in this stack — it is WSGI + gunicorn with no channel layer and no Redis — so the
+brief's fallback is what ships: the client polls the list detail every 2 seconds, and this view
+answers with a strong ``ETag`` over the exact payload. An unchanged list is then a 304 with no
+body, which is what makes a 2-second poll cheap enough to leave running on six phones.
+"""
+
+import hashlib
+import json
+
+from django.shortcuts import get_object_or_404
+from rest_framework import status as http_status
+from rest_framework import viewsets
+from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from apps.common.mixins import TripScopedQuerysetMixin
+from apps.common.permissions import IsTripMember
+from apps.common.queryparams import coerce_trip_pk_or_404, parse_optional_trip_filter
+from apps.trips.models import Trip
+from domain.errors import DomainValidationError
+
+from .models import ListItem, ShoppingList
+from .serializers import (
+    CheckoutSerializer,
+    ItemBulkAddSerializer,
+    ItemPatchSerializer,
+    ShoppingListPatchSerializer,
+    ShoppingListWriteSerializer,
+)
+# The two service functions whose names would be SHADOWED by the @action methods below are
+# imported under explicit aliases. Python resolves the bare name inside a method to the module
+# global (a class body is not an enclosing scope), so the unaliased form works — but it reads as a
+# recursive call, and that is not something a reviewer should have to re-derive.
+from .services import (
+    LIST_ALREADY_ARCHIVED,
+    LIST_GONE,
+    add_items as add_items_to_list,
+    checkout as checkout_list,
+    create_list,
+    disable_item,
+    disable_list,
+    heartbeat,
+    present_person_ids,
+    present_person_ids_by_list,
+    serialize_item,
+    serialize_list,
+    serialize_list_detail,
+    set_item_checked,
+    update_item,
+    update_list,
+)
+
+#: Service codes that are CONFLICTS rather than bad requests (mirrors ``expenses.views``).
+_CONFLICT_CODES = frozenset({LIST_ALREADY_ARCHIVED, LIST_GONE})
+
+
+def _conflict_or_reraise(exc):
+    """Map a checkout conflict to 409; re-raise everything else for the global 400 handler."""
+    if exc.code in _CONFLICT_CODES:
+        return Response(
+            {"code": exc.code, "detail": str(exc)}, status=http_status.HTTP_409_CONFLICT
+        )
+    raise exc
+
+
+def _etag_for(payload) -> str:
+    """A strong ETag over the exact JSON the client would receive.
+
+    Hashing the SERIALIZED payload (rather than, say, ``updated_at``) means the tag changes when
+    and only when the bytes change — including presence, which has no row of its own to timestamp.
+    """
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return '"' + hashlib.sha256(blob.encode("utf-8")).hexdigest() + '"'
+
+
+class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
+    """Lists: browse (Л1), open (Л2), create/rename, soft-delete, add rows, heartbeat, checkout."""
+
+    queryset = ShoppingList.objects.all()
+    permission_classes = [IsAuthenticated, IsTripMember]
+    serializer_class = ShoppingListWriteSerializer
+
+    def get_queryset(self):
+        """Membership-scoped (the IDOR guard) + the additive ``?trip=`` narrowing."""
+        qs = super().get_queryset().select_related("trip")
+        trip_id = parse_optional_trip_filter(self.request.query_params.get("trip"))
+        if trip_id is not None:
+            qs = qs.filter(trip_id=trip_id)
+        return qs
+
+    def _scoped_trip(self):
+        """Resolve the target trip through the caller's memberships (cached per request)."""
+        if not hasattr(self, "_scoped_trip_cache"):
+            trip_id = coerce_trip_pk_or_404(
+                self.request.data.get("trip") or self.request.query_params.get("trip")
+            )
+            self._scoped_trip_cache = get_object_or_404(
+                Trip.objects.filter(memberships__user=self.request.user).distinct(), pk=trip_id
+            )
+        return self._scoped_trip_cache
+
+    # ----------------------------------------------------------------------- #
+    # Л1 — the browse screen.
+    # ----------------------------------------------------------------------- #
+    def list(self, request, *args, **kwargs):
+        """Every list of one trip, newest first, each with its progress + presence.
+
+        Deliberately NOT paginated: a trip has a handful of lists, and the nav badge is the SUM of
+        their open counts — a paged answer would make the badge quietly wrong.
+        """
+        trip = self._scoped_trip()
+        lists = list(self.get_queryset().filter(trip=trip).prefetch_related("items"))
+        # ONE presence query for the whole page. Filtering a prefetched `presence` manager per row
+        # would re-query anyway, so the prefetch is not the fix — the bulk lookup is.
+        presence = present_person_ids_by_list(lists, exclude_user=request.user)
+        payload = [
+            serialize_list(
+                shopping_list,
+                counts=(
+                    len(shopping_list.items.all()),
+                    sum(1 for item in shopping_list.items.all() if not item.is_checked),
+                ),
+                present=presence.get(shopping_list.id, ()),
+            )
+            for shopping_list in lists
+        ]
+        return Response(payload)
+
+    def create(self, request, *args, **kwargs):
+        trip = self._scoped_trip()
+        s = ShoppingListWriteSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        shopping_list = create_list(trip=trip, actor=request.user, **s.validated_data)
+        return Response(
+            serialize_list(shopping_list, counts=(0, 0)), status=http_status.HTTP_201_CREATED
+        )
+
+    # ----------------------------------------------------------------------- #
+    # Л2 — one list, polled.
+    # ----------------------------------------------------------------------- #
+    def retrieve(self, request, *args, **kwargs):
+        """The list + every row + who else is looking at it, with a conditional-GET ETag."""
+        shopping_list = self.get_object()
+        payload = serialize_list_detail(shopping_list, viewer=request.user)
+        etag = _etag_for(payload)
+        # PRIVATE: the payload is per-viewer (presence excludes you), so it must never be reused
+        # for another reader. `no-cache` is the conditional-GET contract, not "do not store" — the
+        # client MAY keep it, it just has to revalidate, which is exactly what the poll does.
+        headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        if request.headers.get("If-None-Match") == etag:
+            return Response(status=http_status.HTTP_304_NOT_MODIFIED, headers=headers)
+        return Response(payload, headers=headers)
+
+    def partial_update(self, request, *args, **kwargs):
+        shopping_list = self.get_object()
+        s = ShoppingListPatchSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        update_list(shopping_list=shopping_list, actor=request.user, **s.validated_data)
+        return Response(serialize_list_detail(shopping_list, viewer=request.user))
+
+    def destroy(self, request, *args, **kwargs):
+        """Audited soft-delete (reason required) — never a hard delete."""
+        shopping_list = self.get_object()
+        disable_list(
+            shopping_list=shopping_list,
+            actor=request.user,
+            reason=request.data.get("reason", ""),
+        )
+        return Response(status=http_status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["post"], url_path="items")
+    def add_items(self, request, pk=None):
+        """Bulk quick-add: «строка = пункт» arrives as one action, not N."""
+        shopping_list = self.get_object()
+        s = ItemBulkAddSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        rows = [
+            # `is_alcohol: None` means "inherit the list default" — resolved in the service, so
+            # the inheritance rule lives in exactly one place.
+            {k: v for k, v in row.items() if not (k == "is_alcohol" and v is None)}
+            for row in s.validated_data["items"]
+        ]
+        created = add_items_to_list(
+            shopping_list=shopping_list, actor=request.user, items=rows
+        )
+        return Response(
+            [serialize_item(item) for item in created], status=http_status.HTTP_201_CREATED
+        )
+
+    @action(detail=True, methods=["post"])
+    def presence(self, request, pk=None):
+        """Heartbeat: «Толя и Вика сейчас в списке». Returns the current presence, so one call
+        both announces the viewer and tells them who else is there."""
+        shopping_list = self.get_object()
+        heartbeat(shopping_list=shopping_list, user=request.user)
+        return Response(
+            {"present": present_person_ids(shopping_list, exclude_user=request.user)}
+        )
+
+    @action(detail=True, methods=["post"])
+    def checkout(self, request, pk=None):
+        """Л4 «Мы на кассе» — one transaction: expense + composition + carry-over + archive."""
+        shopping_list = self.get_object()
+        s = CheckoutSerializer(data=request.data, context={"trip": shopping_list.trip})
+        s.is_valid(raise_exception=True)
+        data = s.validated_data
+        try:
+            result = checkout_list(
+                shopping_list=shopping_list,
+                actor=request.user,
+                total=data["total"],
+                payer_id=data["payer"],
+                item_ids=data["item_ids"],
+                alcohol_total=data.get("alcohol_total"),
+                alcohol_person_ids=data.get("alcohol_persons", []),
+                title=data.get("title", ""),
+                date=data.get("date"),
+            )
+        except DomainValidationError as exc:
+            return _conflict_or_reraise(exc)
+        return Response(
+            {
+                "expense": result["expense"],
+                "list": serialize_list_detail(result["list"], viewer=request.user),
+                "new_list": (
+                    serialize_list_detail(result["new_list"], viewer=request.user)
+                    if result["new_list"]
+                    else None
+                ),
+            },
+            status=http_status.HTTP_201_CREATED,
+        )
+
+
+class ListItemViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
+    """One row: the tick (with its offline clock), its text, and its audited removal."""
+
+    queryset = ListItem.objects.all()
+    permission_classes = [IsAuthenticated, IsTripMember]
+    serializer_class = ItemPatchSerializer
+
+    def get_queryset(self):
+        return super().get_queryset().select_related("shopping_list", "trip")
+
+    def partial_update(self, request, *args, **kwargs):
+        item = self.get_object()
+        s = ItemPatchSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        data = s.validated_data
+        if "is_checked" in data:
+            item = set_item_checked(
+                item=item,
+                actor=request.user,
+                is_checked=data["is_checked"],
+                state_at=data.get("state_at"),
+            )
+        text_fields = {k: data[k] for k in ("title", "qty_text", "is_alcohol") if k in data}
+        if text_fields:
+            item = update_item(item=item, actor=request.user, **text_fields)
+        return Response(serialize_item(item))
+
+    def destroy(self, request, *args, **kwargs):
+        item = self.get_object()
+        disable_item(item=item, actor=request.user, reason=request.data.get("reason", ""))
+        return Response(status=http_status.HTTP_204_NO_CONTENT)

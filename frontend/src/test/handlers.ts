@@ -179,6 +179,85 @@ export const handlers = [
   http.delete("*/api/settlements/:id/", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/settlements/", () => HttpResponse.json(greek.settlementsPage)),
 
+  // --- Ф5 shopping --------------------------------------------------------- //
+  // The sub-routes are registered BEFORE `lists/:id/` so MSW's registration-order resolution
+  // picks them (the same ordering rule the expense routes above follow).
+  http.post("*/api/shopping/lists/:id/presence/", () =>
+    HttpResponse.json({ present: greek.shoppingListCards[0].present }),
+  ),
+  http.post("*/api/shopping/lists/:id/items/", async ({ request }) => {
+    const body = (await request.json()) as {
+      items: { title: string; qty_text?: string; is_alcohol?: boolean }[];
+    };
+    return HttpResponse.json(
+      body.items.map((row, index) => ({
+        id: 7900 + index,
+        list: greek.SHOPPING_LIST_IDS.supermarket,
+        title: row.title,
+        qty_text: row.qty_text ?? "",
+        is_alcohol: row.is_alcohol ?? false,
+        added_by_person: null,
+        is_checked: false,
+        checked_by_person: null,
+        checked_at: null,
+        state_at: "2026-08-22T10:00:00.000Z",
+      })),
+      { status: 201 },
+    );
+  }),
+  http.post("*/api/shopping/lists/:id/checkout/", () =>
+    HttpResponse.json(
+      {
+        expense: greek.tavernaDetail,
+        list: { ...greek.supermarketDetail, state: "archived", expense: greek.EXPENSE_IDS.taverna },
+        new_list: null,
+      },
+      { status: 201 },
+    ),
+  ),
+  http.get("*/api/shopping/lists/:id/", ({ params }) =>
+    HttpResponse.json(
+      Number(params.id) === greek.SHOPPING_LIST_IDS.wine
+        ? greek.wineDetail
+        : greek.supermarketDetail,
+    ),
+  ),
+  http.patch("*/api/shopping/lists/:id/", () => HttpResponse.json(greek.supermarketDetail)),
+  http.delete("*/api/shopping/lists/:id/", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/shopping/lists/", () => HttpResponse.json(greek.shoppingListCards)),
+  http.post("*/api/shopping/lists/", async ({ request }) => {
+    const body = (await request.json()) as { name: string; is_alcohol?: boolean };
+    return HttpResponse.json(
+      {
+        id: 799,
+        trip: greek.TRIP_ID,
+        name: body.name,
+        is_alcohol: body.is_alcohol ?? false,
+        state: "active",
+        archived_at: null,
+        expense: null,
+        total_count: 0,
+        open_count: 0,
+        updated_at: "2026-08-22T10:00:00.000Z",
+        present: [],
+      },
+      { status: 201 },
+    );
+  }),
+  http.patch("*/api/shopping/items/:id/", async ({ params, request }) => {
+    const patch = (await request.json()) as { is_checked?: boolean; state_at?: string };
+    const existing = greek.supermarketItems.find((row) => row.id === Number(params.id))!;
+    const checked = patch.is_checked ?? existing.is_checked;
+    return HttpResponse.json({
+      ...existing,
+      is_checked: checked,
+      checked_by_person: checked ? greek.PERSON_IDS.zhenya : null,
+      checked_at: checked ? (patch.state_at ?? existing.state_at) : null,
+      state_at: patch.state_at ?? existing.state_at,
+    });
+  }),
+  http.delete("*/api/shopping/items/:id/", () => new HttpResponse(null, { status: 204 })),
+
   // --- Receipts (auth-gated serve) ----------------------------------------- //
   http.get("*/api/receipts/:id/", () =>
     HttpResponse.json(greek.receipt), // metadata stand-in; the real endpoint streams bytes
