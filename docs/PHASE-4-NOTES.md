@@ -1,15 +1,46 @@
 # Ф4 — профиль и фото-аватарки: что нужно знать при мерже
 
-Ветка `phase-4-profile`, отведена от `master` (7f2fe92, где уже лежат Ф0+Ф1+Ф3).
-Три коммита: `3a68495` (фича), `c8704b9` (правки после проверки в браузере), `ec3614c` (схема).
-`git merge master` — no-op: master с момента ответвления не двигался.
+Ветка `phase-4-profile`. Пять коммитов: `3a68495` (фича), `c8704b9` (правки после проверки
+в браузере), `ec3614c` (схема), `367bfef` (эти заметки), `09186a5` (мерж master с Ф5+Ф6).
 
-Гейты на ветке: pytest зелёный, vitest 648, tsc чисто, import-linter 2/2 KEPT,
-`manage.py spectacular` генерируется без новых жалоб.
+**Master влит В ВЕТКУ (190ec28).** Ветка на 5 впереди master и на 0 позади — для координатора
+это fast-forward. Master я не двигал.
+
+Гейты ПОСЛЕ мержа: pytest 826 собрано, прогон завершается кодом 0 (падений нет) · vitest
+925/925 в 61 файле · tsc чисто · `makemigrations --check --dry-run` → «No changes detected» ·
+import-linter 2/2 KEPT · `manage.py spectacular` без новых жалоб.
+
+Про import-linter: вариант из CLAUDE.md (`sys.path.insert(0, 'backend')`) на этом дереве падает
+с «Could not find package 'apps'». Рабочая форма — через переменные окружения:
+`PYTHONPATH=backend DJANGO_SETTINGS_MODULE=config.settings.dev DJANGO_TEST_DB=sqlite-fast
+python -c "from importlinter.cli import lint_imports; import sys; sys.exit(lint_imports())"`
 
 ---
 
-## 1. Ожидаемые конфликты
+## 1. Конфликты — что было на самом деле
+
+При мерже `190ec28` в ветку конфликтов оказалось ДВА, оба текстовые и оба «оставить обе стороны»:
+
+- `frontend/src/components/Icon.tsx` — юнион имён глифов: `camera` (Ф4) против
+  `cart` (Ф5) и `pin`/`link`/`bell`/`send` (Ф6). Карта `PATHS` под ним слилась сама.
+- `frontend/src/app/routes.tsx` — три несвязанных lazy-экрана объявлены рядом.
+
+Всё остальное слилось автоматически, включая `base.py`, `config/urls.py`, `AppShell.tsx`,
+`dto.ts`, `greek-trip.ts`, `handlers.ts`, `MembersPage.tsx`, `TripSettingsPage.tsx`.
+
+**Проверено руками, потому что компилятор такое не ловит:** оба аддитивных ключа в
+`_serialize_expense_result` на месте — `"booking"` (Ф6) и `"shopping"` (Ф5), и оба объявлены
+на клиенте. Это симметрия к моему `photo_url`: такие поля исчезают без единой ошибки.
+
+**Каскад фото дошёл до новых мест сам** — ничего не потребовалось менять, но потребовалось
+проверить. `personId` в `<Avatar>` передают: строки списка покупок Ф5 (`added_by_person` /
+`checked_by_person`), presence-стек на карточке списка Ф5 и подпись в треде расхода Ф6
+(она же передаёт `payer`, то есть кольцо плательщика ложится поверх фото). Разделитель стопки
+`.shop-row-who .avatar + .avatar` — `box-shadow`, как у `.avatar-pair`, поэтому рисуется
+СНАРУЖИ диска и поверх фотографии. Тред Ф6 передаёт инициалы явными children — они остаются
+под фото как фолбэк на 404.
+
+## 1b. Что предсказывалось до мержа (оставлено как было)
 
 | Файл | Кто ещё правит | Резолюция |
 |---|---|---|
