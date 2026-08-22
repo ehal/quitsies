@@ -398,10 +398,22 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
    inherited precedent that happens to hold, not a designed allowance, which is exactly why it is
    worth stating as a rule instead of leaving it to be rediscovered.
 
-   `.settled-chips` is also the cautionary tale for HOW to obey it: box-shadow is ONE property, so
-   its separator silently REPLACED the payer ring until Ф1 restated both as a single stacked value.
-   Adding a separator to an avatar that already wears a ring means extending that list, not setting
-   `box-shadow` again. */
+   AND THE SECOND HALF OF THE RULE, which is the part that actually bites: box-shadow is ONE
+   property, and a stack selector (`.x .avatar + .avatar`, three classes) outranks `.avatar.payer`
+   (two). So a separator written as a bare `box-shadow` does not sit next to the payer ring — it
+   DELETES it. The three stacks show the two correct answers, and which one you want is decided by
+   one question: can a member of this stack be a payer?
+
+     * SOME can be  -> guard the separator: `.avatar-pair .avatar:not(.payer)` (Ф3). One token,
+       duplicates nothing, and the ringed avatar keeps the ring as its own separation.
+     * ALL of them are -> restate the composite: `.settled-chips .avatar.payer { box-shadow:
+       surface, accent, surface }` (Ф1). `:not(.payer)` would match nobody there and leave the
+       stack with no separator at all — which is why this one had to spell the ring out again, and
+       why it is the version to avoid when the guard would do.
+
+   Ф1 did not choose the second on purpose either: the separator had silently eaten the accent ring
+   on the one screen whose whole subject is payer nodes, and the restatement was the repair. The
+   cheap version is the guard. */
 .avatar .avatar-photo {
   position: absolute; inset: 0;
   width: 100%; height: 100%;
