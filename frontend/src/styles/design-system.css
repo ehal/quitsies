@@ -391,12 +391,17 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
    photo — while every screenshot taken with initials-only avatars still looks correct. A
    box-shadow is painted outside the box and survives.
 
-   Every stack in the app already does this — `.avatar-pair` (Ф3, read-screens.css) and
-   `.shop-row-who` (Ф5, shopping.css) — but neither was written with photos in mind: the second
-   copied the first, and Ф4 did not exist yet. So this is an inherited precedent that happens to
-   hold, not a designed allowance, which is exactly why it is worth writing down as a rule instead
-   of leaving it to be rediscovered. The payer ring is a box-shadow for its own reasons and draws
-   on top of everything either way. */
+   All THREE stacks in the app already do this, verified by grepping every negative margin on an
+   avatar rather than assumed: `.avatar-pair` (Ф3, read-screens.css), `.shop-row-who` (Ф5,
+   shopping.css) and `.settled-chips` (Ф1, BalancesPage.module.css). None of the three was written
+   with photos in mind — the later ones copied the first, and Ф4 did not exist yet. So this is an
+   inherited precedent that happens to hold, not a designed allowance, which is exactly why it is
+   worth stating as a rule instead of leaving it to be rediscovered.
+
+   `.settled-chips` is also the cautionary tale for HOW to obey it: box-shadow is ONE property, so
+   its separator silently REPLACED the payer ring until Ф1 restated both as a single stacked value.
+   Adding a separator to an avatar that already wears a ring means extending that list, not setting
+   `box-shadow` again. */
 .avatar .avatar-photo {
   position: absolute; inset: 0;
   width: 100%; height: 100%;
