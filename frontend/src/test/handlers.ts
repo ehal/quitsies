@@ -51,6 +51,18 @@ export const handlers = [
   http.post("*/api/auth/logout/", () => new HttpResponse(null, { status: 200 })),
   http.post("*/api/auth/token/refresh/", () => HttpResponse.json({ access: "refreshed" })),
   http.post("*/api/auth/registration/", () => HttpResponse.json(greek.jwt, { status: 201 })),
+  // Ф4 — the profile surface. All three return the FULL user object, mirroring the real endpoints
+  // (the SPA repaints from the response instead of re-fetching).
+  http.patch("*/api/auth/user/", async ({ request }) => {
+    const body = (await request.json()) as { display_name?: string };
+    return HttpResponse.json({ ...greek.user, display_name: body.display_name ?? "" });
+  }),
+  http.post("*/api/auth/user/photo/", () =>
+    HttpResponse.json({ ...greek.user, photo_url: "/api/users/42/photo/?v=fresh0000000" }),
+  ),
+  http.delete("*/api/auth/user/photo/", () =>
+    HttpResponse.json({ ...greek.user, photo_url: null }),
+  ),
 
   // --- Trips / persons / setup --------------------------------------------- //
   http.post("*/api/trips/setup/", () =>
@@ -67,6 +79,7 @@ export const handlers = [
           display_name: p.display_name,
           user: p.user,
           settled_by: p.settled_by,
+          photo_url: p.photo_url,
         })),
         categories: [
           { id: greek.CATEGORY_IDS.food, name: "Food", supports_alcohol: true },
@@ -149,6 +162,8 @@ export const handlers = [
         user: null,
         settled_by: body.settled_by ?? null,
         status: "active",
+        // A just-created participant is managed (no account), so it cannot have a photo.
+        photo_url: null,
       },
       { status: 201 },
     );

@@ -189,6 +189,11 @@ REST_FRAMEWORK = {
         # the log noise is bounded. Shared with the accept endpoint, which is authenticated but
         # consumes the same tokens.
         "invitation": "20/min",
+        # Phase 4. An avatar upload decodes an image and re-encodes it at 512x512 — the most
+        # CPU-expensive authenticated request in the API, on a EUR 6/mo VPS shared with Postgres.
+        # Nobody legitimately changes their photo more than a handful of times in a minute, so the
+        # rate is generous for a human and still bounds a scripted decode-loop.
+        "avatar": "12/min",
     },
 }
 
@@ -301,6 +306,17 @@ RECEIPTS_ROOT = MEDIA_ROOT / "receipts"
 STORAGES["receipts"] = {
     "BACKEND": "django.core.files.storage.FileSystemStorage",
     "OPTIONS": {"location": str(RECEIPTS_ROOT)},
+}
+
+# Profile photos (Phase 4). A SECOND private alias rather than a subdirectory of the receipt one,
+# because the two have different read gates: a receipt is visible to the members of the trip that
+# owns its expense, an avatar to everyone who shares ANY trip with its owner. Keeping the roots
+# apart means a future storage swap (S3 for receipts, a CDN for avatars, or the reverse) is a
+# settings change on one alias and not a re-derivation of who may read what.
+AVATARS_ROOT = MEDIA_ROOT / "avatars"
+STORAGES["avatars"] = {
+    "BACKEND": "django.core.files.storage.FileSystemStorage",
+    "OPTIONS": {"location": str(AVATARS_ROOT)},
 }
 
 # Raise above the 2.5 MB default so the SERVICE-level 10 MB cap (Wave 2) is the binding limit

@@ -32,6 +32,9 @@ export type { ChipProps } from "./Chip";
 export { Avatar } from "./Avatar";
 export type { AvatarProps, AvatarSize } from "./Avatar";
 
+export { AvatarPhotoProvider, useAvatarPhoto, useAvatarPhotoMap } from "./AvatarPhotos";
+export type { AvatarPhotoMap, AvatarPhotoProviderProps } from "./AvatarPhotos";
+
 export { AvatarPair, settlesForLabel, headCount } from "./AvatarPair";
 export type { AvatarPairProps, PairMember } from "./AvatarPair";
 

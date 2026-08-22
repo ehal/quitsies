@@ -37,20 +37,28 @@ export const REFRESH_PATH = "/auth/token/refresh/";
  *   - /auth/login/, /auth/registration/ — the forms own their own error UX (a 400 = bad creds).
  *   - /auth/token/refresh/ — the refresh endpoint failing IS the session-expired signal
  *     (refreshing a failed refresh would loop).
- *   - /auth/user/ — the BOOTSTRAP session probe (SessionProvider/ProtectedRoute). Its 401 means
- *     "no session" and is handled by ProtectedRoute with a CLIENT-SIDE <Navigate to="/login">.
- *     It must NOT be refreshed here: refreshing then hard-redirecting (window.location.assign)
- *     reloads the whole SPA, which re-fires the probe -> refresh -> reload … an INFINITE reload
- *     loop on every unauthenticated visit. (Bug surfaced by the Docker unauthenticated first-load:
- *     the documented invariant in ProtectedRoute.tsx — "/auth/user/ is NOT in the refresh path" —
- *     was not actually enforced here.)
+ *   - /auth/user/ — the BOOTSTRAP session probe (SessionProvider/ProtectedRoute), but ONLY on GET.
+ *     Its 401 means "no session" and is handled by ProtectedRoute with a CLIENT-SIDE
+ *     <Navigate to="/login">. It must NOT be refreshed here: refreshing then hard-redirecting
+ *     (window.location.assign) reloads the whole SPA, which re-fires the probe -> refresh ->
+ *     reload … an INFINITE reload loop on every unauthenticated visit. (Bug surfaced by the Docker
+ *     unauthenticated first-load: the documented invariant in ProtectedRoute.tsx — "/auth/user/ is
+ *     NOT in the refresh path" — was not actually enforced here.)
+ *
+ *     The GET carve-out arrived with Ф4, which gave that same URL a PATCH (renaming the account).
+ *     A write is not a session probe: nothing redirects on its 401, so excluding it only meant
+ *     that saving your name 15 minutes into a session failed with "не удалось сохранить" while a
+ *     perfectly good refresh cookie sat unused. The reload loop the exclusion exists to prevent is
+ *     a property of the BOOTSTRAP READ, so the exclusion is scoped to that read.
  */
 const AUTH_NO_REFRESH_FRAGMENTS = [
   "/auth/login/",
   "/auth/registration/",
-  "/auth/user/",
   REFRESH_PATH,
 ];
+
+/** Excluded from refresh on GET only — the bootstrap probe (see above). */
+const AUTH_NO_REFRESH_ON_READ = ["/auth/user/"];
 
 /**
  * True iff this request URL targets an auth endpoint that must be excluded from the refresh path.
@@ -60,9 +68,12 @@ const AUTH_NO_REFRESH_FRAGMENTS = [
  * refresh. The auth endpoints all sit at the path tail (`/api/auth/user/`, `/api/auth/login/`, …),
  * so matching `path.endsWith(fragment)` (query string stripped first) is precise.
  */
-function isAuthEndpoint(url: string | undefined): boolean {
+function isAuthEndpoint(url: string | undefined, method?: string): boolean {
   const path = (url ?? "").split("?")[0];
-  return AUTH_NO_REFRESH_FRAGMENTS.some((fragment) => path.endsWith(fragment));
+  if (AUTH_NO_REFRESH_FRAGMENTS.some((fragment) => path.endsWith(fragment))) return true;
+  // A read of the bootstrap probe is excluded; a WRITE to the same URL is an ordinary mutation.
+  const isRead = (method ?? "get").toLowerCase() === "get";
+  return isRead && AUTH_NO_REFRESH_ON_READ.some((fragment) => path.endsWith(fragment));
 }
 
 /**
@@ -110,7 +121,7 @@ api.interceptors.response.use(undefined, async (error: AxiosError) => {
   const status = error.response?.status;
 
   // Only a 401 from a NON-auth route, not already retried, is eligible for refresh.
-  if (status === 401 && config && !config.__retried && !isAuthEndpoint(config.url)) {
+  if (status === 401 && config && !config.__retried && !isAuthEndpoint(config.url, config.method)) {
     config.__retried = true;
     // The redirect-on-failure lives INSIDE the shared refresh promise so it fires EXACTLY ONCE per
     // refresh cycle (MON-3) — concurrent 401s all await the same promise, so a per-request redirect

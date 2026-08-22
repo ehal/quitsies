@@ -337,21 +337,29 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
   font-size: 15px; font-weight: 600; cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.chip .avatar { width: 30px; height: 30px; font-size: 12px; }
+.chip .avatar { --avatar-size: 30px; --avatar-font: 12px; }
 .chip.is-on { border-color: var(--accent); background: var(--accent-weak); color: var(--fg); }
 .chip.is-on .check { color: var(--accent); }
 .chip.is-off { opacity: 0.55; }
 
 /* ---- avatar (initials) ------------------------------------ */
+/* The size is TWO custom properties rather than a width/height pair, so a one-off (the 32px
+   header button in Ф4) can restate the size in its own module CSS without either duplicating the
+   whole rule or inventing a seventh name in the scale. Everything below sizes off them. */
 .avatar {
-  width: 38px; height: 38px; border-radius: 50%;
+  --avatar-size: 38px;
+  --avatar-font: 14px;
+  position: relative;                /* the photo layer positions against this */
+  width: var(--avatar-size); height: var(--avatar-size); border-radius: 50%;
   display: inline-grid; place-items: center;
-  font-size: 14px; font-weight: 700; color: var(--fg);
+  font-size: var(--avatar-font); font-weight: 700; color: var(--fg);
   background: var(--surface-sunken); border: 1px solid var(--border);
   flex-shrink: 0;
 }
-.avatar.sm { width: 30px; height: 30px; font-size: 12px; }
-.avatar.lg { width: 48px; height: 48px; font-size: 17px; }
+.avatar.xs { --avatar-size: 24px; --avatar-font: 10px; }
+.avatar.sm { --avatar-size: 30px; --avatar-font: 12px; }
+.avatar.lg { --avatar-size: 48px; --avatar-font: 17px; }
+.avatar.xl { --avatar-size: 96px; --avatar-font: 32px; }
 .avatar.payer { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent); }
 
 /* Ф1 — fallback duets (Профиль и аватарки, артборд P0). One of 8 gradient+initials pairs, picked
@@ -369,6 +377,61 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .avatar.duet-6 { background: linear-gradient(160deg, var(--duet-6-a), var(--duet-6-b)); color: var(--duet-6-c); }
 .avatar.duet-7 { background: linear-gradient(160deg, var(--duet-7-a), var(--duet-7-b)); color: var(--duet-7-c); }
 .avatar.duet-8 { background: linear-gradient(160deg, var(--duet-8-a), var(--duet-8-b)); color: var(--duet-8-c); }
+
+/* Ф4 — the PHOTO layer (Профиль и аватарки, артборд P3). Highest-priority source: a photo covers
+   the duet rather than replacing it, so the initials are still underneath when the image 404s (a
+   member removed from the trip between render and fetch) instead of an empty disc.
+   Absolutely positioned over the PADDING box, so the 1px border stays OUTSIDE the image and can
+   be used as a rim (below).
+
+   A RULE FOR WHOEVER DRAWS THE NEXT AVATAR STACK, because this one is load-bearing and easy to
+   break by accident: SEPARATE OVERLAPPING AVATARS WITH A `box-shadow`, NEVER WITH A BORDER OR A
+   BACKGROUND. The image below fills the padding box, so anything painted INSIDE the disc is
+   covered by it and the separation silently disappears the moment someone in that stack has a
+   photo — while every screenshot taken with initials-only avatars still looks correct. A
+   box-shadow is painted outside the box and survives.
+
+   All THREE stacks in the app already do this, verified by grepping every negative margin on an
+   avatar rather than assumed: `.avatar-pair` (Ф3, read-screens.css), `.shop-row-who` (Ф5,
+   shopping.css) and `.settled-chips` (Ф1, BalancesPage.module.css). None of the three was written
+   with photos in mind — the later ones copied the first, and Ф4 did not exist yet. So this is an
+   inherited precedent that happens to hold, not a designed allowance, which is exactly why it is
+   worth stating as a rule instead of leaving it to be rediscovered.
+
+   AND THE SECOND HALF OF THE RULE, which is the part that actually bites: box-shadow is ONE
+   property, and a stack selector (`.x .avatar + .avatar`, three classes) outranks `.avatar.payer`
+   (two). So a separator written as a bare `box-shadow` does not sit next to the payer ring — it
+   DELETES it. The three stacks show the two correct answers, and which one you want is decided by
+   one question: can a member of this stack be a payer?
+
+     * SOME can be  -> guard the separator: `.avatar-pair .avatar:not(.payer)` (Ф3). One token,
+       duplicates nothing, and the ringed avatar keeps the ring as its own separation.
+     * ALL of them are -> restate the composite: `.settled-chips .avatar.payer { box-shadow:
+       surface, accent, surface }` (Ф1). `:not(.payer)` would match nobody there and leave the
+       stack with no separator at all — which is why this one had to spell the ring out again, and
+       why it is the version to avoid when the guard would do.
+
+   Ф1 did not choose the second on purpose either: the separator had silently eaten the accent ring
+   on the one screen whose whole subject is payer nodes, and the restatement was the repair. The
+   cheap version is the guard. */
+.avatar .avatar-photo {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  border-radius: 50%;
+  object-fit: cover;                 /* the square crop is the server's; this only guards a non-1:1 */
+  display: block;
+}
+.avatar.has-photo { border-color: transparent; }
+/* Dark only: a hairline rim so a dark photo does not merge into the dark surface behind it
+   (Ф4 §P3: «тёмная тема: обводка 1px, чтобы тёмное фото не сливалось»). Written as a themed
+   SELECTOR over an existing token rather than a new token pair, because the value is not a new
+   colour — it is `--border-strong`, conditionally shown. The three selectors mirror the ones at
+   the top of this file for `color-scheme`, and the ones tokens.css uses for the dark value set. */
+:root[data-theme="dark"] .avatar.has-photo { border-color: var(--border-strong); }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .avatar.has-photo,
+  :root:not([data-theme]) .avatar.has-photo { border-color: var(--border-strong); }
+}
 
 /* ---- brand: the «Донат» sign + wordmark (Ф1) --------------- */
 /* Компоненты, паттерн 18. The Q-pie: a ring with one wedge lifted out (that wedge is «твоя доля»)
@@ -511,6 +574,12 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .section-label { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-3); }
 .icon-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--r-sm); background: transparent; border: 0; color: var(--fg-muted); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .icon-btn:hover { background: var(--surface-sunken); color: var(--fg); }
+/* Ф4 — the account button at the right of the trips-list header. The TARGET is 44px like every
+   other control in the bar (the hit-area rule does not bend for a decorative disc); the AVATAR
+   inside it is the design's 32px. */
+.acct-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: transparent; border: 0; cursor: pointer; text-decoration: none; color: inherit; }
+.acct-btn .avatar { --avatar-size: 32px; --avatar-font: 13px; }
+.acct-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
 svg { stroke-width: 1.75; }
 
 @media (prefers-reduced-motion: reduce) {

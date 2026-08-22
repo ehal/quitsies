@@ -16,6 +16,7 @@
 
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { Avatar } from "./Avatar";
 import { BrandLockup } from "./BrandMark";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
@@ -59,6 +60,29 @@ export interface AppShellProps {
   accountName?: string;
   /** The signed-in account's email (rail foot). */
   accountEmail?: string;
+  /**
+   * The signed-in account's photo URL (Ф4). Feeds BOTH account avatars — the rail-foot chip and
+   * the mobile header button — so a photo uploaded on the profile screen shows up in the chrome
+   * of every screen at once. `null`/omitted falls back to the initial, as before.
+   *
+   * Passed explicitly rather than looked up like every OTHER avatar in the app: the account is
+   * not a trip participant, so it has no person id and is not in the roster map (see
+   * components/AvatarPhotos.tsx).
+   */
+  accountPhotoUrl?: string | null;
+  /**
+   * Where the account avatar leads (Ф4: "/profile"). Its PRESENCE is what turns the rail-foot
+   * identity chip from a label into a link, and what puts the 32px avatar button in the mobile
+   * header — which is the profile's entry point from the trip list («аватар-кнопка 32px в шапке
+   * списка поездок»). Omitted, the chrome is exactly what it was before Ф4.
+   */
+  accountHref?: string;
+  /**
+   * Overrides the MOBILE header's middle slot. Screens above the trip level (the profile) have a
+   * title of their own there, where a trip name would be a lie and the brand lockup would say
+   * nothing about where you are.
+   */
+  headerTitle?: ReactNode;
   /**
    * Builds the href for a nav destination given its route key. The trip routes need the trip id,
    * which the caller owns — so it supplies the link builder.
@@ -170,6 +194,9 @@ export function AppShell({
   tripMeta,
   accountName,
   accountEmail,
+  accountPhotoUrl,
+  accountHref,
+  headerTitle,
   hrefFor,
   settingsHref,
   onBack,
@@ -189,6 +216,24 @@ export function AppShell({
   // below only serves the header/rail trip-switch, whose target really is the trip list.
   const tripScoped = hrefFor != null;
   const href = hrefFor ?? (() => "/trips");
+
+  // The signed-in ACCOUNT: not a trip participant, so no person id and no duet colour — a duet
+  // here would borrow a colour that means someone else (Ф1 §3). Ф4 gives it the profile photo
+  // instead, which is an identity it actually owns. `payer` is not a role claim: it is the accent
+  // ring the rail chip has always worn to separate "you" from the people in the list above it.
+  const accountIdentity = (
+    <>
+      <Avatar size="sm" payer photoUrl={accountPhotoUrl ?? null} aria-hidden="true">
+        {(accountName ?? accountEmail ?? "·").slice(0, 1).toUpperCase()}
+      </Avatar>
+      <span>
+        <span className="nm" style={{ display: "block" }}>
+          {accountName ?? "Аккаунт"}
+        </span>
+        <span className="sb">{accountEmail ?? ""}</span>
+      </span>
+    </>
+  );
 
   return (
     <div className={tripScoped ? "app" : "app no-nav"}>
@@ -250,24 +295,16 @@ export function AppShell({
               Настройки поездки
             </Link>
           ) : null}
-          {/* FE-SHELL-2 (partly resolved): the identity chip stays non-interactive — there is still
-              no /account route, and a <Link to="/account"> would only misdirect to the catch-all.
-              What DID arrive with MEMBER-02 is a reason to sign out: the group workaround used to
-              be sharing one account across phones, and now people have their own. `onLogout` is
-              OPTIONAL so AppShell keeps working (and testable) without a QueryClientProvider —
-              the screens that pass it own the mutation. */}
-          <div className="rail-acct">
-            {/* The signed-in ACCOUNT, which is not a trip participant and has no person id here.
-                Ф4 gives this chip the profile identity (and its photo); until then it stays
-                neutral rather than borrowing a colour that means someone else. */}
-            <span className="avatar payer sm">{(accountName ?? "·").slice(0, 1)}</span>
-            <span>
-              <span className="nm" style={{ display: "block" }}>
-                {accountName ?? "Аккаунт"}
-              </span>
-              <span className="sb">{accountEmail ?? ""}</span>
-            </span>
-          </div>
+          {/* FE-SHELL-2, now resolved: Ф4 built the /profile route, so the identity chip is a real
+              link when the screen supplies `accountHref` — and stays a plain <div> when it does
+              not, which keeps AppShell renderable (and testable) outside a router. */}
+          {accountHref ? (
+            <Link className="rail-acct" to={accountHref} aria-label="Профиль">
+              {accountIdentity}
+            </Link>
+          ) : (
+            <div className="rail-acct">{accountIdentity}</div>
+          )}
           {onLogout ? (
             <button type="button" className="btn btn-ghost btn-sm btn-block" onClick={onLogout}>
               Выйти
@@ -291,9 +328,21 @@ export function AppShell({
           <Link className="icon-btn" to={href("trips")} aria-label="Сменить поездку">
             <Icon name="chevron-updown" size={18} />
           </Link>
+        ) : onBack ? (
+          // A ROOTLESS screen that can be backed out of (Ф4: the profile). There is no trip to
+          // switch and no brand navigation to offer — the only honest left control is "back".
+          <button className="icon-btn" aria-label="Назад" onClick={onBack}>
+            <Icon name="chevron-left" />
+          </button>
         ) : null}
 
-        {rootless ? (
+        {headerTitle != null ? (
+          // A screen ABOVE the trip level names itself: a trip name would be a lie and the brand
+          // lockup says nothing about where you are (Ф4 — the profile).
+          <div className="trip-switch">
+            <span className="trip-name">{headerTitle}</span>
+          </div>
+        ) : rootless ? (
           <div className="trip-switch">
             {/* Outside a trip the header carries the brand, not a trip name (Ф1 §1). */}
             <BrandLockup size="sm" />
@@ -316,6 +365,16 @@ export function AppShell({
         ) : settingsHref && !rootless ? (
           <Link className="icon-btn" to={settingsHref} aria-label="Настройки поездки">
             <Icon name="cog" size={18} />
+          </Link>
+        ) : accountHref ? (
+          // Ф4 — the profile's entry point from the trip list: a 32px avatar at the right of the
+          // header. An avatar rather than a glyph because it is self-describing (an empty one is
+          // initials, which is also the nudge to upload a photo), and because it is the same face
+          // the rest of the app will show once there is one.
+          <Link className="acct-btn" to={accountHref} aria-label="Профиль">
+            <Avatar photoUrl={accountPhotoUrl ?? null} aria-hidden="true">
+              {(accountName ?? accountEmail ?? "·").slice(0, 1).toUpperCase()}
+            </Avatar>
           </Link>
         ) : null}
       </header>

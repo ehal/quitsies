@@ -8,6 +8,7 @@
 //     /                            → redirect to /trips
 //     /trips                       → TripsPage            (rootless AppShell)
 //     /trips/new                   → CreateTripPage       (form-back AppShell)
+//     /profile                     → ProfilePage          (rootless AppShell + back chevron)
 //     /trips/:tripId/*             → ActiveTripProvider + AppShell layout, with:
 //        :tripId (index)           → redirect to balances
 //        balances                  → BalancesPage         (the trip home)
@@ -75,6 +76,12 @@ const MembersPage = lazy(() =>
 const InvitePage = lazy(() => import("../features/invite/InvitePage").then((m) => ({ default: m.InvitePage })));
 const TripSettingsPage = lazy(() =>
   import("../features/trip-settings/TripSettingsPage").then((m) => ({ default: m.TripSettingsPage })),
+);
+// Ф4 — the account screen. ABOVE the trip subtree, because it belongs to the person and not to
+// any trip; putting it under /trips/:tripId would make «Профиль» read as a trip's property and
+// would break the moment you have no trips at all.
+const ProfilePage = lazy(() =>
+  import("../features/profile/ProfilePage").then((m) => ({ default: m.ProfilePage })),
 );
 // Ф5 — shared shopping lists: the browse screen and one list.
 const ShoppingListsPage = lazy(() =>
@@ -150,6 +157,10 @@ export const routes = [
       // OUTSIDE the TripLayout Suspense boundary, so each wraps itself.
       { path: "/trips", element: withSuspense(<TripsPage />) },
       { path: "/trips/new", element: withSuspense(<CreateTripPage />) },
+
+      // Ф4: name, photo, theme and sign-out. Reached from the trip-list header avatar and from
+      // trip settings; it deliberately sits outside the trip subtree (see the lazy import above).
+      { path: "/profile", element: withSuspense(<ProfilePage />) },
 
       // Trip-context subtree — ActiveTripProvider wraps every screen here.
       {

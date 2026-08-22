@@ -84,16 +84,24 @@ export const trip: TripT = {
 };
 
 // --------------------------------------------------------------------------- //
-// Persons — PersonSerializer {id,trip,display_name,user,settled_by,status}. Payer nodes have
-// settled_by === null; dependents point at their payer's id.
+// Persons — PersonSerializer {id,trip,display_name,user,settled_by,status,photo_url}. Payer nodes
+// have settled_by === null; dependents point at their payer's id.
+//
+// Ф4: only Женя has a photo, and only Женя has an account — that pairing is the product rule, not
+// a fixture convenience (a participant with no account cannot have a photo, because nobody
+// assigns someone else's face). It also makes every screen render the MIXED case by default —
+// one photo among five sets of initials — which is the case Ф4 §P3 calls «норма» and the one a
+// uniform fixture would never have exercised.
 // --------------------------------------------------------------------------- //
+export const ZHENYA_PHOTO_URL = "/api/users/42/photo/?v=abc123def456";
+
 export const persons: PersonT[] = [
-  { id: PERSON_IDS.zhenya, trip: TRIP_ID, display_name: "Женя", user: 42, settled_by: null, status: "active" },
-  { id: PERSON_IDS.galya, trip: TRIP_ID, display_name: "Галя", user: null, settled_by: PERSON_IDS.zhenya, status: "active" },
-  { id: PERSON_IDS.tolya, trip: TRIP_ID, display_name: "Толя", user: null, settled_by: null, status: "active" },
-  { id: PERSON_IDS.vika, trip: TRIP_ID, display_name: "Вика", user: null, settled_by: PERSON_IDS.tolya, status: "active" },
-  { id: PERSON_IDS.timofey, trip: TRIP_ID, display_name: "Тимофей", user: null, settled_by: null, status: "active" },
-  { id: PERSON_IDS.yulya, trip: TRIP_ID, display_name: "Юля", user: null, settled_by: PERSON_IDS.timofey, status: "active" },
+  { id: PERSON_IDS.zhenya, trip: TRIP_ID, display_name: "Женя", user: 42, settled_by: null, status: "active", photo_url: ZHENYA_PHOTO_URL },
+  { id: PERSON_IDS.galya, trip: TRIP_ID, display_name: "Галя", user: null, settled_by: PERSON_IDS.zhenya, status: "active", photo_url: null },
+  { id: PERSON_IDS.tolya, trip: TRIP_ID, display_name: "Толя", user: null, settled_by: null, status: "active", photo_url: null },
+  { id: PERSON_IDS.vika, trip: TRIP_ID, display_name: "Вика", user: null, settled_by: PERSON_IDS.tolya, status: "active", photo_url: null },
+  { id: PERSON_IDS.timofey, trip: TRIP_ID, display_name: "Тимофей", user: null, settled_by: null, status: "active", photo_url: null },
+  { id: PERSON_IDS.yulya, trip: TRIP_ID, display_name: "Юля", user: null, settled_by: PERSON_IDS.timofey, status: "active", photo_url: null },
 ];
 
 // --------------------------------------------------------------------------- //
@@ -685,7 +693,14 @@ export const settlementsPage: { next: string | null; previous: string | null; re
 // --------------------------------------------------------------------------- //
 // The authed user (GET /api/auth/user/) + the login JWT body.
 // --------------------------------------------------------------------------- //
-export const user = { id: 42, email: "REDACTED-EMAIL" } as const;
+// The signed-in account. Ф4 gave it a name and a photo — the same photo Женя's participant row
+// carries, because they are the same person (person 11 has `user: 42`).
+export const user = {
+  id: 42,
+  email: "REDACTED-EMAIL",
+  display_name: "Женя",
+  photo_url: ZHENYA_PHOTO_URL,
+} as const;
 export const jwt = { access: "header.payload.sig", refresh: "header.payload.sig", user } as const;
 
 // --------------------------------------------------------------------------- //

@@ -1,0 +1,167 @@
+/* ProfilePage.module.css — screen-local LAYOUT for the account screen (Ф4, артборд P1).
+   NO token redefinition and no design-system override: cards, buttons, fields, the segmented
+   control and the avatar itself all come from design-system.css. What is here is the identity
+   block (which exists nowhere else) and the upload progress ring. */
+
+/* The whole screen is a narrow column even on desktop — it is a settings list, not a ledger.
+   There is no mobile heading block: the app header already says «Профиль» at <1024, and the
+   AppShell page-head says it at >=1024, so the content column starts at the avatar. */
+.identity,
+.block {
+  max-width: 560px;
+  margin-inline: auto;
+}
+
+/* The identity block sits directly under the header, so it owns the top gap the dropped heading
+   used to provide. */
+.identity {
+  padding-top: var(--sp-2);
+}
+
+/* ---- identity: 96px avatar + camera badge + name + email ------------------ */
+.identity {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.avatarWrap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+}
+
+/* The camera badge overlaps the disc at its lower-right, ringed in the PAGE background so it
+   reads as sitting on top of the avatar rather than inside it (artboard P1). */
+.cameraBadge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 3px var(--bg);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.cameraBadge:hover {
+  background: var(--accent-hover);
+}
+.cameraBadge:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--accent-ring);
+}
+.cameraBadge:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The upload ring (Ф4 §P2). A conic-gradient disc 6px larger than the avatar on every side, sat
+   BEHIND it — so the avatar's own shape, its border and the payer ring are untouched and the
+   progress reads as an arc around the face. `--p` is written as a percentage by the component.
+   Not a border-image or an SVG: one gradient repaints on a custom-property change with no layout
+   and no extra element in the accessibility tree beyond the progressbar itself. */
+.ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) 0 var(--p, 0%), var(--border) var(--p, 0%) 100%);
+  transition: background var(--dur-fast) linear;
+}
+
+.identityName {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin-top: var(--sp-3);
+}
+.identityEmail {
+  font-size: 13.5px;
+  color: var(--fg-subtle);
+  margin-top: 2px;
+}
+
+/* The real picker. Visually hidden rather than display:none — a hidden-but-focusable input is
+   what lets `.click()` work consistently across browsers, and it carries no accessible name of
+   its own because the buttons that open it do. */
+.fileInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.photoActions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.photoStatus {
+  margin-top: var(--sp-4);
+  font-size: 14px;
+  color: var(--fg-muted);
+}
+.photoError {
+  margin-top: var(--sp-4);
+  width: 100%;
+  text-align: left;
+}
+
+/* ---- sections ------------------------------------------------------------ */
+.block {
+  margin-top: var(--sp-6);
+}
+
+/* The read-only e-mail line under the name field. A `.row` would give it a 56px list row and a
+   divider it does not want — it is the second half of one card, not a list. */
+.readonlyRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+.readonlyLabel {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--fg-muted);
+}
+.readonlyValue {
+  font-size: 14.5px;
+  color: var(--fg-subtle);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+/* ---- sign-out confirmation sheet ----------------------------------------- */
+.sheetBody {
+  margin-top: var(--sp-3);
+  color: var(--fg-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.sheetActions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-5);
+}

@@ -143,8 +143,11 @@ def test_authenticated_request_with_cookie(api_client):
 
     assert resp.status_code == 200, resp.content
     assert resp.data["email"] == EMAIL
-    # UserDetailsSerializer exposes exactly id + email (no privilege fields leaked).
-    assert set(resp.data.keys()) == {"id", "email"}
+    # UserDetailsSerializer exposes exactly the profile surface — and NOTHING with privilege in
+    # it. The set is asserted whole rather than by absence so a field added to the serializer has
+    # to come past this line: `display_name` and `photo_url` arrived with Ф4 and did, which is the
+    # point. `is_staff`/`is_superuser`/`password` are not merely absent, they are unrepresentable.
+    assert set(resp.data.keys()) == {"id", "email", "display_name", "photo_url"}
 
 
 @pytest.mark.django_db

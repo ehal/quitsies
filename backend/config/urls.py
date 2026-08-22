@@ -9,6 +9,7 @@ from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView
 
+from apps.accounts.views import UserPhotoView
 from apps.common.views import HealthzView
 
 urlpatterns = [
@@ -19,6 +20,16 @@ urlpatterns = [
     path("api/healthz/", HealthzView.as_view(), name="healthz"),
     # Cookie-JWT auth: login, logout, user, token refresh + email-only registration (02-02).
     path("api/auth/", include("apps.accounts.urls")),
+    # Ф4: the auth-gated avatar read. Mounted at the API root rather than under `api/auth/`
+    # because it is not an auth operation — it serves ANOTHER person's photo (to a viewer who
+    # shares a trip with them), and `api/auth/` is the surface for acting on your own session.
+    # `name="user-photo"` is load-bearing: ``services.photo_url_for`` reverses it, and that is
+    # what keeps every serialized photo URL pointing at the membership gate.
+    path(
+        "api/users/<int:pk>/photo/",
+        UserPhotoView.as_view(),
+        name="user-photo",
+    ),
     # Expense surface: /api/expenses/, /api/settlements/ + the nested/explicit trip routes
     # (/api/trips/setup/, /api/trips/<id>/balances|reports/) (03-03/03-04). Mounted BEFORE the
     # trips router so the EXPLICIT literal route `trips/setup/` and the `<int:trip_id>` nested

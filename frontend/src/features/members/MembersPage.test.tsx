@@ -142,4 +142,19 @@ describe("MembersPage", () => {
     renderMembers();
     expect(await screen.findByRole("button", { name: "Выйти" })).toBeInTheDocument();
   });
+
+  it("draws every participant, with the photo cascade reaching the roster (Ф4)", async () => {
+    const { container } = renderMembers();
+    await screen.findAllByText("Толя");
+
+    // One avatar per roster row (the claim section is absent here — the viewer is already linked).
+    const avatars = container.querySelectorAll(".avatar.duet");
+    expect(avatars.length).toBeGreaterThanOrEqual(greek.persons.length);
+
+    // Женя is the only participant with an account AND a photo — the mixed case Ф4 §P3 calls
+    // «норма». Everyone else keeps their duet initials.
+    const photos = container.querySelectorAll("img.avatar-photo");
+    expect(photos.length).toBe(1);
+    expect(photos[0]).toHaveAttribute("src", greek.ZHENYA_PHOTO_URL);
+  });
 });

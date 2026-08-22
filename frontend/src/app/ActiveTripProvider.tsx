@@ -22,6 +22,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getTrip, listPersons } from "../api/trips";
 import { queryKeys } from "../api/queryKeys";
 import { deriveMinorUnits } from "../lib/money";
+import { AvatarPhotoProvider, useAvatarPhotoMap } from "../components/AvatarPhotos";
 import type { PersonT, TripT } from "../api/dto";
 
 export interface ActiveTripValue {
@@ -58,6 +59,10 @@ export interface ActiveTripValue {
 
 const ActiveTripContext = createContext<ActiveTripValue | null>(null);
 
+/** One frozen array for the pre-load state. A fresh `[]` each render would make the context value
+ *  (and the Ф4 photo map derived from it) new on every render for no reason. */
+const EMPTY_PERSONS: PersonT[] = [];
+
 /**
  * Mounts at the trip-context layout route. Requires a numeric :tripId param; a non-numeric param
  * yields NaN, which the queries treat as a disabled fetch (the layout route only matches under
@@ -82,7 +87,8 @@ export function ActiveTripProvider({ children }: { children: ReactNode }) {
   });
 
   const trip = tripQuery.data ?? null;
-  const persons = personsQuery.data ?? [];
+  const persons = personsQuery.data ?? EMPTY_PERSONS;
+  const photos = useAvatarPhotoMap(persons);
 
   const value = useMemo<ActiveTripValue>(() => {
     const currency = trip?.currency ?? "";
@@ -122,7 +128,14 @@ export function ActiveTripProvider({ children }: { children: ReactNode }) {
     navigate,
   ]);
 
-  return <ActiveTripContext.Provider value={value}>{children}</ActiveTripContext.Provider>;
+  // Ф4 — the photo cascade. The roster this provider already fetches IS the id -> photo map, so
+  // it is published here and every `<Avatar personId={...}>` in the subtree picks its photo up by
+  // the id it was already being passed. That is why Ф4 changed no screen: see AvatarPhotos.tsx.
+  return (
+    <ActiveTripContext.Provider value={value}>
+      <AvatarPhotoProvider photos={photos}>{children}</AvatarPhotoProvider>
+    </ActiveTripContext.Provider>
+  );
 }
 
 /** Read the active trip context. Throws if used outside an ActiveTripProvider. */

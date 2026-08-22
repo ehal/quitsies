@@ -215,3 +215,50 @@ describe("client — auth endpoints are NEVER refreshed (Pitfall 2)", () => {
     restore();
   });
 });
+
+
+describe("client — /auth/user/ is excluded on READ only (Ф4)", () => {
+  it("does NOT refresh a 401 from the GET bootstrap probe", async () => {
+    // The exclusion this scoping preserves: refreshing the probe and then hard-redirecting
+    // reloads the SPA, which re-fires the probe — the infinite reload loop.
+    let refreshCalls = 0;
+    const restore = setRedirectToLogin(() => {});
+    server.use(
+      http.get("*/api/auth/user/", () => new HttpResponse(null, { status: 401 })),
+      http.post("*/api/auth/token/refresh/", () => {
+        refreshCalls += 1;
+        return HttpResponse.json({ access: "new" });
+      }),
+    );
+
+    await expect(api.get("/auth/user/")).rejects.toMatchObject({ response: { status: 401 } });
+    expect(refreshCalls).toBe(0);
+    restore();
+  });
+
+  it("DOES refresh a 401 from a PATCH to the same url, and retries it", async () => {
+    // Renaming the account is an ordinary mutation, not a session probe. Excluding it meant a
+    // save 15 minutes into a session failed while a valid refresh cookie sat unused.
+    let refreshCalls = 0;
+    let patchCalls = 0;
+    const restore = setRedirectToLogin(() => {});
+    server.use(
+      http.patch("*/api/auth/user/", () => {
+        patchCalls += 1;
+        return patchCalls === 1
+          ? new HttpResponse(null, { status: 401 })
+          : HttpResponse.json({ id: 42, email: "z@example.com", display_name: "Женя" });
+      }),
+      http.post("*/api/auth/token/refresh/", () => {
+        refreshCalls += 1;
+        return HttpResponse.json({ access: "new" });
+      }),
+    );
+
+    const res = await api.patch("/auth/user/", { display_name: "Женя" });
+    expect(res.status).toBe(200);
+    expect(refreshCalls).toBe(1);
+    expect(patchCalls).toBe(2);
+    restore();
+  });
+});

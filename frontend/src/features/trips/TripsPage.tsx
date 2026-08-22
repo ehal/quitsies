@@ -91,8 +91,13 @@ export function TripsPage() {
           </Button>
         ) : undefined
       }
-      accountName="Аккаунт"
+      // Ф4 — the profile's entry point. `accountHref` is what puts the 32px avatar at the right
+      // of the header and turns the desktop rail's identity chip into a link; the name now comes
+      // from the account rather than the placeholder string this screen used to hardcode.
+      accountName={user?.display_name || undefined}
       accountEmail={user?.email}
+      accountPhotoUrl={user?.photo_url ?? null}
+      accountHref="/profile"
       onLogout={signOut.run}
     >
       {/* mobile head (display title); desktop uses the AppShell page-head above.

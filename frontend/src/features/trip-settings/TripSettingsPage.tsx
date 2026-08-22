@@ -28,6 +28,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 
 import {
   createCategory,
@@ -54,12 +55,12 @@ import {
   Button,
   Card,
   Field,
+  Icon,
   Input,
   Row,
   Select,
   Skeleton,
   Tag,
-  ThemeChoice,
   Toast,
 } from "../../components";
 import styles from "./TripSettingsPage.module.css";
@@ -750,30 +751,24 @@ export function TripSettingsPage() {
         </Card>
       </section>
 
-      {/* ── 4. Appearance (Ф1 §2) ───────────────────────────────────────────── */}
-      {/* Parked here, not owned here. The theme is a property of THIS DEVICE and the person
-          holding it, not of the trip — but trip settings is the only settings surface that exists
-          until Ф4 builds the profile, and a switch nobody can find is not a switch. The hint says
-          so plainly, so nobody expects it to travel with the trip. */}
+      {/* ── 4. Account (Ф4) ─────────────────────────────────────────────────── */}
+      {/* The theme switch USED to live here, parked rather than owned: it is a property of this
+          device and the person holding it, and trip settings was simply the only settings surface
+          that existed. Ф4 built the profile, so it moved there — and this row is the other half of
+          that move: the brief asks for the profile to be reachable from trip settings too, and a
+          preference that silently relocates with no signpost is just a lost setting. */}
       <section className={styles.block}>
         <div className="section-label">
-          <h2 className="t-heading">Оформление</h2>
+          <h2 className="t-heading">Аккаунт</h2>
         </div>
         <Card>
-          <div className="card-pad">
-            <div className="field">
-              {/* A <span>, not a <label>: the control below is a radiogroup, and a `for=` that
-                  points at a group rather than a single input labels nothing. */}
-              <span className="label" id="s-theme-label">
-                Тема
-              </span>
-              <ThemeChoice labelledBy="s-theme-label" />
-              <span className="hint">
-                Настройка этого устройства — у других участников поездки она своя. «Система»
-                следует за настройкой телефона.
-              </span>
+          <Link className={`row ${styles.profileRow}`} to="/profile">
+            <div className="row-main">
+              <div className="row-title">Профиль</div>
+              <div className="row-sub">Имя, фото, тема оформления и выход</div>
             </div>
-          </div>
+            <Icon name="chevron-right" size={18} />
+          </Link>
         </Card>
       </section>
 

@@ -113,7 +113,10 @@ class PersonViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.Mo
 
     # Deterministic default ordering so page boundaries are stable; get_queryset() below layers the
     # membership scope + the additive ?trip= narrowing on top (order_by survives a later .filter()).
-    queryset = Person.objects.all().order_by("id")
+    # ``select_related("user")`` because ``PersonSerializer.photo_url`` reads ``person.user``
+    # (Ф4): without it a six-participant roster fetch is seven queries, and it grows with the
+    # trip. Deterministic default ordering so page boundaries are stable.
+    queryset = Person.objects.select_related("user").order_by("id")
     serializer_class = PersonSerializer
     trip_lookup = "trip__memberships__user"
     permission_classes = [IsAuthenticated, IsTripMember]
