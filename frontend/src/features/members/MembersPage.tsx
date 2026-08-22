@@ -22,6 +22,8 @@ import { claimPerson } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import type { PersonT } from "../../api/dto";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { tripHrefFor } from "../../lib/tripNav";
+import { useShoppingBadge } from "../shopping/useShoppingBadge";
 import { useSession } from "../../app/SessionProvider";
 import { toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
@@ -29,7 +31,6 @@ import { useLogout } from "../../lib/useLogout";
 import { AppShell, Avatar, Banner, Button, Card, Row, Skeleton, Tag, Toast } from "../../components";
 import styles from "./MembersPage.module.css";
 
-const TRIPS_ROUTE = "/trips";
 
 const CLAIM_TOAST = "Отмечено — теперь виден ваш личный баланс";
 const INVITE_TOAST = "Приглашение создано";
@@ -39,10 +40,6 @@ const CLAIM_TAKEN = "Этого участника уже занял друго�
 const ALREADY_LINKED = "Вы уже отмечены как другой участник в этой поездке.";
 const COPY_FAILED = "Не удалось скопировать — выделите ссылку и скопируйте вручную.";
 
-function tripHrefFor(tripId: number) {
-  return (item: "balances" | "history" | "add" | "reports" | "trips"): string =>
-    item === "trips" ? TRIPS_ROUTE : item === "add" ? `/trips/${tripId}/expenses/new` : `/trips/${tripId}/${item}`;
-}
 
 /** Absolute link for sharing — the invite path is a FRONTEND route on this same origin. */
 function shareUrl(invitePath: string): string {
@@ -54,6 +51,9 @@ export function MembersPage() {
   const { user } = useSession();
   const queryClient = useQueryClient();
   const signOut = useLogout();
+  // Ф5 — the «Покупки» nav cell carries the number of unbought rows, and it has to move while
+  // someone else is shopping, so it is a query rather than a prop threaded from anywhere.
+  const badges = useShoppingBadge(tripId);
 
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -135,6 +135,7 @@ export function MembersPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={tripHrefFor(tripId)}
+      badges={badges}
       settingsHref={`/trips/${tripId}/settings`}
       onLogout={signOut.run}
     >

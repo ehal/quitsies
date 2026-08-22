@@ -46,6 +46,16 @@ export function peopleWord(n: number): string {
   return pluralRu(n, "человек", "человека", "человек");
 }
 
+/** «N пункт/пункта/пунктов» — rows on a shopping list (Ф5). Never money: this counts things. */
+export function itemsWord(n: number): string {
+  return pluralRu(n, "пункт", "пункта", "пунктов");
+}
+
+/** «N список/списка/списков» — shopping lists in a trip (Ф5). */
+export function listsWord(n: number): string {
+  return pluralRu(n, "список", "списка", "списков");
+}
+
 /**
  * The collective numeral phrase the split story uses: «на пятерых», «на двоих».
  *

@@ -32,7 +32,7 @@ import type { IconName } from "./Icon";
  * rail trip-card both target it, and screens outside a trip still pass `active="trips"` — it is
  * simply no longer a NAV ITEM (Ф1 §4): see BOTTOM_NAV_ORDER / RAIL_NAV_ORDER below.
  */
-export type NavItem = "balances" | "history" | "add" | "reports" | "trips";
+export type NavItem = "balances" | "history" | "add" | "reports" | "shopping" | "trips";
 
 export type AppShellVariant = "default" | "rootless" | "form-back";
 
@@ -112,6 +112,14 @@ export interface AppShellProps {
   onBack?: () => void;
   /** form-back: the cancel action (mobile header ×). */
   onCancel?: () => void;
+  /**
+   * Counts to show on nav cells — Ф5 puts the number of unbought items on «Покупки».
+   *
+   * PRESENTATIONAL. AppShell must stay renderable without a QueryClientProvider (its own tests do
+   * exactly that), so the query that produces this number lives in the screens, not here — see
+   * `useShoppingBadge`. A count of 0 or a missing entry renders no badge at all.
+   */
+  badges?: Partial<Record<NavItem, number>>;
   /** The page content (the main column). */
   children: ReactNode;
 }
@@ -121,6 +129,7 @@ const NAV_LABELS: Record<NavItem, string> = {
   history: "История",
   add: "Добавить",
   reports: "Отчёты",
+  shopping: "Покупки",
   trips: "Поездки",
 };
 
@@ -129,26 +138,50 @@ const NAV_ICONS: Record<NavItem, IconName> = {
   history: "history",
   add: "add",
   reports: "reports",
+  shopping: "cart",
   trips: "trips",
 };
 
 // Ф1 §4 — «Поездки» is gone from the bar. Switching trips lives in the HEADER (the up/down
 // control left of the trip name, and the rail trip-card on desktop); a bar item pointing at the
-// same place made the bar claim a fifth destination that was really a mode switch, and it sat
-// where a thumb hits by accident. Four cells remain, in the order the phase brief spells out:
-// Балансы · История · [+] · Отчёты.
+// same place made the bar claim a destination that was really a mode switch, and it sat where a
+// thumb hits by accident.
 //
-// The FAB is therefore THIRD OF FOUR, not centred — it sits at 62.5% of the bar until Ф5 adds
-// «Покупки» and the row becomes 2 + FAB + 2. That asymmetry is the brief's own (every mockup
-// draws the finished five-cell bar; the four-cell state is described only in words), so it is
-// left alone rather than special-cased into a centred overlay that Ф5 would immediately undo.
+// Ф5 §Л1 takes the freed cell: Балансы · История · [+] · Отчёты · Покупки. Five cells again, and
+// the FAB is back in the middle — the asymmetry Ф1 documented and deliberately left alone is
+// resolved by this addition rather than by a special case, exactly as it predicted.
 //
-// The COUNT is derived from this array, never hardcoded — `--nav-cells` drives the CSS grid — so
-// Ф5 adds «Покупки» by adding one entry here.
-const BOTTOM_NAV_ORDER: NavItem[] = ["balances", "history", "add", "reports"];
+// The COUNT is derived from this array, never hardcoded — `--nav-cells` drives the CSS grid.
+const BOTTOM_NAV_ORDER: NavItem[] = ["balances", "history", "add", "reports", "shopping"];
 // The rail lists the reading destinations; "add" is the separate `.rail-add` CTA. «Поездки» drops
 // out for the same reason, and the rail already carries the trip-card switcher above it.
-const RAIL_NAV_ORDER: NavItem[] = ["balances", "history", "reports"];
+// «Покупки» IS a reading destination (it is where you go to look at the lists), so it joins them.
+const RAIL_NAV_ORDER: NavItem[] = ["balances", "history", "reports", "shopping"];
+
+/**
+ * The count pill on a nav cell (Ф5 Л1 — «9» on the trolley).
+ *
+ * Renders NOTHING at zero or when the caller has no number yet: a badge exists to say "there is
+ * something here", so one reading «0» is a permanent dot that means the opposite. Capped at «99+»
+ * so the pill cannot outgrow its cell.
+ *
+ * The digits are `aria-hidden`; the MEANING is carried by the cell's own `aria-label` (see
+ * {@link navCellLabel}), because "Покупки 9" read aloud is a phone number, not a fact.
+ */
+function NavBadge({ count }: { count?: number }) {
+  if (!count || count <= 0) return null;
+  return (
+    <span className="nav-badge" aria-hidden="true">
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
+/** The accessible name of a nav cell — the label alone, or the label plus what the badge means. */
+function navCellLabel(item: NavItem, count?: number): string | undefined {
+  if (!count || count <= 0) return undefined; // the visible text label is already the name
+  return `${NAV_LABELS[item]}: ${count} не куплено`;
+}
 
 export function AppShell({
   active,
@@ -168,6 +201,7 @@ export function AppShell({
   settingsHref,
   onBack,
   onCancel,
+  badges,
   children,
   onLogout,
 }: AppShellProps) {
@@ -236,9 +270,11 @@ export function AppShell({
                 to={href(item)}
                 className={active === item ? "active" : undefined}
                 aria-current={active === item ? "page" : undefined}
+                aria-label={navCellLabel(item, badges?.[item])}
               >
                 <Icon name={NAV_ICONS[item]} />
                 {NAV_LABELS[item]}
+                <NavBadge count={badges?.[item]} />
               </Link>
             ))}
             <Link
@@ -386,8 +422,13 @@ export function AppShell({
                 to={href(item)}
                 className={isActive ? "active" : undefined}
                 aria-current={isActive ? "page" : undefined}
+                aria-label={navCellLabel(item, badges?.[item])}
               >
-                <Icon name={NAV_ICONS[item]} />
+                {/* The badge sits ON the glyph (Л1), so the icon gets its own positioning box. */}
+                <span className="nav-glyph">
+                  <Icon name={NAV_ICONS[item]} />
+                  <NavBadge count={badges?.[item]} />
+                </span>
                 <span>{NAV_LABELS[item]}</span>
               </Link>
             );

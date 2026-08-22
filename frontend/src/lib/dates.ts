@@ -17,6 +17,8 @@
 // does not ship. Splitting the string and building a LOCAL date keeps the calendar day intact
 // whatever the phone's timezone.
 
+import { pluralRu } from "./plural";
+
 /** The parts of a calendar day. */
 interface DayParts {
   year: number;
@@ -136,6 +138,66 @@ export function formatDayCompact(value: string, now: Date = new Date()): string 
   const date = new Date(day.year, day.month - 1, day.day);
   // Intl gives «чт.» in some ICU builds; the trailing period reads as a typo mid-sentence.
   return `${label}, ${weekdayShort.format(date).replace(/\.$/, "")}`;
+}
+
+/**
+ * The bare numeric day for one end of a RANGE: «20.08».
+ *
+ * The spoken forms above are right for a single date — «20 августа, чт» places a bill in the trip.
+ * Put two of them either side of an arrow and the weekdays stop helping: «20 августа, чт → 26
+ * августа, ср · 6 ночей» is three quarters punctuation, and the nights count already says how long
+ * it is. A range wants two anchors and nothing else (Ж2 writes it exactly this way).
+ *
+ * Unparseable input comes back unchanged, like every other formatter here.
+ */
+export function formatDayNumeric(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((value ?? "").trim());
+  return match ? `${match[3]}.${match[2]}` : value;
+}
+
+/**
+ * The LOCAL calendar day an ISO instant falls on, as `YYYY-MM-DD`.
+ *
+ * The formatters above take a calendar DAY and read the date straight off the front of the string,
+ * which is right for `Expense.date` (a plain day the user chose) and WRONG for a timestamp: an
+ * instant recorded at 02:11 in Athens is still the previous day in UTC, so feeding its ISO string
+ * to {@link formatDayCompact} renders a deposit returned two minutes ago as «вернули Вчера».
+ *
+ * This is the one place an instant crosses into calendar-day land. Anything unparseable comes back
+ * unchanged, so the caller still renders something honest.
+ */
+export function localDayOf(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}
+
+/**
+ * How long is left until a deadline, in words: «осталось 4 дня» / «сегодня последний день» /
+ * «просрочено на 2 дня» (Ф6).
+ *
+ * Takes the SERVER's signed day count rather than computing one — the server owns "today" (it is
+ * the same day for everyone in the group, whatever timezone each phone is in), and the sign is the
+ * point: an overdue booking must read as overdue, not as «сегодня».
+ *
+ * Lives here rather than beside the booking panel because two screens say it — the card and the
+ * balances banner — and a deadline phrased two ways is a deadline nobody trusts.
+ *
+ * `null` in, `null` out: a booking with no deadline has nothing to count down to, and the caller
+ * omits the clause rather than inventing one.
+ */
+export function deadlineWords(daysLeft: number | null): string | null {
+  if (daysLeft === null) return null;
+  if (daysLeft === 0) return "сегодня последний день";
+  if (daysLeft > 0) return `осталось ${daysLeft} ${dayWord(daysLeft)}`;
+  const overdue = Math.abs(daysLeft);
+  return `просрочено на ${overdue} ${dayWord(overdue)}`;
+}
+
+/** «день» / «дня» / «дней». */
+function dayWord(n: number): string {
+  return pluralRu(n, "день", "дня", "дней");
 }
 
 export default formatDayLabel;

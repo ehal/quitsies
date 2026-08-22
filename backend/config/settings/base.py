@@ -58,6 +58,10 @@ INSTALLED_APPS = [
     "apps.trips",
     "apps.audit",
     "apps.expenses",
+    # Ф5 — shared shopping lists. Listed AFTER expenses because its checkout service calls into
+    # apps.expenses.services (a service calling a service); app order does not enforce that, but
+    # reading the list top-to-bottom should still tell you which way the dependency points.
+    "apps.shopping",
 ]
 
 MIDDLEWARE = [

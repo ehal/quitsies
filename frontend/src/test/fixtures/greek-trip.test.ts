@@ -9,11 +9,14 @@ import {
   ExpenseRead,
   ExpenseResult,
   Jwt,
+  ListItem,
   Paginated,
   Person,
   ReceiptRead,
   Reports,
   Settlement,
+  ShoppingList,
+  ShoppingListDetail,
   Trip,
   User,
 } from "../../api/dto";
@@ -66,6 +69,33 @@ describe("greek-trip fixtures — parse through the real DTOs", () => {
   it("the auth user + jwt fixtures parse", () => {
     expect(() => User.parse(greek.user)).not.toThrow();
     expect(() => Jwt.parse(greek.jwt)).not.toThrow();
+  });
+
+  it("every shopping list card parses, and the archived one names its expense", () => {
+    for (const card of greek.shoppingListCards) {
+      expect(() => ShoppingList.parse(card)).not.toThrow();
+    }
+    const archived = greek.shoppingListCards.find((c) => c.state === "archived")!;
+    expect(archived.expense).toBe(greek.EXPENSE_IDS.market);
+    expect(archived.open_count).toBe(0);
+  });
+
+  it("the list detail parses and its counts agree with its rows", () => {
+    expect(() => ShoppingListDetail.parse(greek.supermarketDetail)).not.toThrow();
+    // The fixture would be lying if its card counts disagreed with the rows it carries — and
+    // every partition/progress assertion downstream reads both.
+    expect(greek.supermarketDetail.items).toHaveLength(greek.supermarketDetail.total_count);
+    expect(greek.supermarketDetail.items.filter((i) => !i.is_checked)).toHaveLength(
+      greek.supermarketDetail.open_count,
+    );
+  });
+
+  it("a ticked row carries BOTH who ticked it and when (the pair the server constrains)", () => {
+    for (const item of greek.supermarketItems) {
+      expect(() => ListItem.parse(item)).not.toThrow();
+      expect(item.checked_at === null).toBe(!item.is_checked);
+      expect(item.checked_by_person === null).toBe(!item.is_checked);
+    }
   });
 });
 

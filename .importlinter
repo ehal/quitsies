@@ -61,5 +61,6 @@ forbidden_modules =
     domain.orchestrators
     domain.netting
     domain.money
+    domain.booking
 ignore_imports =
     apps.expenses.services -> domain

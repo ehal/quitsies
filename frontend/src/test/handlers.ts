@@ -78,6 +78,10 @@ export const handlers = [
   ),
 
   http.get("*/api/trips/:id/balances/", () => HttpResponse.json(greek.balances)),
+  // Ф6 — the reminders singleton. Registered beside balances/reports and BEFORE the generic
+  // `*/api/trips/:id/` route, which would otherwise swallow it (MSW resolves in order).
+  // The EMPTY payload by default — see `remindersNone` for why the exception is not the default.
+  http.get("*/api/trips/:id/reminders/", () => HttpResponse.json(greek.remindersNone)),
   http.get("*/api/trips/:id/reports/", () => HttpResponse.json(greek.reports)),
   http.get("*/api/trips/:id/", () => HttpResponse.json(greek.trip)),
   // SCALE-PAGINATION: /trips/ and /persons/ now return the {next,previous,results} page envelope.
@@ -138,6 +142,73 @@ export const handlers = [
   }),
 
   // --- Expenses (specific sub-routes before the :id route) ----------------- //
+  // Ф6 — the booking actions + the thread. ALL registered before `*/api/expenses/:id/`, which is a
+  // single-segment pattern that would otherwise never let these multi-segment routes match.
+  //
+  // The three booking actions return the SAME enriched detail the real server returns (the
+  // catamaran, settled), so a test asserting on the post-action card is asserting against the
+  // shape the client actually parses rather than a bespoke stub.
+  http.post("*/api/expenses/:id/booking/settle/", () =>
+    HttpResponse.json({
+      ...greek.catamaranBookingDetail,
+      expense: { ...greek.catamaranBookingDetail.expense, total: "240.00" },
+      booking: {
+        ...greek.catamaranBookingDetail.booking!,
+        status: "paid" as const,
+        paid: "240.00",
+        remaining: "0.00",
+      },
+    }),
+  ),
+  http.post("*/api/expenses/:id/booking/cancel/", async ({ request }) => {
+    const body = (await request.json()) as { outcome: "refunded" | "burned" };
+    return HttpResponse.json({
+      ...greek.catamaranBookingDetail,
+      expense: {
+        ...greek.catamaranBookingDetail.expense,
+        // «Вернули» soft-deletes the expense; «сгорела» leaves it active with the loss split.
+        status: body.outcome === "refunded" ? ("disabled" as const) : ("active" as const),
+      },
+      booking: {
+        ...greek.catamaranBookingDetail.booking!,
+        status: "cancelled" as const,
+        cancel_outcome: body.outcome,
+      },
+    });
+  }),
+  http.post("*/api/expenses/:id/booking/deposit-return/", () =>
+    HttpResponse.json({
+      ...greek.villaStayDetail,
+      booking: {
+        ...greek.villaStayDetail.booking!,
+        deposit: { amount: "200.00", holder: greek.PERSON_IDS.tolya, returned_at: "2026-08-26T10:00:00Z" },
+      },
+    }),
+  ),
+  http.post("*/api/expenses/:id/messages/pin/", async ({ request }) => {
+    const body = (await request.json()) as { message: number; pin_at: string | null };
+    const target = greek.villaMessages.find((m) => m.id === body.message) ?? greek.villaMessages[0];
+    return HttpResponse.json({ ...target, pin_at: body.pin_at, pinned_by: body.pin_at ? 42 : null });
+  }),
+  http.get("*/api/expenses/:id/messages/", () => HttpResponse.json(greek.villaMessages)),
+  http.post("*/api/expenses/:id/messages/", async ({ request }) => {
+    const body = (await request.json()) as { text: string };
+    return HttpResponse.json(
+      {
+        id: 699,
+        expense: greek.EXPENSE_IDS.villa,
+        author: greek.user.id,
+        author_person: greek.PERSON_IDS.zhenya,
+        author_name: "Женя",
+        text: body.text,
+        created_at: "2026-08-22T10:00:00Z",
+        pin_at: null,
+        pinned_by: null,
+        status: "active",
+      },
+      { status: 201 },
+    );
+  }),
   http.post("*/api/expenses/:id/restore/", () => {
     const restored = { ...greek.expenseRows.find((e) => e.status === "disabled")!, status: "active" };
     return HttpResponse.json(restored, { status: 200 });
@@ -157,6 +228,85 @@ export const handlers = [
   // UX-06: the audited soft-delete of a wrongly recorded transfer (204, no body).
   http.delete("*/api/settlements/:id/", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/settlements/", () => HttpResponse.json(greek.settlementsPage)),
+
+  // --- Ф5 shopping --------------------------------------------------------- //
+  // The sub-routes are registered BEFORE `lists/:id/` so MSW's registration-order resolution
+  // picks them (the same ordering rule the expense routes above follow).
+  http.post("*/api/shopping/lists/:id/presence/", () =>
+    HttpResponse.json({ present: greek.shoppingListCards[0].present }),
+  ),
+  http.post("*/api/shopping/lists/:id/items/", async ({ request }) => {
+    const body = (await request.json()) as {
+      items: { title: string; qty_text?: string; is_alcohol?: boolean }[];
+    };
+    return HttpResponse.json(
+      body.items.map((row, index) => ({
+        id: 7900 + index,
+        list: greek.SHOPPING_LIST_IDS.supermarket,
+        title: row.title,
+        qty_text: row.qty_text ?? "",
+        is_alcohol: row.is_alcohol ?? false,
+        added_by_person: null,
+        is_checked: false,
+        checked_by_person: null,
+        checked_at: null,
+        state_at: "2026-08-22T10:00:00.000Z",
+      })),
+      { status: 201 },
+    );
+  }),
+  http.post("*/api/shopping/lists/:id/checkout/", () =>
+    HttpResponse.json(
+      {
+        expense: greek.tavernaDetail,
+        list: { ...greek.supermarketDetail, state: "archived", expense: greek.EXPENSE_IDS.taverna },
+        new_list: null,
+      },
+      { status: 201 },
+    ),
+  ),
+  http.get("*/api/shopping/lists/:id/", ({ params }) =>
+    HttpResponse.json(
+      Number(params.id) === greek.SHOPPING_LIST_IDS.wine
+        ? greek.wineDetail
+        : greek.supermarketDetail,
+    ),
+  ),
+  http.patch("*/api/shopping/lists/:id/", () => HttpResponse.json(greek.supermarketDetail)),
+  http.delete("*/api/shopping/lists/:id/", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/shopping/lists/", () => HttpResponse.json(greek.shoppingListCards)),
+  http.post("*/api/shopping/lists/", async ({ request }) => {
+    const body = (await request.json()) as { name: string; is_alcohol?: boolean };
+    return HttpResponse.json(
+      {
+        id: 799,
+        trip: greek.TRIP_ID,
+        name: body.name,
+        is_alcohol: body.is_alcohol ?? false,
+        state: "active",
+        archived_at: null,
+        expense: null,
+        total_count: 0,
+        open_count: 0,
+        updated_at: "2026-08-22T10:00:00.000Z",
+        present: [],
+      },
+      { status: 201 },
+    );
+  }),
+  http.patch("*/api/shopping/items/:id/", async ({ params, request }) => {
+    const patch = (await request.json()) as { is_checked?: boolean; state_at?: string };
+    const existing = greek.supermarketItems.find((row) => row.id === Number(params.id))!;
+    const checked = patch.is_checked ?? existing.is_checked;
+    return HttpResponse.json({
+      ...existing,
+      is_checked: checked,
+      checked_by_person: checked ? greek.PERSON_IDS.zhenya : null,
+      checked_at: checked ? (patch.state_at ?? existing.state_at) : null,
+      state_at: patch.state_at ?? existing.state_at,
+    });
+  }),
+  http.delete("*/api/shopping/items/:id/", () => new HttpResponse(null, { status: 204 })),
 
   // --- Receipts (auth-gated serve) ----------------------------------------- //
   http.get("*/api/receipts/:id/", () =>

@@ -14,12 +14,24 @@ Django service layer (Phase 2/3) imports a stable seam:
 * Engine: ``split_expense``, ``per_head_nominal``, ``roll_up_to_payers``,
   ``compute_expense_breakdown``,
   ``compute_balances``, ``net_balances`` (and the v2 ``simplify_debts`` stub).
+* Booking arithmetic (Ф6): ``remaining_minor``, ``projected_per_head_minor``, ``nights_between``,
+  ``per_night_minor``, ``days_left``, ``reminder_is_due`` — a prepaid booking's unpaid remainder,
+  its projected per-head share, a stay's nights, and the two calendar readings the reminders use.
 
 This module re-exports the COMPLETE Wave-0..4 surface (see ``__all__`` below).
 """
 
+from domain.booking import (
+    days_left,
+    nights_between,
+    per_night_minor,
+    projected_per_head_minor,
+    remaining_minor,
+    reminder_is_due,
+)
 from domain.errors import (
     ALCOHOL_EXCEEDS_TOTAL,
+    BOOKING_OVERPAID,
     ALCOHOL_LINE_INVALID,
     ALCOHOL_REQUIRES_DRINKER,
     AMBIGUOUS_MULTI_PAYER_NETTING,
@@ -30,6 +42,7 @@ from domain.errors import (
     OVERLAY_DUPLICATE_PERSON,
     PAYMENT_AMOUNT_NOT_POSITIVE,
     PAYMENTS_SUM_MISMATCH,
+    STAY_DATES_INVALID,
     DomainValidationError,
 )
 from domain.money import apply_rounding, from_minor, to_minor
@@ -71,6 +84,8 @@ __all__ = [
     "NO_PARTICIPANTS",
     "FOOD_REQUIRES_EATER",
     "IDEAL_SHARES_MISMATCH",
+    "STAY_DATES_INVALID",
+    "BOOKING_OVERPAID",
     # Money primitives (Wave 1): the canonical allocator + scale-agnostic conversion
     "apply_rounding",
     "to_minor",
@@ -86,4 +101,11 @@ __all__ = [
     # Netting (Wave 3): pairwise-from-ledger net balances + the v2 simplify_debts stub
     "net_balances",
     "simplify_debts",
+    # Booking (Ф6): the prepaid-booking + stay readings the ledger itself never splits
+    "remaining_minor",
+    "projected_per_head_minor",
+    "nights_between",
+    "per_night_minor",
+    "days_left",
+    "reminder_is_due",
 ]

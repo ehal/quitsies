@@ -59,6 +59,18 @@ export interface AlcoholLine {
 export interface PayerRow {
   memberId: number;
   amount: string;
+  /**
+   * Ф6 — the day THIS contribution was handed over (`YYYY-MM-DD`), when the server recorded one.
+   *
+   * Never typed here: there is no date input on a payer row, and there should not be — an ordinary
+   * bill's payments all happen on the expense's own date. It exists so an EDIT can carry back what
+   * a BOOKING recorded. A booking's deposit and its remainder are paid on different days by
+   * possibly different people, and the composite edit is a full replace: without this field an
+   * untouched save of a part-paid booking would silently re-date every payment to the day the
+   * booking was made, erasing the only fact that makes «внёс Женя · 21.08 / внёс Толя · 25.08»
+   * legible.
+   */
+  paidOn?: string | null;
 }
 
 /** The full A→H survey draft. */

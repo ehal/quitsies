@@ -11,7 +11,7 @@ Mirrors ``test_expenses_idor.py`` / ``test_person_write_api.py`` (the same ``api
 
 READ
   * a MEMBER GETs ``?trip=<id>`` -> 200; each row's keys are EXACTLY
-    ``{id, name, supports_alcohol, status}`` (explicit serializer fields, never ``__all__`` —
+    ``{id, name, supports_alcohol, kind, status}`` (explicit serializer fields, never ``__all__`` —
     T-02-19) and the seeded names are present;
   * a NON-MEMBER / missing ``?trip=`` / foreign trip each get ``[]`` — DRF object perms do NOT
     cover lists (Pitfall 10), so the membership-scoped queryset is the real list-IDOR guard
@@ -88,7 +88,7 @@ def _post_expense(api_client, trip, category, *, alcohol=None, drank=False):
 # READ
 # =========================================================================== #
 def test_member_sees_categories_with_explicit_fields(api_client):
-    """A member GETs ``?trip=<id>`` -> 200; rows are EXACTLY ``{id,name,supports_alcohol,status}``.
+    """A member GETs ``?trip=<id>`` -> 200; rows are EXACTLY ``{id,name,supports_alcohol,kind,status}``.
 
     The positive control (catches a blanket-deny bug) + the field-contract assertion: the serializer
     exposes ONLY the four explicit fields (never ``__all__`` — T-02-19), matching the frontend
@@ -104,7 +104,9 @@ def test_member_sees_categories_with_explicit_fields(api_client):
     rows = resp.json()
     assert {row["name"] for row in rows} >= {"Food", "Store", "Excursion"}
     for row in rows:
-        assert set(row) == {"id", "name", "supports_alcohol", "status"}
+        # Ф6 added `kind` — the entry SHAPE (plain / booking / stay), the second per-category
+        # choice after `supports_alcohol`. Still an explicit field list, never `__all__`.
+        assert set(row) == {"id", "name", "supports_alcohol", "kind", "status"}
     food = next(r for r in rows if r["name"] == "Food")
     assert food["supports_alcohol"] is True
     assert food["status"] == "active"

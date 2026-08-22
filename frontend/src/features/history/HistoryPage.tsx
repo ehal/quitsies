@@ -41,6 +41,8 @@ import { operationsWord, participantsWord } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { tripHrefFor } from "../../lib/tripNav";
+import { useShoppingBadge } from "../shopping/useShoppingBadge";
 import { useSession } from "../../app/SessionProvider";
 import {
   AppShell,
@@ -54,7 +56,6 @@ import {
   Skeleton,
   Toast,
 } from "../../components";
-import type { NavItem } from "../../components";
 import type { CategoryT, ExpenseReadT, PersonT, SettlementT } from "../../api/dto";
 import { groupByDay, mergeLedger } from "./historyMerge";
 import { HistoryRow } from "./HistoryRow";
@@ -67,19 +68,6 @@ const SETTLEMENT_DELETED_TOAST = "Перевод удалён";
 // restore is an accountable enable that requires a non-blank reason server-side).
 const RESTORE_REASON = "Восстановлено из истории";
 
-/** Build the per-tripId nav href map for AppShell (history stays active here). */
-function tripHrefFor(tripId: number) {
-  return (item: NavItem): string => {
-    switch (item) {
-      case "trips":
-        return TRIPS_ROUTE;
-      case "add":
-        return `/trips/${tripId}/expenses/new`;
-      default:
-        return `/trips/${tripId}/${item}`;
-    }
-  };
-}
 
 /**
  * Extract the opaque `cursor` token from a DRF cursor-pagination `next` URL (the page hands back a
@@ -221,6 +209,9 @@ export function HistoryPage() {
 
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
+  // Ф5 — the «Покупки» nav cell carries the number of unbought rows, and it has to move while
+  // someone else is shopping, so it is a query rather than a prop threaded from anywhere.
+  const badges = useShoppingBadge(tripId);
 
   // EITHER the feed or the trip context failing is a failed screen: row totals need the trip's
   // currency, and a missing currency used to pin the page to its skeleton forever.
@@ -249,6 +240,7 @@ export function HistoryPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
+      badges={badges}
       settingsHref={`/trips/${tripId}/settings`}
     >
       {/* The settlements are a SEPARATE request merged into the same list. When it fails the

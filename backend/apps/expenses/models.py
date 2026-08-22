@@ -1,8 +1,10 @@
 """Ledger models — the persistence layer the Phase-3 service maps to the pure engine.
 
-Five trip-scoped, soft-deletable models (:class:`apps.common.models.SoftDeleteModel`
-supplies ``status`` + the ``objects``/``all_objects`` dual managers — disabling flips
-``status`` to ``disabled`` via the audit service ``disable()``; nothing is hard-deleted):
+Trip-scoped, soft-deletable models (:class:`apps.common.models.SoftDeleteModel` supplies
+``status`` + the ``objects``/``all_objects`` dual managers — disabling flips ``status`` to
+``disabled`` via the audit service ``disable()``; nothing is hard-deleted). The two exceptions
+are :class:`IdempotencyKey` and :class:`Booking`, and each says in its own docstring why it is a
+plain ``Model``:
 
 * :class:`Expense` — one bill: category, the user's ``date``, the ``total``, and the
   per-expense ``overlay_snapshot`` frozen at creation (CC-23 — a later live ``settled_by``
@@ -13,6 +15,10 @@ supplies ``status`` + the ``objects``/``all_objects`` dual managers — disablin
   are load-bearing — 03-RESEARCH Pattern 1).
 * :class:`Settlement` — a direct payer→payer transfer (SETTLE-01), folded into balances
   post-engine.
+* :class:`Booking` / :class:`ExpenseMessage` — Ф6. A booking is the FULL price of something held
+  with a deposit, kept deliberately OUTSIDE the ledger (the expense still records only what was
+  actually paid); a message is one line of the card's discussion thread, optionally pinned as a
+  dated reminder. See each class for why they are shaped that way.
 
 MONEY (CLAUDE.md THE CRITICAL SECTION): every money field is
 ``DecimalField(max_digits=12, decimal_places=2)`` (EUR major units) — NEVER ``FloatField``
@@ -87,6 +93,17 @@ class Payment(SoftDeleteModel):
         "trips.Person", on_delete=models.PROTECT, related_name="payments"
     )
     amount = models.DecimalField(max_digits=12, decimal_places=2)
+    # Ф6 — WHEN this particular contribution was handed over. Optional and null by default, so the
+    # migration is purely additive and every payment recorded before Ф6 stays valid.
+    #
+    # It exists because a booking is the first expense whose payments do NOT all happen on the
+    # expense's own ``date``: the €50 deposit goes down on the 21st and the €190 remainder on the
+    # 25th, and the card has to say «предоплату внёс Женя · 21.08» and then «остаток внёс Толя ·
+    # 25.08». Falling back to ``expense.date`` would date both to the day the booking was made and
+    # quietly erase the only fact that makes a part-paid booking legible. NULL means "no separate
+    # date recorded" — the reader falls back to the expense date, which is exactly right for an
+    # ordinary one-shot bill.
+    paid_on = models.DateField(null=True, blank=True)
     # Carry trip_id so the trip-scoped queryset / IsTripMember work uniformly across children.
     trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="payments")
 
@@ -267,3 +284,238 @@ class IdempotencyKey(models.Model):
 
     def __str__(self):
         return f"IdempotencyKey {self.key!r} -> expense #{self.expense_id}"
+
+
+class Booking(models.Model):
+    """The prepayment overlay on an expense (Ф6, Э1-Э4 / Ж1-Ж2) — a full price the ledger ignores.
+
+    THE ONE IDEA THIS MODEL EXISTS FOR: balances are about money that MOVED. A €240 catamaran held
+    with a €50 deposit is €50 of real spending and €190 of intention, so the ``Expense`` records
+    €50 — its ``total`` is the sum of its payments exactly as for every other bill, and
+    ``split_expense`` divides that and nothing else. The €240 lives HERE, beside the ledger rather
+    than inside it, and every screen reading derived from it (the remainder, the projected per-head
+    share, «осталось N дней») is a DISPLAY figure that never reaches a balance.
+
+    That is why this is a separate table and not four columns on ``Expense``: an expense with a
+    ``full_price`` column would be one careless ``sum(full_price)`` away from a reports screen that
+    contradicts the ledger, and the whole correctness claim rests on there being exactly one number
+    that means "what this bill cost the group".
+
+    A PLAIN ``Model``, NOT a :class:`~apps.common.models.SoftDeleteModel`, deliberately:
+
+    * it is a 1:1 satellite of the expense, so the expense's own soft-delete already governs its
+      visibility — a disabled booking expense contributes 0 to balances and its booking goes with
+      it. A second independent ``status`` would let the two disagree ("active booking on a deleted
+      expense"), which is a state nothing in the product can render;
+    * every mutation here is audited against the EXPENSE (``write_audit(target=expense)``), because
+      that is what actually changed as far as the ledger is concerned — «внести остаток» adds a
+      Payment and moves the total, «отменить» hides or keeps the expense. The append-only trail the
+      brief asks for («след в истории правок») is therefore the expense's own edit history, with
+      the booking fields carried in the before/after snapshot.
+
+    ``trip`` is DERIVED via ``expense.trip`` (the property below), not carried as a column — the
+    same choice :class:`ReceiptPhoto` makes for the same reason: one owner, no way for the two to
+    drift, and ``apps.audit.services._trip_of`` resolves it without a dedicated FK.
+
+    MONEY (CLAUDE.md THE CRITICAL SECTION): ``full_price`` and ``deposit_amount`` are
+    ``DecimalField(max_digits=12, decimal_places=2)`` (EUR major units) — never ``FloatField``.
+    Minor-unit conversion happens at the service seam via ``domain.money``, never here.
+    """
+
+    STATUS_BOOKED = "booked"
+    STATUS_PAID = "paid"
+    STATUS_CANCELLED = "cancelled"
+    BOOKING_STATUS_CHOICES = [
+        (STATUS_BOOKED, "Booked (partly paid)"),
+        (STATUS_PAID, "Paid in full"),
+        (STATUS_CANCELLED, "Cancelled"),
+    ]
+
+    #: How a cancelled booking's money ended up. «Вернули» reverses it (the expense is soft-deleted,
+    #: so every share drops to zero and the deposit returns to whoever fronted it); «сгорела» keeps
+    #: the expense standing, so the loss stays split across the people who were going — which is the
+    #: honest outcome, and the reason cancellation needs two buttons rather than one.
+    OUTCOME_REFUNDED = "refunded"
+    OUTCOME_BURNED = "burned"
+    OUTCOME_CHOICES = [
+        (OUTCOME_REFUNDED, "Refunded to the payer"),
+        (OUTCOME_BURNED, "Burned (loss stays split)"),
+    ]
+
+    expense = models.OneToOneField(Expense, on_delete=models.PROTECT, related_name="booking")
+    #: What the whole thing costs — NOT what has been paid. ``expense.total`` is the paid side.
+    full_price = models.DecimalField(max_digits=12, decimal_places=2)
+    #: «Оплатить остаток до» — optional; drives the balances reminder and «осталось N дней».
+    due_date = models.DateField(null=True, blank=True)
+    status = models.CharField(
+        max_length=9, choices=BOOKING_STATUS_CHOICES, default=STATUS_BOOKED
+    )
+    #: Set together with ``status="cancelled"``; blank otherwise (see the paired CHECK below).
+    cancel_outcome = models.CharField(
+        max_length=8, choices=OUTCOME_CHOICES, blank=True, default=""
+    )
+
+    # --- Stay fields (category kind "stay" only — Ж1/Ж2) --------------------------------------- #
+    #: Both set or both null: half a stay has no nights and no per-night figure to show.
+    check_in = models.DateField(null=True, blank=True)
+    check_out = models.DateField(null=True, blank=True)
+    address = models.CharField(max_length=255, blank=True, default="")
+    #: The listing the group booked from. A plain CharField, not URLField: the mockup's
+    #: «booking.com/villa-chania-old-town» has no scheme, and refusing to store what the user
+    #: pasted would be a validation failure over a decoration. The SERIALIZER is where a hostile
+    #: value is neutralised (a javascript:/data: scheme is rejected there — an address bar is not
+    #: the only thing an unchecked href can drive).
+    listing_url = models.CharField(max_length=500, blank=True, default="")
+
+    # --- Refundable deposit (stay only) --------------------------------------------------------- #
+    #: NOT part of the split and NOT part of ``expense.total``: it is money that sits with the
+    #: landlord and comes back. It "hangs" on the person who fronted it and is settled by a single
+    #: «вернули» tap, which is why it is three columns here rather than a Payment row — a Payment
+    #: would land in the ledger and be divided over the group, which is precisely wrong.
+    deposit_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    deposit_holder = models.ForeignKey(
+        "trips.Person",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="deposits_held",
+    )
+    deposit_returned_at = models.DateTimeField(null=True, blank=True)
+    deposit_returned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="deposits_returned",
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(full_price__gte=0), name="ck_booking_full_price_nonneg"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(deposit_amount__isnull=True)
+                | models.Q(deposit_amount__gte=0),
+                name="ck_booking_deposit_nonneg",
+            ),
+            # A cancelled booking must say HOW it was cancelled, and a live one must not claim an
+            # outcome. The two columns are one fact; a row carrying half of it makes «что стало с
+            # предоплатой?» unanswerable, and that question is the entire point of the Э4 sheet.
+            models.CheckConstraint(
+                condition=(
+                    (models.Q(status="cancelled") & ~models.Q(cancel_outcome=""))
+                    | (~models.Q(status="cancelled") & models.Q(cancel_outcome=""))
+                ),
+                name="ck_booking_cancel_outcome_pair",
+            ),
+            # Both stay dates or neither: one date alone yields no nights and no per-night price,
+            # so the «6 ночей · €120.00/ночь» line would have to render half-blank.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(check_in__isnull=True, check_out__isnull=True)
+                    | models.Q(check_in__isnull=False, check_out__isnull=False)
+                ),
+                name="ck_booking_stay_dates_pair",
+            ),
+            # Check-out strictly after check-in (the engine's STAY_DATES_INVALID, at the DB).
+            models.CheckConstraint(
+                condition=(
+                    models.Q(check_in__isnull=True)
+                    | models.Q(check_out__gt=models.F("check_in"))
+                ),
+                name="ck_booking_checkout_after_checkin",
+            ),
+            # A returned deposit must have been a deposit in the first place — a return timestamp
+            # with no amount is a reversal of nothing.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(deposit_returned_at__isnull=True)
+                    | models.Q(deposit_amount__isnull=False)
+                ),
+                name="ck_booking_return_needs_deposit",
+            ),
+        ]
+
+    @property
+    def trip(self):
+        """Derive the trip via the parent expense (NOT a column) — see :class:`ReceiptPhoto`."""
+        return self.expense.trip
+
+    def __str__(self):
+        return f"Booking #{self.pk} {self.status} {self.full_price} on expense #{self.expense_id}"
+
+
+class ExpenseMessage(SoftDeleteModel):
+    """One message in an expense's discussion thread, optionally pinned as a dated reminder (Ж2).
+
+    «Обсуждение» is the first thing in this product that is not money, and it earns its place on
+    the card for a specific reason: the facts a group needs about a booked villa — the check-out
+    time, where the keys go, that the deposit was handed over in cash — have nowhere else to live.
+    They are not an audit reason (that explains a correction), not a bill title, and not a note on
+    a split. Before this they lived in a chat app where nobody could find them next to the booking
+    they were about.
+
+    THE PIN is what turns a message into a reminder: ``pin_at`` is the moment it should start
+    surfacing as a banner on EVERYONE's balances screen («напомнит всем 26.08 в 9:00»). Exactly one
+    message per expense may be pinned at a time — enforced by the partial UniqueConstraint below,
+    not merely by the service clearing the previous pin, because two banners for one booking is a
+    state the balances screen has no layout for and a race between two members is exactly how you
+    would get there.
+
+    Soft-deletable like everything else in this ledger (DEL-01): a message someone regrets is
+    hidden with an actor and a reason, never erased. The partial unique index is scoped to ACTIVE
+    rows so a deleted pinned message frees the slot for a new pin.
+    """
+
+    expense = models.ForeignKey(Expense, on_delete=models.PROTECT, related_name="messages")
+    trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="expense_messages")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="expense_messages"
+    )
+    #: The message body. A CharField (not TextField) with a hard cap: the bubble is a phone-width
+    #: card element, and an unbounded field is an easy way to make one member's paste unreadable
+    #: for everyone else.
+    text = models.CharField(max_length=1000)
+    created_at = models.DateTimeField(auto_now_add=True)
+    #: When set, this message IS the expense's active pinned reminder (see the class docstring).
+    pin_at = models.DateTimeField(null=True, blank=True)
+    pinned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="pinned_expense_messages",
+    )
+
+    class Meta:
+        # Oldest first: a thread reads top-to-bottom, and the card renders it in that order.
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["expense"], name="idx_expmsg_expense"),
+            models.Index(fields=["trip"], name="idx_expmsg_trip"),
+        ]
+        constraints = [
+            # ONE active pin per expense (see the class docstring). PARTIAL — scoped to pinned +
+            # active rows — so unpinned messages are unconstrained and a soft-deleted pin frees the
+            # slot.
+            models.UniqueConstraint(
+                fields=["expense"],
+                condition=models.Q(pin_at__isnull=False, status="active"),
+                name="uq_expensemessage_one_active_pin",
+            ),
+            # ``pinned_by`` and ``pin_at`` are one fact in two columns, exactly like the invitation
+            # accepted-pair: a pin with no pinner cannot render «закрепил Женя».
+            models.CheckConstraint(
+                condition=(
+                    models.Q(pin_at__isnull=True, pinned_by__isnull=True)
+                    | models.Q(pin_at__isnull=False, pinned_by__isnull=False)
+                ),
+                name="ck_expensemessage_pin_pair",
+            ),
+        ]
+
+    def __str__(self):
+        return f"ExpenseMessage #{self.pk} on expense #{self.expense_id} by {self.author_id}"

@@ -17,8 +17,8 @@
 import { z } from "zod";
 
 import { api } from "./client";
-import { ExpenseDetail, ExpenseRead, Paginated } from "./dto";
-import type { ExpenseDetailT, ExpenseReadT } from "./dto";
+import { ExpenseDetail, ExpenseMessage, ExpenseMessageList, ExpenseRead, Paginated } from "./dto";
+import type { ExpenseDetailT, ExpenseMessageT, ExpenseReadT } from "./dto";
 
 /** The cursor page schema for the history feed (Paginated over ExpenseRead). */
 const ExpensePage = Paginated(ExpenseRead);
@@ -42,7 +42,32 @@ export interface AlcoholInput {
 export interface PaymentInput {
   payer: number;
   amount: string;
+  /**
+   * Ф6 — when this contribution was handed over. Optional; omitted for an ordinary bill, where the
+   * expense's own date already answers it. A booking's deposit and remainder land on different
+   * days, and an EDIT is a full replace, so the recorded dates have to travel back or they are
+   * flattened onto one.
+   */
+  paid_on?: string | null;
 }
+
+/**
+ * Ф6 — the booking block on the composite write body. `full_price` is what the thing COSTS;
+ * `total` (above) stays what has actually been paid, because that is the only number balances are
+ * allowed to divide. Sending `booking: null` on an EDIT removes the booking; omitting the key is
+ * the same thing (the composite edit is a full replace), so the form always sends it explicitly.
+ */
+export interface BookingInput {
+  full_price: string; // money = string
+  due_date?: string | null;
+  check_in?: string | null;
+  check_out?: string | null;
+  address?: string;
+  listing_url?: string;
+  deposit_amount?: string | null; // money = string
+  deposit_holder?: number | null;
+}
+
 
 /** The real composite-expense write body (ExpenseWriteSerializer). `trip` is in the body. */
 export interface ExpenseWriteBody {
@@ -55,6 +80,8 @@ export interface ExpenseWriteBody {
   participations: ParticipationInput[];
   alcohol: AlcoholInput[];
   payments: PaymentInput[];
+  /** Ф6 — the prepayment overlay, or null for an ordinary bill (see {@link BookingInput}). */
+  booking?: BookingInput | null;
 }
 
 /**
@@ -136,4 +163,88 @@ export async function deleteExpense(id: number, reason: string): Promise<void> {
 export async function restoreExpense(id: number, reason: string): Promise<ExpenseReadT> {
   const res = await api.post(`/expenses/${id}/restore/`, { reason });
   return ExpenseRead.parse(res.data);
+}
+
+// --------------------------------------------------------------------------- //
+// Ф6 — the booking lifecycle (Э2 / Э4 / Ж2) and the card's discussion thread.
+//
+// All three booking actions return the SAME enriched ExpenseDetail the create/edit path returns,
+// so the card re-renders from one authoritative payload instead of patching its own state — the
+// booking status, the recomputed split and the fresh balances all arrive together, and there is no
+// window where the screen shows a settled booking over stale shares.
+// --------------------------------------------------------------------------- //
+
+/**
+ * POST /api/expenses/:id/booking/settle/ — «Внести остаток».
+ *
+ * ANY trip member may call this, and `payer` is REQUIRED rather than defaulted: the person who put
+ * down the deposit is very often not the one who pays the rest, and guessing would move real money
+ * onto the wrong wallet. A partial amount is legal (the booking stays «забронировано» with a
+ * smaller remainder); paying past the full price is a 400 BOOKING_OVERPAID, and a booking that is
+ * already settled or cancelled is a 409 BOOKING_CLOSED.
+ */
+export async function settleBooking(
+  id: number,
+  body: { amount: string; payer: number; paid_on?: string },
+): Promise<ExpenseDetailT> {
+  const res = await api.post(`/expenses/${id}/booking/settle/`, body);
+  return ExpenseDetail.parse(res.data);
+}
+
+/**
+ * POST /api/expenses/:id/booking/cancel/ — «Отменить бронь», with the outcome that decides the money.
+ *
+ * `refunded` soft-deletes the expense (every share drops to zero and the deposit returns to whoever
+ * fronted it); `burned` leaves it standing, so the loss stays split across the people who were
+ * going. The reason is mandatory server-side — both outcomes are audited.
+ */
+export async function cancelBooking(
+  id: number,
+  body: { outcome: "refunded" | "burned"; reason: string },
+): Promise<ExpenseDetailT> {
+  const res = await api.post(`/expenses/${id}/booking/cancel/`, body);
+  return ExpenseDetail.parse(res.data);
+}
+
+/**
+ * POST /api/expenses/:id/booking/deposit-return/ — «вернули» on the refundable deposit.
+ *
+ * A fact, not a money movement: the deposit was never split into the balances, so marking it
+ * returned changes no number — it changes what the card says and stops the group wondering whether
+ * anyone chased it. A second tap is a 409 DEPOSIT_ALREADY_RETURNED.
+ */
+export async function returnDeposit(id: number): Promise<ExpenseDetailT> {
+  const res = await api.post(`/expenses/${id}/booking/deposit-return/`, {});
+  return ExpenseDetail.parse(res.data);
+}
+
+/** GET /api/expenses/:id/messages/ — the whole thread, oldest first. Not paginated (see the view). */
+export async function listMessages(id: number): Promise<ExpenseMessageT[]> {
+  const res = await api.get(`/expenses/${id}/messages/`);
+  return ExpenseMessageList.parse(res.data);
+}
+
+/** POST /api/expenses/:id/messages/ — «Написать…». The author and the trip are server-set. */
+export async function postMessage(id: number, text: string): Promise<ExpenseMessageT> {
+  const res = await api.post(`/expenses/${id}/messages/`, { text });
+  return ExpenseMessage.parse(res.data);
+}
+
+/**
+ * POST /api/expenses/:id/messages/pin/ — «Закрепить напоминанием», or unpin.
+ *
+ * ONE endpoint for both: `pinAt` as an ISO instant pins the message (replacing whatever was pinned
+ * before — an expense has exactly one active pin), `null` unpins it. Unpinning is idempotent, so
+ * two members tapping «Открепить» is not a conflict.
+ */
+export async function pinMessage(
+  id: number,
+  messageId: number,
+  pinAt: string | null,
+): Promise<ExpenseMessageT> {
+  const res = await api.post(`/expenses/${id}/messages/pin/`, {
+    message: messageId,
+    pin_at: pinAt,
+  });
+  return ExpenseMessage.parse(res.data);
 }

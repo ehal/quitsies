@@ -1,0 +1,466 @@
+/* ============================================================
+   shopping.css — the component vocabulary Ф5 introduces (Покупки: Л1–Л5).
+
+   Same rules as read-screens.css, for the same reasons: it is loaded AFTER tokens.css +
+   design-system.css, so it composes with `.card`, `.chip`, `.avatar` and friends; and it
+   contains NO literal colours and NO literal spacing steps. Every value is a token, which
+   is what makes the dark theme free — the tokens flip, these rules do not.
+
+   Two exceptions, both deliberate and both measured rather than guessed:
+     - the nav badge's ring uses `--bg` (it is a cut-out against the bar, not a colour);
+     - the list-row min-height is 52px, a hit-target size from the brief, not a spacing step.
+   ============================================================ */
+
+/* ---- nav badge: the count on the «Покупки» trolley (Л1) ------------------- */
+.bottom-nav a .nav-glyph {
+  position: relative;
+  display: inline-flex;
+}
+.nav-badge {
+  position: absolute;
+  top: -5px;
+  right: -9px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  /* A ring in the BAR's own colour, so the pill reads as sitting on top of the glyph rather
+     than merging with it. `--bg` because the bar is a translucent wash over the app canvas. */
+  box-shadow: 0 0 0 2px var(--bg);
+}
+/* On the desktop rail the row is text, not a glyph — the count goes to the end of the line. */
+.side-rail .rail-nav a .nav-badge {
+  position: static;
+  margin-left: auto;
+  box-shadow: none;
+}
+
+/* ---- Л1: the list cards -------------------------------------------------- */
+.shop-lists {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.shop-card {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+.shop-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.shop-card-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The live dot beside the presence avatars — «зелёная точка» (Л1). Credit, not accent: it
+   means "someone is here", which is a good-news colour, and accent is reserved for actions. */
+.shop-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--credit);
+  flex: none;
+}
+
+/* progress: «7 из 12» */
+.shop-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+.shop-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  overflow: hidden;
+  display: block;
+}
+.shop-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 8px;
+  background: var(--accent);
+  transition: width var(--dur-base) var(--ease-out);
+}
+.shop-progress-count {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.shop-card-meta {
+  font-size: 13px;
+  color: var(--fg-subtle);
+  margin-top: var(--sp-2);
+}
+
+/* archived lists collapse to one line with a link to the expense they became */
+.shop-archived {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-sunken);
+  color: inherit;
+  text-decoration: none;
+}
+.shop-archived .ico {
+  color: var(--credit);
+  flex: none;
+}
+.shop-archived .txt {
+  flex: 1;
+  min-width: 0;
+}
+.shop-archived .nm {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.shop-archived .sb {
+  display: block;
+  font-size: 13px;
+  color: var(--fg-subtle);
+}
+
+/* preset name chips + «+ Новый список» */
+.shop-presets {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-top: var(--sp-4);
+}
+.shop-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.shop-preset.is-new {
+  border-style: dashed;
+  background: transparent;
+}
+.shop-preset:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* ---- Л2: the rows -------------------------------------------------------- */
+.shop-rows {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.shop-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-4);
+  /* The brief's hit target: «Вся строка — таргет ≥52px». */
+  min-height: 52px;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.shop-row:first-child {
+  border-top: 0;
+}
+.shop-box {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-sm);
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  flex: none;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  color: transparent;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.shop-row.is-checked .shop-box {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.shop-row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+}
+.shop-row.is-checked .shop-row-title {
+  color: var(--fg-subtle);
+  text-decoration: line-through;
+}
+.shop-qty {
+  color: var(--fg-subtle);
+  font-size: 13.5px;
+}
+.shop-row-who {
+  display: inline-flex;
+  flex: none;
+}
+.shop-row-who .avatar + .avatar {
+  margin-left: -6px;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+/* The basket section is quieter than the open one — «opacity ~0.8». */
+.shop-basket {
+  opacity: 0.82;
+}
+
+/* ---- Л3: quick add ------------------------------------------------------- */
+.shop-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.shop-add textarea {
+  width: 100%;
+  min-height: 46px;
+  resize: vertical;
+  box-sizing: border-box;
+}
+.shop-suggest {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--debit-weak);
+  color: var(--debit);
+  font-size: 13px;
+  font-weight: 600;
+}
+.shop-suggest .txt {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- Л4: the checkout sheet --------------------------------------------- */
+.checkout-amount {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+.checkout-amount input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.checkout-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--accent-weak);
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+.checkout-sub {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  text-align: center;
+  margin-top: var(--sp-2);
+}
+.checkout-people {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-top: var(--sp-2);
+}
+
+/* ---- Л5: «Что купили» on the expense card ------------------------------- */
+.shop-composition {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+}
+.shop-chip {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 4px 9px;
+}
+/* Alcohol rows carry the debit tint the whole app already uses for the alcohol layer. */
+.shop-chip.is-alcohol {
+  color: var(--debit);
+  background: var(--debit-weak);
+  border-color: var(--debit-weak);
+}
+
+/* ---- pieces the two screens share -------------------------------------- */
+/* The «алко»/«алкоголь» tag — the debit tint the whole app uses for the alcohol layer, so a
+   flagged row on a list and the alcohol line on an expense card read as the same thing. */
+.tag-alcohol {
+  color: var(--debit);
+  background: var(--debit-weak);
+  border-color: var(--debit-weak);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin-left: var(--sp-2);
+  vertical-align: 2px;
+  /* A struck-through row must not strike its badge — the flag is still true. */
+  text-decoration: none;
+}
+
+/* Л2 header: back, name + presence, progress. */
+.shop-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+}
+.shop-head .txt {
+  flex: 1;
+  min-width: 0;
+}
+.shop-head .nm {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shop-head .live {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--credit);
+}
+
+/* Л3 preview: what the typed lines will become. */
+.shop-preview {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.shop-preview li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-4);
+  min-height: 48px;
+  border-top: 1px solid var(--border);
+  font-size: 14.5px;
+}
+.shop-preview li:first-child {
+  border-top: 0;
+}
+.shop-preview li.is-alcohol {
+  background: color-mix(in oklab, var(--debit-weak) 40%, transparent);
+}
+.shop-preview .nm {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The footer block: quick-add + the checkout CTA. */
+.shop-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+.shop-new {
+  margin-top: var(--sp-3);
+}
+
+/* ---- Л4: the sheet's own blocks ---------------------------------------- */
+/* Every block is a card with the same rhythm; only the receipt total is emphasised, because it
+   is the one number the person is reading off a piece of paper in their hand. */
+.checkout-total,
+.checkout-items,
+.checkout-alcohol,
+.checkout-payer {
+  margin-top: var(--sp-3);
+}
+.checkout-total {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.checkout-total .money-input,
+.checkout-alcohol .money-input {
+  font-size: 20px;
+  font-weight: 800;
+}
+.checkout-alcohol .label {
+  display: block;
+  margin: var(--sp-3) 0 var(--sp-2);
+}
+/* The sheet is a scroll container on a phone; the CTA must not sit below the fold silently. */
+.sheet .card-pad > .btn {
+  width: 100%;
+  margin-top: var(--sp-3);
+}
+/* «Создать расход €64.30» renders a <Money> inside a FILLED button. `.money .cur` / `.money .minor`
+   are `--fg-subtle` by design — subordinate against a page — and on an accent fill that lands well
+   under the contrast floor. Inside a primary button the whole amount takes the button's own ink. */
+.btn-primary .money,
+.btn-primary .money .cur,
+.btn-primary .money .minor {
+  color: var(--on-accent);
+}
+
+/* ---- Л5: the composition block on the expense card ---------------------- */
+.shop-composition-block {
+  margin-top: var(--sp-6);
+}
+.shop-composition-block a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

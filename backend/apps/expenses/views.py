@@ -30,6 +30,7 @@ The IDOR spine is copied VERBATIM from the Phase-2 trips viewset:
 
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers
 from rest_framework import status as http_status
@@ -51,12 +52,17 @@ from apps.trips.services import (
 )
 from domain.errors import DomainValidationError
 
-from .models import Expense, ReceiptPhoto, Settlement
+from .models import Expense, ExpenseMessage, ReceiptPhoto, Settlement
 from .pagination import LedgerCursorPagination
 from .serializers import (
+    BookingCancelSerializer,
+    BookingSettleSerializer,
     CategorySerializer,
+    ExpenseMessageSerializer,
+    ExpenseMessageWriteSerializer,
     ExpenseReadSerializer,
     ExpenseWriteSerializer,
+    MessagePinSerializer,
     ReceiptReadSerializer,
     ReceiptUploadSerializer,
     SettlementSerializer,
@@ -64,12 +70,17 @@ from .serializers import (
 )
 from .services import (
     ALREADY_DISABLED,
+    BOOKING_CLOSED,
+    DEPOSIT_ALREADY_RETURNED,
     assert_alcohol_flag_removable,
+    assert_category_kind_demotable,
     IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
     NOT_DISABLED,
     _serialize_expense_result,
     attach_receipt,
+    cancel_booking,
     compute_trip_balances,
+    compute_trip_reminders,
     compute_trip_reports,
     create_expense,
     create_settlement,
@@ -77,9 +88,14 @@ from .services import (
     disable_expense,
     disable_settlement,
     edit_expense,
+    pin_message,
+    post_message,
     restore_expense,
     restore_settlement,
+    return_deposit,
+    settle_booking,
     setup_trip,
+    unpin_message,
 )
 
 #: The guard codes the service raises that are CONFLICTS, not bad requests (the view maps them to
@@ -87,15 +103,24 @@ from .services import (
 #: and an Idempotency-Key reused for a different payload (G1). Every OTHER ``DomainValidationError``
 #: still falls through to the 400 handler.
 _CONFLICT_CODES = frozenset(
-    {ALREADY_DISABLED, NOT_DISABLED, IDEMPOTENCY_KEY_PAYLOAD_MISMATCH}
+    {
+        ALREADY_DISABLED,
+        NOT_DISABLED,
+        IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+        # Ф6: a booking already settled/cancelled, or a deposit already returned. Both are
+        # "somebody got there first" — the same reading as a re-delete, and the same 409, so two
+        # members tapping «Внести остаток» at once see a conflict rather than a validation error.
+        BOOKING_CLOSED,
+        DEPOSIT_ALREADY_RETURNED,
+    }
 )
 
 
 def _conflict_or_reraise(exc):
     """Map a soft-delete/restore guard code to a 409 Response; re-raise everything else.
 
-    ``ALREADY_DISABLED`` / ``NOT_DISABLED`` (CC-71) are conflicts, returned as a 409
-    ``{code, detail}`` body (mirroring the global handler's shape). Any OTHER
+    ``ALREADY_DISABLED`` / ``NOT_DISABLED`` (CC-71) and the Ф6 booking-state guards are conflicts,
+    returned as a 409 ``{code, detail}`` body (mirroring the global handler's shape). Any OTHER
     ``DomainValidationError`` (e.g. ``REASON_REQUIRED`` on a blank reason) is re-raised so the
     Plan-01 global handler maps it to 400 — the view never swallows a non-conflict error. Shared
     by ``ExpenseViewSet`` and ``SettlementViewSet`` (the lifecycle is identical).
@@ -177,7 +202,12 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         # (UX-11). Without this prefetch the history feed would issue one extra query PER ROW;
         # with it, one query for the whole page. The prefetch goes through Payment's default
         # (active-only) manager — exactly what the serializer reads.
-        return qs.prefetch_related("payments")
+        #
+        # ``booking`` (Ф6) is a reverse OneToOne, so it JOINs rather than prefetches — and it has to
+        # be here for the same reason: ``get_booking`` touches it on every row, and without the
+        # select_related that is one query per row plus a ``DoesNotExist`` round-trip for every
+        # ordinary bill in the feed.
+        return qs.select_related("booking").prefetch_related("payments")
 
     # NOTE (EXPENSES-API-3): no get_serializer_context override — create() builds the WRITE
     # serializer explicitly with context={"trip": trip}, and list/retrieve's ExpenseReadSerializer
@@ -311,6 +341,136 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         return Response(ExpenseReadSerializer(expense).data, status=http_status.HTTP_200_OK)
 
     # ----------------------------------------------------------------------- #
+    # Ф6 — the booking actions (Э2 «Внести остаток», Э4 «Отменить», Ж2 «Вернули залог»)
+    # and the card's discussion thread. THIN, like every action above: resolve the
+    # membership-scoped expense, validate the body, hand it to the service. All of the
+    # locking, arithmetic and audit lives there; a ``BOOKING_*`` conflict code becomes a
+    # 409 via ``_conflict_or_reraise`` and everything else falls through to the 400 handler.
+    #
+    # The expense is resolved through ``get_object()``, so these routes inherit the whole IDOR
+    # spine unchanged: a non-member 404s, and (because none of these actions is in
+    # ``_ALL_OBJECTS_ACTIONS``) a soft-deleted expense 404s too — you cannot settle or comment
+    # on a bill that has been removed from the ledger.
+    # ----------------------------------------------------------------------- #
+    @action(detail=True, methods=["post"], url_path="booking/settle")
+    def booking_settle(self, request, pk=None):
+        """Record one more payment against the booking; returns the recomputed expense detail.
+
+        ANY trip member may do this — the brief is explicit («внести остаток» доступен любому) —
+        and the payer is asked rather than assumed, so the money lands on the right wallet.
+        """
+        expense = self.get_object()
+        s = BookingSettleSerializer(data=request.data, context={"trip": expense.trip})
+        s.is_valid(raise_exception=True)
+        try:
+            result = settle_booking(
+                expense=expense,
+                actor=request.user,
+                amount=s.validated_data["amount"],
+                # `get_object_or_404`, not `.get()`: the serializer proved the id is one of the
+                # trip's ACTIVE people, but a removal between that check and this line would
+                # otherwise be an unhandled DoesNotExist -> 500 + stack trace (T-03-01).
+                payer=get_object_or_404(expense.trip.persons, id=s.validated_data["payer"]),
+                # No date given -> today. The payment DID happen, and dating it to the expense's
+                # own day would put the remainder on the day the booking was made.
+                paid_on=s.validated_data.get("paid_on") or timezone.localdate(),
+            )
+        except DomainValidationError as exc:
+            return _conflict_or_reraise(exc)
+        return Response(result, status=http_status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path="booking/cancel")
+    def booking_cancel(self, request, pk=None):
+        """Cancel the booking as refunded or burned (both audited, both with a required reason)."""
+        expense = self.get_object()
+        s = BookingCancelSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        try:
+            result = cancel_booking(
+                expense=expense,
+                actor=request.user,
+                outcome=s.validated_data["outcome"],
+                reason=s.validated_data["reason"],
+            )
+        except DomainValidationError as exc:
+            return _conflict_or_reraise(exc)
+        return Response(result, status=http_status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path="booking/deposit-return")
+    def booking_deposit_return(self, request, pk=None):
+        """Mark the refundable deposit as returned — a fact, not a money movement (see the service)."""
+        expense = self.get_object()
+        try:
+            result = return_deposit(expense=expense, actor=request.user)
+        except DomainValidationError as exc:
+            return _conflict_or_reraise(exc)
+        return Response(result, status=http_status.HTTP_200_OK)
+
+    @action(detail=True, methods=["get", "post"], url_path="messages")
+    def messages(self, request, pk=None):
+        """The expense's discussion thread: GET the whole thread, POST one message.
+
+        Not paginated, deliberately: a thread hangs off ONE expense and is read whole on the card,
+        so a cursor envelope would buy nothing and cost the client a second shape to parse. The
+        1000-character cap on a message plus the natural size of "notes about one booking" keep the
+        payload small; if a trip ever proves otherwise, adding pagination here is additive.
+        """
+        expense = self.get_object()
+        if request.method == "POST":
+            body = ExpenseMessageWriteSerializer(data=request.data)
+            body.is_valid(raise_exception=True)
+            message = post_message(
+                expense=expense, actor=request.user, text=body.validated_data["text"]
+            )
+            return Response(
+                ExpenseMessageSerializer(message, context=self._thread_context(expense)).data,
+                status=http_status.HTTP_201_CREATED,
+            )
+        thread = expense.messages.all()
+        return Response(
+            ExpenseMessageSerializer(
+                thread, many=True, context=self._thread_context(expense)
+            ).data
+        )
+
+    @action(detail=True, methods=["post"], url_path="messages/pin")
+    def messages_pin(self, request, pk=None):
+        """Pin a message as the expense's ONE dated reminder — or unpin it with ``pin_at: null``.
+
+        The message id is checked against THIS expense's own thread rather than looked up globally:
+        without that, a member of trip A could pin a message belonging to trip B by naming its id
+        (the expense is membership-scoped, the message id was not). ``expense.messages`` is the
+        active-only related manager, so a soft-deleted message 404s here as well.
+        """
+        expense = self.get_object()
+        body = MessagePinSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        message = get_object_or_404(expense.messages, pk=body.validated_data["message"])
+        pin_at = body.validated_data.get("pin_at")
+        if pin_at is None:
+            unpin_message(message=message, actor=request.user)
+        else:
+            pin_message(message=message, actor=request.user, pin_at=pin_at)
+        message.refresh_from_db()
+        return Response(
+            ExpenseMessageSerializer(message, context=self._thread_context(expense)).data
+        )
+
+    def _thread_context(self, expense):
+        """Build the user->Person map the message serializer renders bubbles from (ONE query).
+
+        The thread is written by users and displayed as participants; resolving that per message
+        would be a query per bubble. Built here, once, and handed to the serializer as context.
+        """
+        return {
+            "persons_by_user": {
+                person.user_id: person
+                for person in expense.trip.persons.all()
+                if person.user_id is not None
+            }
+        }
+
+    # ----------------------------------------------------------------------- #
     # Helpers.
     # ----------------------------------------------------------------------- #
     def _service_kwargs(self, trip, validated_data):
@@ -338,6 +498,10 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             "participations": data["participations"],
             "alcohol": data.get("alcohol", []),
             "payments": data["payments"],
+            # Ф6 — the prepayment overlay, or None. On an EDIT, None genuinely means "remove the
+            # booking" (the composite edit is a full replace), which is why the serializer marks the
+            # field ``allow_null`` rather than merely optional.
+            "booking": data.get("booking"),
         }
 
 
@@ -510,6 +674,33 @@ class BalancesView(APIView):
         return Response(compute_trip_balances(trip))
 
 
+class RemindersView(APIView):
+    """``GET /api/trips/{trip_id}/reminders/`` — what the balances screen must say besides balances.
+
+    Ф6 (Э3 / Ж2). Two lists, both recomputed on read like everything else in this API: bookings
+    still waiting for their remainder, and pinned messages whose day has come.
+
+    A SEPARATE endpoint rather than two more keys on ``/balances/`` — deliberately. That payload is
+    embedded verbatim in EVERY create/edit/settle response (``_serialize_expense_result``), so a
+    reminders list bolted onto it would be recomputed and shipped on every single write, and a
+    banner that is stale for one render costs nothing while a heavier write path costs every user
+    every time. It is also the honest separation: balances are the ledger's answer, reminders are
+    the app nudging you, and the balances screen degrades correctly when only the nudge fails.
+
+    The membership spine is copied VERBATIM from ``BalancesView``: ``IsTripMember.has_permission``
+    resolves the ``trip_id`` kwarg before ``get()`` runs, AND ``get()`` re-resolves the trip through
+    the caller's memberships — two independent layers, neither load-bearing alone (T-03-17).
+    """
+
+    permission_classes = [IsAuthenticated, IsTripMember]
+
+    def get(self, request, trip_id):
+        trip = get_object_or_404(
+            Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
+        )
+        return Response(compute_trip_reminders(trip))
+
+
 class ReportsView(APIView):
     """``GET /api/trips/{trip_id}/reports/`` — spend-by-category + spend-by-payer (RPT-01/02).
 
@@ -641,6 +832,7 @@ class CategoryViewSet(
             actor=self.request.user,
             name=serializer.validated_data["name"],
             supports_alcohol=serializer.validated_data.get("supports_alcohol", False),
+            kind=serializer.validated_data.get("kind", Category.KIND_PLAIN),
         )
 
     def perform_update(self, serializer):
@@ -652,17 +844,27 @@ class CategoryViewSet(
         recompute — so the flip would silently re-split closed bills, and a drank-only participant
         would make the whole balances endpoint raise ``FOOD_REQUIRES_EATER``. Turning it ON is
         always safe (an expense with no alcohol lines resolves a 0 alcohol component either way).
+
+        THE SECOND GUARD (Ф6): demoting ``kind`` out of booking/stay once bookings exist is refused
+        (``CATEGORY_KIND_LOCKED`` -> 400). Nothing stored changes, but the fields those bookings are
+        made of stop being offered by the form and drawn by the card. Promoting is always safe.
         """
         category = serializer.instance
         data = serializer.validated_data
         supports_alcohol = data.get("supports_alcohol")
         if supports_alcohol is False and category.supports_alcohol:
             assert_alcohol_flag_removable(category)
+        # Ф6's sibling guard: demoting a booking/stay category once bookings are filed under it
+        # would hide their price, dates and deposit behind a form that no longer offers the fields.
+        kind = data.get("kind")
+        if kind is not None:
+            assert_category_kind_demotable(category, kind)
         update_category(
             category=category,
             actor=self.request.user,
             name=data.get("name"),
             supports_alcohol=supports_alcohol,
+            kind=kind,
         )
         category.refresh_from_db()
         serializer.instance = category

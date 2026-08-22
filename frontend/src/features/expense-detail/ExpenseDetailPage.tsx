@@ -20,15 +20,17 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 
-import { getExpense, restoreExpense } from "../../api/expenses";
+import { getExpense, restoreExpense, returnDeposit } from "../../api/expenses";
 import { listCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
-import { formatDayCompact } from "../../lib/dates";
+import { formatDayCompact, formatDayNumeric } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
-import { participantsWord, peopleWord } from "../../lib/plural";
+import { participantsWord, peopleWord, pluralRu } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
+import { tripHrefFor } from "../../lib/tripNav";
+import { useShoppingBadge } from "../shopping/useShoppingBadge";
 import { useSession } from "../../app/SessionProvider";
 import {
   AppShell,
@@ -40,34 +42,28 @@ import {
   Skeleton,
   Toast,
 } from "../../components";
-import type { NavItem } from "../../components";
-import type { CategoryT, ExpenseDetailT, PersonT } from "../../api/dto";
+import type { BookingOutcomeT, CategoryT, ExpenseDetailT, PersonT } from "../../api/dto";
 import { SharesTable } from "./SharesTable";
 import type { SharesBreakdown } from "./SharesTable";
 import { ReceiptPanel } from "./ReceiptPanel";
+import { ShoppingComposition } from "./ShoppingComposition";
 import { DeleteExpenseSheet } from "./DeleteExpenseSheet";
+import { BookingPanel } from "./BookingPanel";
+import { CancelBookingSheet } from "./CancelBookingSheet";
+import { ExpenseThread } from "./ExpenseThread";
+import { SettleBookingSheet } from "./SettleBookingSheet";
+import { StayPanel } from "./StayPanel";
 import styles from "./ExpenseDetailPage.module.css";
 
 const TRIPS_ROUTE = "/trips";
 const DELETED_TOAST = "Расход скрыт";
 const RESTORED_TOAST = "Расход восстановлен";
+const SETTLED_TOAST = "Остаток внесён";
+const DEPOSIT_TOAST = "Залог отмечен возвращённым";
 // A descriptive, accountable reason for a one-click restore (ACCOUNTS-AUDIT-COMMON-2: restore is an
 // accountable enable that requires a non-blank reason server-side).
 const RESTORE_REASON = "Восстановлено из карточки расхода";
 
-/** Build the per-tripId nav href map for AppShell (history stays active — the detail lives under it). */
-function tripHrefFor(tripId: number) {
-  return (item: NavItem): string => {
-    switch (item) {
-      case "trips":
-        return TRIPS_ROUTE;
-      case "add":
-        return `/trips/${tripId}/expenses/new`;
-      default:
-        return `/trips/${tripId}/${item}`;
-    }
-  };
-}
 
 /** A calm Money kind for the header total — settled (grey) at €0.00, else the neutral base. */
 function headerTotalIsZero(total: string): boolean {
@@ -114,6 +110,8 @@ export function ExpenseDetailPage() {
   const validExpenseId = Number.isFinite(expenseId);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [settleOpen, setSettleOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const query = useQuery({
@@ -156,8 +154,33 @@ export function ExpenseDetailPage() {
     },
   });
 
+  // «Вернули залог» is a one-tap mark with no form behind it, so it lives here as a page-level
+  // mutation rather than in a sheet — a confirm dialog for a reversible bookkeeping note would be
+  // ceremony. It IS audited server-side, so the trail exists either way.
+  const depositReturn = useMutation({
+    mutationFn: () => returnDeposit(expenseId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
+      ]);
+      setToast(DEPOSIT_TOAST);
+    },
+    onError: (e) => {
+      const ui = toUiError(e);
+      setToast(
+        ui.kind === "conflict"
+          ? "Залог уже отмечен возвращённым."
+          : "Не удалось отметить залог. Попробуйте ещё раз.",
+      );
+    },
+  });
+
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
+  // Ф5 — the «Покупки» nav cell carries the number of unbought rows, and it has to move while
+  // someone else is shopping, so it is a query rather than a prop threaded from anywhere.
+  const badges = useShoppingBadge(tripId);
 
   // The success render needs the trip currency for <Money>; the expense query can resolve before
   // the trip query, leaving currency "" (Intl would throw). The shared ladder folds that in.
@@ -181,6 +204,7 @@ export function ExpenseDetailPage() {
       accountName="Аккаунт"
       accountEmail={user?.email}
       hrefFor={hrefFor}
+      badges={badges}
       settingsHref={`/trips/${tripId}/settings`}
     >
       {!validExpenseId ? (
@@ -214,6 +238,19 @@ export function ExpenseDetailPage() {
           onDeleted={() => setToast(DELETED_TOAST)}
           onRestore={() => restore.mutate()}
           restoring={restore.isPending}
+          settleOpen={settleOpen}
+          onOpenSettle={() => setSettleOpen(true)}
+          onCloseSettle={() => setSettleOpen(false)}
+          onSettled={() => setToast(SETTLED_TOAST)}
+          cancelOpen={cancelOpen}
+          onOpenCancel={() => setCancelOpen(true)}
+          onCloseCancel={() => setCancelOpen(false)}
+          onCancelled={(outcome) =>
+            setToast(outcome === "refunded" ? "Бронь отменена, деньги вернулись" : "Бронь отменена")
+          }
+          viewerPersonId={persons.find((p) => p.user === user?.id)?.id}
+          onReturnDeposit={() => depositReturn.mutate()}
+          returningDeposit={depositReturn.isPending}
         />
       ) : null}
 
@@ -243,6 +280,17 @@ function DetailBody({
   onDeleted,
   onRestore,
   restoring,
+  settleOpen,
+  onOpenSettle,
+  onCloseSettle,
+  onSettled,
+  cancelOpen,
+  onOpenCancel,
+  onCloseCancel,
+  onCancelled,
+  viewerPersonId,
+  onReturnDeposit,
+  returningDeposit,
 }: {
   result: ExpenseDetailT;
   persons: PersonT[];
@@ -257,8 +305,20 @@ function DetailBody({
   onDeleted: () => void;
   onRestore: () => void;
   restoring: boolean;
+  settleOpen: boolean;
+  onOpenSettle: () => void;
+  onCloseSettle: () => void;
+  onSettled: () => void;
+  cancelOpen: boolean;
+  onOpenCancel: () => void;
+  onCloseCancel: () => void;
+  onCancelled: (outcome: BookingOutcomeT) => void;
+  viewerPersonId?: number;
+  onReturnDeposit: () => void;
+  returningDeposit: boolean;
 }) {
   const { expense } = result;
+  const booking = result.booking ?? null;
   const isDisabled = expense.status === "disabled";
   const isZero = headerTotalIsZero(expense.total);
 
@@ -338,7 +398,10 @@ function DetailBody({
               <span className="head-meta">
                 {[
                   expense.title.trim() ? categoryName : null,
-                  formatDayCompact(expense.date),
+                  // Ф6 — a STAY is located by its dates, not by the day it was booked: «20.08 →
+                  // 26.08 · 6 ночей» is what tells you which nights this is. Every other expense
+                  // keeps saying when it happened.
+                  stayMeta(booking) ?? formatDayCompact(expense.date),
                   paidBy,
                 ]
                   .filter(Boolean)
@@ -358,6 +421,37 @@ function DetailBody({
           </div>
         </section>
 
+        {/* Ф6 — the booking block sits directly under the header, because it REFRAMES the number
+            the header just showed: «итого по счёту €50.00» is the deposit, and «€50.00 из €240.00»
+            is what that actually means. Any further down and the reader has already mis-read the
+            total. Its actions are withheld from a soft-deleted expense — restoring it comes first. */}
+        {booking ? (
+          <BookingPanel
+            booking={booking}
+            persons={persons}
+            payments={result.payments}
+            expenseDate={expense.date}
+            perHeadNow={result.breakdown.food_per_eater ?? null}
+            currency={currency}
+            minorUnits={minorUnits}
+            onSettle={isDisabled ? undefined : onOpenSettle}
+            onCancel={isDisabled ? undefined : onOpenCancel}
+          />
+        ) : null}
+
+        {/* Ф6 — the place: address, listing, deposit. Renders nothing unless the booking carries
+            at least one of them, so an excursion never shows an empty stay card. */}
+        {booking ? (
+          <StayPanel
+            booking={booking}
+            persons={persons}
+            currency={currency}
+            minorUnits={minorUnits}
+            onReturnDeposit={isDisabled ? undefined : onReturnDeposit}
+            returning={returningDeposit}
+          />
+        ) : null}
+
         {/* the show-the-math breakdown (full shape; graceful empty when the live row is bare) */}
         <SharesTable
           breakdown={breakdown}
@@ -366,6 +460,23 @@ function DetailBody({
           currency={currency}
           minorUnits={minorUnits}
         />
+
+        {/* Ф5 Л5 — «Что купили»: the rows that went through the till, when this bill came from a
+            shopping-list checkout. It sits between the split and the receipt because it answers
+            the same question a receipt photo does, and a bill that HAS a composition usually has
+            no photo. Absent (null) for every hand-entered expense, and the section is simply not
+            rendered — a header with nothing under it is the Ф0 finding. */}
+        {result.shopping ? (
+          <ShoppingComposition shopping={result.shopping} tripId={tripId} />
+        ) : null}
+
+        {/* Ф6 — «Обсуждение». Only for a booking: an ordinary taverna bill has nothing anyone
+            needs to coordinate about, and a chat box under every €23 market run would be noise on
+            every card in the trip. Placed after the split and before the receipt, matching the
+            reading order of the Ж2 mockup. */}
+        {booking ? (
+          <ExpenseThread expenseId={expenseId} tripId={tripId} persons={persons} />
+        ) : null}
 
         {/* The receipt sits ABOVE the actions: attaching a photo is something you do while the
             bill is fresh, and it used to live in a side column that on a phone rendered after
@@ -411,8 +522,55 @@ function DetailBody({
           onDeleted={onDeleted}
         />
       ) : null}
+
+      {/* Ф6 — the two booking sheets. Mounted only for an ACTIVE booking, for the same reason the
+          delete sheet is: there is no legal action to confirm on a row that is already hidden. */}
+      {booking && !isDisabled ? (
+        <>
+          <SettleBookingSheet
+            open={settleOpen}
+            expenseId={expenseId}
+            tripId={tripId}
+            booking={booking}
+            persons={persons}
+            viewerPersonId={viewerPersonId}
+            onClose={onCloseSettle}
+            onSettled={onSettled}
+          />
+          <CancelBookingSheet
+            open={cancelOpen}
+            expenseId={expenseId}
+            tripId={tripId}
+            title={expense.title.trim() || categoryName}
+            paid={booking.paid}
+            currency={currency}
+            minorUnits={minorUnits}
+            onClose={onCloseCancel}
+            onCancelled={onCancelled}
+          />
+        </>
+      ) : null}
     </div>
   );
+}
+
+/**
+ * «20.08 → 26.08 · 6 ночей» — the stay's own dates, or null for anything that is not one.
+ *
+ * The nights count is the SERVER's (`booking.nights`); this only formats. Both dates are plain
+ * calendar days, and a range wants the bare numeric form — see `formatDayNumeric`.
+ */
+function stayMeta(booking: ExpenseDetailT["booking"]): string | null {
+  if (!booking?.check_in || !booking.check_out) return null;
+  const span = `${formatDayNumeric(booking.check_in)} → ${formatDayNumeric(booking.check_out)}`;
+  return booking.nights === null
+    ? span
+    : `${span} · ${booking.nights} ${nightsWord(booking.nights)}`;
+}
+
+/** «6 ночей» / «1 ночь» / «2 ночи». */
+function nightsWord(n: number): string {
+  return pluralRu(n, "ночь", "ночи", "ночей");
 }
 
 /**

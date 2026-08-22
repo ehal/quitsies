@@ -360,13 +360,17 @@ def _assert_category_name_free(*, trip, name, exclude_pk=None):
 
 
 @transaction.atomic
-def create_category(*, trip, actor, name, supports_alcohol=False):
+def create_category(*, trip, actor, name, supports_alcohol=False, kind=Category.KIND_PLAIN):
     """Create one trip-scoped category + its append-only ``create`` audit row.
 
-    The caller (the viewset) is responsible for having membership-checked ``trip``.
+    The caller (the viewset) is responsible for having membership-checked ``trip``. ``kind`` (Ф6)
+    is the entry SHAPE — plain bill / booking / stay — and defaults to plain, so a category created
+    by a pre-Ф6 client behaves exactly as it always did.
     """
     _assert_category_name_free(trip=trip, name=name)
-    category = Category.objects.create(trip=trip, name=name, supports_alcohol=supports_alcohol)
+    category = Category.objects.create(
+        trip=trip, name=name, supports_alcohol=supports_alcohol, kind=kind
+    )
     write_audit(
         trip=trip,
         actor=actor,
@@ -380,11 +384,11 @@ def create_category(*, trip, actor, name, supports_alcohol=False):
 
 
 @transaction.atomic
-def update_category(*, category, actor, name=None, supports_alcohol=None):
-    """Rename a category and/or flip its alcohol gate, audited as an ``edit``.
+def update_category(*, category, actor, name=None, supports_alcohol=None, kind=None):
+    """Rename a category, flip its alcohol gate and/or change its entry shape, audited as an ``edit``.
 
-    Both arguments are optional so a PATCH of one field leaves the other alone. Nothing is written
-    when neither actually changes — an audit row that records no change is noise in the one log
+    Every argument is optional so a PATCH of one field leaves the others alone. Nothing is written
+    when none actually changes — an audit row that records no change is noise in the one log
     that has to stay readable.
 
     Flipping ``supports_alcohol`` OFF does NOT rewrite history: each expense froze its own
@@ -403,6 +407,11 @@ def update_category(*, category, actor, name=None, supports_alcohol=None):
     if supports_alcohol is not None and supports_alcohol != category.supports_alcohol:
         category.supports_alcohol = supports_alcohol
         changed.append("supports_alcohol")
+    # Ф6 — the entry shape. Like the alcohol flag it is a pure writer here; the "can this category
+    # still be demoted?" guard lives once, at the viewset (``assert_category_kind_demotable``).
+    if kind is not None and kind != category.kind:
+        category.kind = kind
+        changed.append("kind")
 
     if not changed:
         return category
