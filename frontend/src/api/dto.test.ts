@@ -408,3 +408,134 @@ describe("dto — the dish array survives the parse boundary under the SERVER's 
     expect("personal_line_items" in parsed).toBe(false);
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Ф6 × the wire — the booking block survives the parse boundary under the SERVER's keys.
+//
+// The sibling of the Ф2 test above, and it exists for the same reason that one does: a key
+// spelled one way by the server and another way by the schema costs a whole shipped feature while
+// nothing anywhere goes red. `booking` is `.nullable().optional()`, so a drift on the OUTER key
+// degrades to exactly "an ordinary bill" — no panel, no «остаток €190.00», no error. A drift on an
+// INNER key is quieter still: zod strips it and the card prints a blank where a date was.
+//
+// Every name asserted here is read off backend/apps/expenses/services.py::_serialize_booking, not
+// off dto.ts — a test written from the schema can only prove the schema agrees with itself.
+// --------------------------------------------------------------------------- //
+describe("dto — the booking block survives the parse boundary under the SERVER's keys (Ф6)", () => {
+  it("keeps `booking` and every reading the panel prints (the catamaran: €50 down of €240)", () => {
+    const parsed = ExpenseDetail.parse(greek.catamaranBookingDetail);
+    expect(parsed.booking).toEqual(greek.catamaranBookingDetail.booking);
+    // Named one at a time as well as deep-equalled: a deep-equal against the fixture passes just
+    // as happily when BOTH sides are misspelled, and these eleven names ARE the contract.
+    const b = parsed.booking!;
+    expect(b.status).toBe("booked");
+    expect(b.cancel_outcome).toBeNull();
+    expect(b.full_price).toBe("240.00");
+    expect(b.paid).toBe("50.00");
+    expect(b.remaining).toBe("190.00");
+    expect(b.due_date).toBe("2026-05-07");
+    expect(b.days_left).toBe(4);
+    expect(b.projected_per_head).toBe("40.00");
+    expect(b.address).toBe("");
+    expect(b.listing_url).toBe("");
+    expect(b.deposit).toBeNull();
+  });
+
+  it("keeps the stay-only fields and the deposit sub-object (Ж1/Ж2 — the villa)", () => {
+    const parsed = ExpenseDetail.parse(greek.villaStayDetail);
+    const b = parsed.booking!;
+    expect(b.check_in).toBe("2026-08-20");
+    expect(b.check_out).toBe("2026-08-26");
+    expect(b.nights).toBe(6);
+    expect(b.per_night).toBe("120.00");
+    expect(b.address).toBe("Chania, Theotokopoulou 43");
+    expect(b.listing_url).toBe("booking.com/villa-chania-old-town");
+    // The refundable deposit is NOT in the split — it survives as its own three-key object, and
+    // `returned_at` is the whole of what «вернули» changes.
+    expect(b.deposit).toEqual({
+      amount: "200.00",
+      holder: greek.PERSON_IDS.tolya,
+      returned_at: null,
+    });
+  });
+
+  it("drops a block sent under a different key instead of silently half-working", () => {
+    const legacy = { ...greek.catamaranBookingDetail } as Record<string, unknown>;
+    delete legacy.booking;
+    legacy.prepayment = greek.catamaranBookingDetail.booking;
+    const parsed = ExpenseDetail.parse(legacy);
+    expect(parsed.booking).toBeUndefined();
+    expect("prepayment" in parsed).toBe(false);
+  });
+
+  it("money inside the booking is a STRING — a JSON number fails parse", () => {
+    const numberMoney = {
+      ...greek.catamaranBookingDetail,
+      booking: { ...greek.catamaranBookingDetail.booking!, remaining: 190 },
+    };
+    expect(() => ExpenseDetail.parse(numberMoney)).toThrow();
+  });
+
+  it("a history row keeps its BookingSummary, so «(отменено)» and the full price can be read", () => {
+    // The row's own `total` is only what has been PAID; without this summary the history line
+    // would quote €50.00 for a €240.00 catamaran and call a cancelled booking active.
+    const row = {
+      ...greek.expenseRows[0],
+      booking: { status: "cancelled", cancel_outcome: "burned", full_price: "240.00" },
+    };
+    expect(ExpenseRead.parse(row).booking).toEqual({
+      status: "cancelled",
+      cancel_outcome: "burned",
+      full_price: "240.00",
+    });
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// Ф5 × the wire — «Что купили» survives the parse boundary under the SERVER's keys.
+//
+// The third instance of the same guard, and the one with the least cover of its own: no fixture
+// carries a `shopping` block, `ShoppingComposition` is rendered straight off `result.shopping`,
+// and the field is `.nullish()`. So a drift on any of these six names yields a card with no
+// «Что купили» section, no console error and no failing test — the exact failure the Ф2 block
+// above was written after. Names read off services.py::_serialize_shopping_composition.
+// --------------------------------------------------------------------------- //
+describe("dto — the shopping composition survives the parse boundary under the SERVER's keys (Ф5)", () => {
+  // The archived «Рынок» list as the server emits it for the €23.80 market bill. Spread onto the
+  // taverna detail because a parse boundary is about the KEYS: no expense-detail fixture carries a
+  // composition, and inventing a second bill's server-computed breakdown just to hang six names
+  // off it would be a fixture nobody could trust.
+  const composition = {
+    list: greek.SHOPPING_LIST_IDS.market,
+    list_name: "Рынок",
+    state: "archived",
+    items: [
+      { id: 7201, title: "Помидоры", qty_text: "1 кг", is_alcohol: false },
+      { id: 7202, title: "Рецина", qty_text: "×2", is_alcohol: true },
+    ],
+  };
+  const serverShape = { ...greek.tavernaDetail, shopping: composition };
+
+  it("keeps `shopping` with its rows — list, list_name, state and the alcohol flag", () => {
+    const parsed = ExpenseDetail.parse(serverShape);
+    expect(parsed.shopping).toEqual(composition);
+    // The two the chips are actually drawn from: the amber tint and the quantity suffix.
+    expect(parsed.shopping?.items[1].is_alcohol).toBe(true);
+    expect(parsed.shopping?.items[0].qty_text).toBe("1 кг");
+  });
+
+  it("drops a block sent under a different key instead of silently half-working", () => {
+    const legacy = { ...greek.tavernaDetail, shopping_list: composition } as Record<
+      string,
+      unknown
+    >;
+    const parsed = ExpenseDetail.parse(legacy);
+    expect(parsed.shopping).toBeUndefined();
+    expect("shopping_list" in parsed).toBe(false);
+  });
+
+  it("is null for a bill entered by hand, and absent from a pre-Ф5 server", () => {
+    expect(ExpenseDetail.parse({ ...greek.tavernaDetail, shopping: null }).shopping).toBeNull();
+    expect(ExpenseDetail.parse(greek.tavernaDetail).shopping).toBeUndefined();
+  });
+});

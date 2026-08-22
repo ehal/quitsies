@@ -83,3 +83,14 @@ PERSONAL_ITEM_UNKNOWN_PERSON = "PERSONAL_ITEM_UNKNOWN_PERSON"
 #: dish-accurate code instead of blaming the alcohol lines. Equality (food == 0) is allowed —
 #: a bill that is nothing but dishes and drinks is legitimate. CC-76 / Ф2.
 PERSONAL_EXCEEDS_TOTAL = "PERSONAL_EXCEEDS_TOTAL"
+
+#: a stay's check-out is not strictly after its check-in (zero or negative nights). A stay whose
+#: dates do not bracket at least one night has no «N ночей · €X/ночь» reading at all, and the
+#: per-night division would be by zero or by a negative. Ф6 (Ж1).
+STAY_DATES_INVALID = "STAY_DATES_INVALID"
+
+#: a booking's recorded payments exceed its full price. Shares are always taken from what was
+#: ACTUALLY paid, so an over-payment would split more money than the booking is worth and leave a
+#: negative remainder standing in for «остаток». Rejected rather than clamped: the client either
+#: mistyped the amount or is settling a booking that is already paid. Ф6 (Э2).
+BOOKING_OVERPAID = "BOOKING_OVERPAID"

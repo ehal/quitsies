@@ -219,6 +219,15 @@ export interface AmountCardProps {
   onChange: (value: string) => void;
   /** ISO-4217 code; only its SIGN is rendered (see `currencySymbol`). */
   currency: string;
+  /**
+   * What this number IS — the visible caption AND the field's accessible name, always the same
+   * string so nothing can drift between them.
+   *
+   * «Сумма по чеку» by default. Ф6 passes «Цена брони» while a prepayment is on, because the field
+   * then stops meaning "what this bill cost" and starts meaning "what this thing costs" — and the
+   * label is the only thing on screen that says so.
+   */
+  label?: string;
   /** Server/schema rejection on the total — paints the field, never blocks typing. */
   invalid?: boolean;
   /** The amount is the form's first field and opens focused (Ш1) — F6 owns the focus call. */
@@ -244,6 +253,7 @@ export function AmountCard({
   value,
   onChange,
   currency,
+  label = "Сумма по чеку",
   invalid,
   inputRef,
   autoFocus,
@@ -259,7 +269,7 @@ export function AmountCard({
   return (
     <div className={cx(styles.amountCard, invalid && styles.amountCardInvalid)}>
       <div className={styles.amountHead}>
-        <span className={styles.amountLabel}>Сумма по чеку</span>
+        <span className={styles.amountLabel}>{label}</span>
         <span className={styles.amountCurrency}>{currencySymbol(currency)}</span>
       </div>
       {/*
@@ -277,7 +287,7 @@ export function AmountCard({
         autoFocus={autoFocus}
         value={value}
         placeholder="0.00"
-        aria-label="Сумма по чеку"
+        aria-label={label}
         aria-invalid={invalid || undefined}
         onChange={(e) => onChange(e.target.value)}
       />

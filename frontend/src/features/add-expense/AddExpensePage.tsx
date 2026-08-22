@@ -17,6 +17,14 @@
 // Ш3 draws no dish section only because that bill has none — «Отдельные блюда» appears exactly when
 // somebody's «ел» is cleared (`showPersonalItems`), and it sits ABOVE «Алкоголь» when it does.
 //
+// Ф6 ADDS ONE SIBLING TO THAT ORDER AND REPLACES NOTHING IN IT: «Бронь и предоплата» / «Жильё и
+// предоплата», rendered only for a category whose `kind` takes a booking, sits between «Алкоголь»
+// and «Платил» — the one gap the order leaves. It is placed there rather than higher because
+// «Кто внёс» inside it IS «Кто платил» for a prepaid booking (which is why the payer section is
+// then ABSENT), and two controls answering the same question must be adjacent. For every seeded
+// booking category `supports_alcohol` is false, so «Ели» / «Отдельные блюда» / «Алкоголь» are not
+// on screen at all and it lands directly after «Участвуют», exactly where Ф6 drew it.
+//
 // ARCHITECTURE — one state owner, four pure modules, twelve dumb sections:
 //   · `expenseFormReducer` owns the whole draft (total included — v1 split the total between RHF
 //     and the reducer and the live tally read the wrong one for a release; there is no second
@@ -74,6 +82,7 @@ import { createExpense, editExpense, getExpense, listExpenses } from "../../api/
 import { listCategories, selectableCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import type { CategoryT } from "../../api/dto";
+import { supportsBooking, supportsStay } from "../../api/dto";
 import { domainCodeToStep, toUiError } from "../../lib/errors";
 import type { SurveyStep } from "../../lib/errors";
 import { newIdempotencyKey } from "../../lib/idempotency";
@@ -129,6 +138,15 @@ import type {
 import { counterStateFor, shouldOfferLevelUp } from "./payerBalance";
 import { computeTally, toMinorUnits } from "./tally";
 import { toPayload } from "./toPayload";
+import type { BookingOverlay } from "./toPayload";
+import {
+  BookingSection,
+  bookingCtaSubtext,
+  bookingDraftIsMeaningful,
+  emptyBookingDraft,
+} from "./BookingSection";
+import type { BookingDraft } from "./BookingSection";
+import { computeBookingHints } from "./bookingHints";
 import { addExpenseSchema, isPositiveMoney, isValidMoney } from "./addExpenseSchema";
 import styles from "./AddExpensePage.module.css";
 
@@ -162,6 +180,8 @@ const ANCHOR_SECTIONS: readonly AnchorSection[] = [
   "eaters",
   "dishes",
   "alcohol",
+  // Ф6 — «правка из карточки» on a booking lands here (the price, the dates, the deposit).
+  "booking",
   "payers",
 ];
 
@@ -669,7 +689,7 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
             ? l.qty.replace(/\.0+$/, "")
             : l.qty.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, ""),
       })),
-      // THE READ HALF OF THE DISH CONTRACT IS NOT IN dto.ts YET. `personal_items` is emitted by the
+      // THE READ HALF OF THE DISH CONTRACT IS LIVE (it was not, until the Ф3 merge). `personal_items` is emitted by the
       // server on every expense (docs/NEXT-STEPS.md §4.1) but `ExpenseDetail` does not declare it,
       // and zod STRIPS what it was not told about — so this reads `[]` today and starts hydrating
       // the moment phase 3's schema lands, with no change here. Typed locally rather than asserted
@@ -681,8 +701,44 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
             title: i.title ?? "",
             amount: i.amount,
           })) ?? [],
-      payers: detail.payments.map((pay) => ({ memberId: pay.payer, amount: pay.amount })),
+      // Ф6 — CARRY THE RECORDED DAY BACK. The composite edit is a FULL REPLACE, so a payment
+      // that arrives here without its date is re-dated to the expense's own day on save. For an
+      // ordinary bill that is a no-op (they all happened that day); for a part-paid booking it
+      // erases «внёс Женя · 21.08 / внёс Толя · 25.08» — an untouched save silently rewriting a
+      // money fact. `paidOn` rides through the reducer and back out via `payerAmounts`.
+      payers: detail.payments.map((pay) => ({
+        memberId: pay.payer,
+        amount: pay.amount,
+        paidOn: pay.paid_on ?? null,
+      })),
     });
+
+    // Ф6 — hydrate the booking half. THE SUM FIELD SHOWS THE PRICE (that is what the field means
+    // once a booking exists) and the recorded total is held aside so the edit can send it back
+    // unchanged, without the client ever adding the payments up itself. `on` is true exactly while
+    // the booking is not yet paid in full — which is exactly when the price and the recorded total
+    // differ, and therefore when the field has to read «Цена брони».
+    const recordedBooking = detail.booking;
+    if (recordedBooking) {
+      setRecordedTotal(detail.expense.total);
+      setBooking({
+        on: recordedBooking.status === "booked",
+        paidNow: "",
+        payer: 0,
+        dueDate: recordedBooking.due_date ?? "",
+        checkIn: recordedBooking.check_in ?? "",
+        checkOut: recordedBooking.check_out ?? "",
+        address: recordedBooking.address,
+        listingUrl: recordedBooking.listing_url,
+        depositOn: recordedBooking.deposit !== null,
+        depositAmount: recordedBooking.deposit?.amount ?? "",
+        depositHolder: recordedBooking.deposit?.holder ?? 0,
+      });
+      // The hydrate above seeded the field with the RECORDED total; a booking's field is the
+      // PRICE. One dispatch, right after, rather than a branch inside `hydrate`: the reducer has
+      // no idea what a booking is, and this keeps it that way.
+      dispatch({ type: "setTotal", total: recordedBooking.full_price });
+    }
     setHydrated(true);
   }, [
     isEdit,
@@ -723,6 +779,26 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
   // A STABLE Idempotency-Key per submit ATTEMPT. Minted once on first submit, reused across retries
   // (network blip / 5xx) so the server replays (200) instead of duplicating; cleared after success.
   const idempotencyKeyRef = useRef<string | null>(null);
+
+  /**
+   * Ф6 — THE BOOKING HALF OF THE DRAFT, held OUTSIDE the form reducer deliberately.
+   *
+   * It is one self-contained block with its own fields and its own validation, and the reducer's
+   * job is the v2 section machine (bounds, reconciles, the elastic payer). The one thing that DID
+   * have to go into the reducer is `PayerRow.paidOn`, because that rides on the payer rows the
+   * reducer owns — see its docblock for what an untouched save costs without it.
+   */
+  const [booking, setBooking] = useState<BookingDraft>(emptyBookingDraft);
+  const [bookingErrors, setBookingErrors] = useState<Partial<Record<keyof BookingDraft, string>>>(
+    {},
+  );
+  /**
+   * EDIT of a booking: the total the SERVER recorded (== the sum of its payments so far). Held
+   * verbatim so the edit sends it back untouched — re-deriving it from the payment rows would be
+   * the client adding money up, which this project does not do.
+   */
+  const [recordedTotal, setRecordedTotal] = useState<string | null>(null);
+  const patchBooking = (patch: Partial<BookingDraft>) => setBooking((b) => ({ ...b, ...patch }));
 
   const [stepError, setStepError] = useState<{ step: SurveyStep; message: string } | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -816,6 +892,43 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
   const perDrinker = perDrinkerMinor === null ? null : fmt(perDrinkerMinor);
   const sharedFoodMinorValue = sharedFoodMinorOf(state);
 
+  // -- Ф6: the booking echo --------------------------------------------------
+  // WHICH ENTRY SHAPE THIS CATEGORY USES IS DATA (`Category.kind`), never a name match.
+  const isBookingCategory = selectedCategory ? supportsBooking(selectedCategory) : false;
+  const isStayCategory = selectedCategory ? supportsStay(selectedCategory) : false;
+  /**
+   * A booking row is written when the prepayment is on OR the stay fields carry anything — a villa
+   * with dates and an address is a booking even when it was paid in full up front.
+   *
+   * `recordedTotal !== null` means this expense ALREADY has a booking, and then it stays one
+   * regardless: a fully-paid booking hydrates with the disclosure closed, so without this clause an
+   * edit that only fixed the title would silently delete its price, its dates and its deposit.
+   * Turning a booking back into a plain expense is an API-level operation, not a side effect of a
+   * closed accordion.
+   */
+  const bookingActive =
+    isBookingCategory && (recordedTotal !== null || bookingDraftIsMeaningful(booking));
+  // Nights, €/night, what is left, and the two per-head orientation figures. The form's sum field
+  // is the PRICE while a prepayment is on, which is why it feeds `fullPrice`. The same sanctioned
+  // client-arithmetic exception the tally documents: the expense does not exist yet, so there is
+  // nothing to ask the server for, and every figure is recomputed server-side on submit.
+  const bookingHints = computeBookingHints({
+    fullPrice: state.total,
+    // EDIT locks the payments, so the echo reads the recorded total rather than an input.
+    paidNow: recordedTotal ?? booking.paidNow,
+    members: included.length,
+    minorUnits: state.minorUnits,
+    checkIn: booking.checkIn,
+    checkOut: booking.checkOut,
+  });
+  // «Цена брони» exactly while the deposit is smaller than the price — the brief's own rule. A
+  // booking paid in full is just a bill, and its field says so.
+  const sumIsBookingPrice = booking.on && !bookingHints.settled;
+  // «Платил» is the form's way of splitting a total across wallets. With a prepayment on there
+  // is exactly ONE payment — the deposit — and «Кто внёс» inside the booking block IS that
+  // question, so asking it twice would be two controls fighting over the same fact.
+  const payerStepHidden = booking.on;
+
   /**
    * Is «по €27.00 на пившего» ACTUALLY on screen? The figure exists whenever there is alcohol and
    * somebody drank, but it is drawn only inside the EXPANDED one-number alcohol card — the
@@ -875,8 +988,12 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
    *
    * The wording is the artboard's, per figure — the disclaimer names the estimate it is about.
    */
-  const estimateOnScreen: string | null =
-    perParticipant !== null
+  const estimateOnScreen: string | null = sumIsBookingPrice
+    ? // Ф6 — with a prepayment on, «по €31.07» is NOT what the CTA shows: `bookingCtaSubtext`
+      // replaces it with «сейчас по €36.00 · после полной оплаты по €120.00». The disclaimer
+      // quotes what the user can SEE, so it has to follow the same branch.
+      `сейчас по ${fmt(bookingHints.perHeadNowMinor)}`
+    : perParticipant !== null
       ? `по ${perParticipant}`
       : showsPerDrinker
         ? `по ${perDrinker} на пившего`
@@ -1066,11 +1183,92 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
     },
   });
 
+  // ── Ф6: the booking half of validation and of the payload ─────────────────
+
+  /**
+   * Validate the booking block, returning per-field errors (an empty object means valid).
+   *
+   * All of it is FIELD-DOMAIN validation — is this a number, is a person chosen, is the check-out
+   * after the check-in. The arithmetic question («does the deposit exceed the price?») is shown
+   * only as a live HINT and is decided authoritatively by the server (BOOKING_OVERPAID), because
+   * the client is not the arbiter of money.
+   */
+  function validateBooking(): Partial<Record<keyof BookingDraft, string>> {
+    const errs: Partial<Record<keyof BookingDraft, string>> = {};
+    if (!bookingActive) return errs;
+
+    if (booking.on && recordedTotal === null) {
+      // CREATE only — in edit mode the recorded payments are not re-typed (see BookingSection's
+      // `paidLocked`: they are lifecycle facts, and «Внести остаток» is what writes one).
+      if (!isValidMoney(booking.paidNow, state.minorUnits)) {
+        errs.paidNow = "Внесённое — число без минуса и без лишних знаков после запятой.";
+      } else if (bookingHints.paidMinor <= 0) {
+        errs.paidNow = "Без предоплаты это обычный расход — выключите «Предоплату».";
+      } else if (bookingHints.overpaid) {
+        errs.paidNow = "Внесено больше цены брони.";
+      }
+      if (booking.payer === 0) errs.payer = "Выберите, кто внёс.";
+    }
+
+    if (booking.checkIn && booking.checkOut && bookingHints.nights === null) {
+      errs.checkOut = "Выезд должен быть позже заезда.";
+    }
+    if (Boolean(booking.checkIn) !== Boolean(booking.checkOut)) {
+      errs.checkOut = "Укажите обе даты — заезд и выезд.";
+    }
+
+    if (booking.depositOn) {
+      if (!isValidMoney(booking.depositAmount, state.minorUnits) || !booking.depositAmount.trim()) {
+        errs.depositAmount = "Залог — число без минуса и без лишних знаков после запятой.";
+      }
+      if (booking.depositHolder === 0) errs.depositHolder = "Выберите, у кого залог.";
+    }
+    return errs;
+  }
+
+  /**
+   * Build the Ф6 overlay handed to `toPayload`, or null when this is an ordinary expense.
+   *
+   * `total`/`payments` are what make the ledger record the DEPOSIT rather than the price — see
+   * `BookingOverlay` for the three cases and why each one overrides what it does. It reads the
+   * COMMITTED form state, not `state`, for the same reason every other guard in `submit` does: the
+   * committed total is the one that was checked and the one that is being sent.
+   */
+  function bookingOverlay(form: ExpenseFormState): BookingOverlay | null {
+    if (!bookingActive) return null;
+    const dot = (v: string) => v.trim().replace(",", ".");
+    const overlay: BookingOverlay = {
+      booking: {
+        // The sum field IS the price whenever a booking is attached.
+        full_price: dot(form.total),
+        due_date: booking.dueDate || null,
+        check_in: booking.checkIn || null,
+        check_out: booking.checkOut || null,
+        address: booking.address.trim(),
+        listing_url: booking.listingUrl.trim(),
+        deposit_amount: booking.depositOn ? dot(booking.depositAmount) : null,
+        deposit_holder: booking.depositOn ? booking.depositHolder : null,
+      },
+    };
+    if (recordedTotal !== null) {
+      // EDIT: the expense keeps the total the SERVER recorded; the payments ride back untouched,
+      // each with its own `paid_on` (see the hydrate note and `PayerRow.paidOn`).
+      overlay.total = recordedTotal;
+    } else if (booking.on) {
+      // CREATE with a prepayment: the ledger records the deposit, from the person who put it down.
+      const amount = dot(booking.paidNow);
+      overlay.total = amount;
+      overlay.payments = [{ payer: booking.payer, amount, paid_on: form.date }];
+    }
+    return overlay;
+  }
+
   // ── submit ────────────────────────────────────────────────────────────────
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     clearErrors();
+    setBookingErrors({});
 
     // THE PENDING TOTAL EDIT ENDS HERE, BEFORE ANYTHING IS CHECKED OR SENT.
     //
@@ -1136,11 +1334,27 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
       }
     }
 
+    // THE BOOKING GUARDS (Ф6) — in section order, which puts them here: the booking block sits
+    // immediately before «Платил» and, with a prepayment on, replaces it. Its errors are per-FIELD
+    // and live inside the block, so they go to `bookingErrors` rather than through `revealStep`;
+    // the scroll still has to happen, and «P» is this section's own anchor.
+    const bookingIssues = validateBooking();
+    if (Object.keys(bookingIssues).length > 0) {
+      setBookingErrors(bookingIssues);
+      dispatch({ type: "expandSection", section: "booking" });
+      safeScrollToStep("P");
+      return;
+    }
+
     // THE PAYER GUARDS. `tally` is the single sanctioned client arithmetic and it is re-run here on
     // the RESOLVED rows, so the elastic primary is checked as submitted. It differs from the visible
     // counter in exactly one place, deliberately: a €0.00 comped bill reads «введите сумму счёта»
     // (audit 15 — mint must never light on 0 = 0) but IS submittable, exactly as in v1.
-    if (submittedTally.status !== "exact") {
+    //
+    // BOTH ARE SKIPPED WITH A PREPAYMENT ON: the payer rows are not what gets sent then. The single
+    // deposit payment is built in `bookingOverlay` and balances the recorded total by construction,
+    // so checking the untouched payer rows against the PRICE would fail every booking.
+    if (!payerStepHidden && submittedTally.status !== "exact") {
       revealStep(
         "G",
         submittedTally.reconcilable
@@ -1152,7 +1366,10 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
     // FE-ADD-EXPENSE-2: the tally TRUNCATES fractions, so an over-precise «2.001» passes the exact
     // check above and still 400s server-side. (A NEGATIVE no longer reaches here: the tally reports
     // "invalid" and the branch above says so precisely.)
-    if (submittedPayers.some((p) => !isValidMoney(p.amount, committed.minorUnits))) {
+    if (
+      !payerStepHidden &&
+      submittedPayers.some((p) => !isValidMoney(p.amount, committed.minorUnits))
+    ) {
       revealStep(
         "G",
         "Проверьте суммы плательщиков: число без минуса и без лишних знаков после запятой.",
@@ -1160,7 +1377,7 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
       return;
     }
 
-    const body = toPayload(committed, tripId);
+    const body = toPayload(committed, tripId, bookingOverlay(committed));
 
     if (isEdit) {
       // An edit is accountable: hold the validated body and ask for the reason. Nothing is sent
@@ -1187,6 +1404,26 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
       supportsAlcohol: category.supports_alcohol,
       name: category.name,
     });
+    // Ф6 adds a fourth half: switching to a category that cannot take a booking CLEARS the booking
+    // draft. The block is hidden either way, and a half-filled hidden block would otherwise still
+    // be submitted — the same trap `setCategory` already avoids for the alcohol gate and the
+    // dishes, for the same reason.
+    if (!supportsBooking(category)) {
+      setBooking(emptyBookingDraft());
+      setBookingErrors({});
+    } else if (!supportsStay(category)) {
+      // A booking, but not a stay: the roof-only fields no longer apply.
+      setBooking((b) => ({
+        ...b,
+        checkIn: "",
+        checkOut: "",
+        address: "",
+        listingUrl: "",
+        depositOn: false,
+        depositAmount: "",
+        depositHolder: 0,
+      }));
+    }
   }
 
   /**
@@ -1514,6 +1751,81 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
     });
   }
 
+  // ── Бронь / Жильё (Ф6) ──
+  //
+  // A NEW SIBLING of the fixed Ф2 order, not a replacement for any of it, and it sits IMMEDIATELY
+  // BEFORE «Платил». That is the one gap the order leaves and it is the right one: «Кто внёс»
+  // inside this block IS «Кто платил» for a prepaid booking, and the block HIDES that section when
+  // the prepayment is on — two controls answering the same question must be adjacent, never
+  // separated by the food composition. For every seeded booking category `supports_alcohol` is
+  // false, so «Ели» / «Отдельные блюда» / «Алкоголь» are absent anyway and this lands exactly where
+  // Ф6 drew it on the old form: after «Кто участвует», before «Кто платил».
+  const bookingFact = ((): ReactNode => {
+    const what = isStayCategory ? "Жильё" : "Бронь";
+    if (!bookingActive) {
+      return (
+        <>
+          {what} · <b>не заполнено</b>
+        </>
+      );
+    }
+    if (booking.on) {
+      return (
+        <>
+          {what} <b>{fmt(bookingHints.fullMinor)}</b> · внесено {fmt(bookingHints.paidMinor)}
+        </>
+      );
+    }
+    return (
+      <>
+        {what} · <b>оплачено целиком</b>
+      </>
+    );
+  })();
+
+  if (isBookingCategory) {
+    blocks.push({
+      key: "booking",
+      // «P», NOT «G»: `safeScrollTo` resolves `[data-step~=…]` with querySelector, which takes the
+      // FIRST match, so sharing the payer step's letter would send a payer error to this block.
+      // «P» is outside the A–H survey alphabet on purpose — this is not one of the survey's steps,
+      // and `SurveyStep` deliberately does not contain it (its errors are per-field, not per-step,
+      // which is also why `errorFor("P")` is always null and no error strip renders here).
+      step: "P",
+      expanded: state.expanded.booking,
+      node: state.expanded.booking ? (
+        <SectionCard
+          title={isStayCategory ? "Жильё и предоплата" : "Бронь и предоплата"}
+          suffix={bookingActive ? "· в балансы идёт только внесённое" : undefined}
+          onToggle={() => dispatch({ type: "toggleSection", section: "booking" })}
+          panelId="ae-booking"
+        >
+          <BookingSection
+            draft={booking}
+            onChange={patchBooking}
+            members={state.members}
+            isStay={isStayCategory}
+            hints={bookingHints}
+            // Formatted, unlike Ф6's raw «50.00»: every other money figure on this screen carries
+            // the currency sign, including the echo line directly beneath this one.
+            paidLocked={recordedTotal !== null ? fmtWire(recordedTotal) : undefined}
+            currency={currency || "EUR"}
+            minorUnits={state.minorUnits}
+            errors={bookingErrors}
+          />
+        </SectionCard>
+      ) : (
+        <FactRow
+          expanded={false}
+          controls="ae-booking"
+          onToggle={() => dispatch({ type: "toggleSection", section: "booking" })}
+        >
+          {bookingFact}
+        </FactRow>
+      ),
+    });
+  }
+
   // ── Платил ──
   const primaryRow = state.payers.rows[state.payers.primaryIndex];
   const primaryMember = state.members.find((m) => m.id === primaryRow?.memberId);
@@ -1635,7 +1947,12 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
     );
     group = [];
   };
-  for (const b of blocks) {
+  // Ф6 — «Платил» is HIDDEN while a prepayment is on: «Кто внёс» in the booking block above is
+  // that question then, and there is exactly one payment to record. Filtered here rather than at
+  // the push so the block above stays one unconditional statement and the reason lives in one
+  // place. Not disabled, ABSENT — the same rule every other conditional section follows.
+  const visibleBlocks = blocks.filter((b) => !(b.key === "payers" && payerStepHidden));
+  for (const b of visibleBlocks) {
     if (!b.expanded && errorFor(b.step) === null) group.push(b);
     else {
       flushGroup();
@@ -1652,13 +1969,21 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
     ? "Сохраняю…"
     : isEdit
       ? "Сохранить изменения"
-      : hasAmount
-        ? `Записать ${fmt(totalMinor)}`
-        : "Записать расход";
+      : sumIsBookingPrice
+        ? // Ф6 — the button is the last place to say that the €240.00 in the field above is NOT
+          // what is about to be recorded, and that the amount beside it is.
+          `Записать бронь · внесено ${fmt(bookingHints.paidMinor)}`
+        : hasAmount
+          ? `Записать ${fmt(totalMinor)}`
+          : "Записать расход";
   // «сегодня · на шестерых · по €31.07» — live: the date word, the head count and the estimate all
   // track the form. Only rendered once there is something true to say.
-  const ctaSubtext =
-    perParticipant !== null
+  const ctaSubtext = sumIsBookingPrice
+    ? // Ф6 — «в балансы идёт только внесённое · на шестерых сейчас по €8.34 · после полной оплаты
+      // по €40.00». The ordinary per-participant estimate would divide the PRICE, which is the
+      // exact confusion this phase removes.
+      bookingCtaSubtext(bookingHints, included.length, currency || "EUR", state.minorUnits)
+    : perParticipant !== null
       ? `${dateWordFor(state)} · ${headCountPhrase(included.length)} · по ${perParticipant}`
       : null;
 
@@ -1814,6 +2139,10 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
                 value={state.total}
                 onChange={(total) => dispatch({ type: "setTotal", total })}
                 currency={currency || "EUR"}
+                // Ф6 — «Цена брони» exactly while the deposit is smaller than the price: the field
+                // stops meaning "what this bill cost" and starts meaning "what this thing costs",
+                // and the label is the only thing on screen that says so.
+                label={sumIsBookingPrice ? "Цена брони" : undefined}
                 invalid={stepError?.step === "A"}
                 inputRef={amountRef}
                 autoFocus={!isEdit}

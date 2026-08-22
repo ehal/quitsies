@@ -570,7 +570,10 @@ def test_detail_carries_components_rows_and_receipt():
     assert len(result["participations"]) == 3
 
     # 3. payments echo the stored payer rows; amount is a STRING (CC-38), field name "payer".
-    assert {"payer": a.id, "amount": "30.00"} in result["payments"]
+    # Ф6 widened the echoed payment row with `paid_on` — NULL for an ordinary bill, where the
+    # expense's own date already answers "when". Asserted as the whole row so a future field is
+    # caught here rather than silently sailing past a subset check.
+    assert {"payer": a.id, "amount": "30.00", "paid_on": None} in result["payments"]
 
     # 4. alcohol_lines echo the stored line; unit_price + qty are STRINGS (CC-38 / CC-47b). qty is a
     #    4-dp DecimalField -> "1.0000" (cosmetic width; the frontend qty is z.string()).

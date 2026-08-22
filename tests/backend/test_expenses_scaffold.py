@@ -83,10 +83,10 @@ def test_expense_create_and_get(user):
 
 
 # NOTE (Ф2): the "every ledger model is soft-deletable" gate USED to live here as
-# ``test_all_five_models_are_soft_deletable``. Ф2's migration 0007 added a SIXTH ledger model
+# ``test_all_five_models_are_soft_deletable``. Ф2's migration 0008 added a SIXTH ledger model
 # (``PersonalItem``), and the check moved with it, to
 # ``tests/backend/test_expenses_models.py::test_all_six_ledger_models_are_soft_deletable``,
-# alongside the rest of the 0007 model gates. It is NOT duplicated here: a five-model copy would
+# alongside the rest of the 0008 model gates. It is NOT duplicated here: a five-model copy would
 # keep passing while the sixth model went unchecked — a test whose name promises "every ledger
 # model" and quietly means "the ones that existed in Phase 3" is worse than no test at all.
 

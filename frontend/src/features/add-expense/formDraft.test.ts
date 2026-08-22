@@ -92,6 +92,9 @@ function fullDraft(over: Partial<ExpenseDraft> = {}): ExpenseDraft {
       eaters: true,
       dishes: true,
       alcohol: false,
+      // Ф6 — the booking section is part of the persisted `expanded` map now (a booking draft is
+      // exactly the thing a half-finished form should survive a reload with).
+      booking: false,
       payers: true,
     },
     ...over,

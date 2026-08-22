@@ -16,6 +16,7 @@
 //   PATCH /api/trips/:id/            {name?}                         -> 200 Trip         (UX-05)
 //   GET  /api/trips/:id/balances/    -> {per_payer, edges}
 //   GET  /api/trips/:id/reports/     -> {by_category, by_payer}
+//   GET  /api/trips/:id/reminders/   -> {bookings, outstanding_total, pins}                (Ф6)
 //
 // SCALE-PAGINATION: /trips/ and /persons/ ARE now paginated (page_size 50, TripListPagination) —
 // they return a {next,previous,results} envelope, parsed via the shared Paginated() helper and
@@ -31,11 +32,20 @@ import {
   CategoryList,
   Paginated,
   Person,
+  Reminders,
   Reports,
   Trip,
   TripSetupResult,
 } from "./dto";
-import type { BalancesT, CategoryT, PersonT, ReportsT, TripSetupResultT, TripT } from "./dto";
+import type {
+  BalancesT,
+  CategoryT,
+  PersonT,
+  RemindersT,
+  ReportsT,
+  TripSetupResultT,
+  TripT,
+} from "./dto";
 
 const TripPage = Paginated(Trip);
 const PersonPage = Paginated(Person);
@@ -235,4 +245,19 @@ export async function deletePerson(personId: number, reason: string): Promise<vo
 export async function renameTrip(tripId: number, name: string): Promise<TripT> {
   const res = await api.patch(`/trips/${tripId}/`, { name });
   return Trip.parse(res.data);
+}
+
+/**
+ * GET /api/trips/:id/reminders/ — Ф6. What the balances screen must say that is not a balance:
+ * bookings still waiting for their remainder (soonest deadline first) and pinned messages whose
+ * day has come.
+ *
+ * A SEPARATE call from `getBalances` on purpose — the balances payload is embedded in every write
+ * response, and a banner that is one render stale costs nothing while a heavier write path costs
+ * every user every time. It also means a failed reminders fetch hides one banner instead of
+ * blanking the screen that answers «кто кому должен».
+ */
+export async function getReminders(tripId: number): Promise<RemindersT> {
+  const res = await api.get(`/trips/${tripId}/reminders/`);
+  return Reminders.parse(res.data);
 }

@@ -27,8 +27,13 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
 
+    # Renumbered 0007 -> 0008 when Ф2 merged onto Ф6: both branches independently authored an
+    # 0007 in this app, under different filenames, so git merged them without a conflict and left
+    # TWO migration heads. Chaining this one behind the Ф6 migration is the whole fix — the
+    # operations below are untouched and remain purely additive, so the linearisation is a
+    # renumbering, not a rewrite.
     dependencies = [
-        ('expenses', '0006_idempotencykey_idx_idem_created_at'),
+        ('expenses', '0007_payment_paid_on_booking_expensemessage'),
         ('trips', '0004_category_ordering_and_unique_name'),
     ]
 

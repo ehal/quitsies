@@ -958,14 +958,25 @@ def test_create_without_personal_items_is_unchanged(authenticated_client, user):
     assert data["personal_items"] == []
     assert not PersonalItem.objects.filter(trip=trip).exists()
 
-    # The pre-Ф2 shape is intact: the same top-level and breakdown keys, plus exactly the two new.
+    # The pre-Ф2 shape is intact: the same top-level and breakdown keys, plus exactly the new ones.
+    #
+    # WIDENED at the Ф2-onto-Ф6 merge, deliberately and with the same reasoning as the breakdown
+    # note below. Two keys arrived from branches that landed while Ф2 was in flight:
+    #   * "shopping" (Ф5) — the archived shopping list an expense came from, ``None`` by hand;
+    #   * "booking"  (Ф6) — the prepayment overlay, ``None`` for an ordinary bill.
+    # Both are additive and both are ALWAYS present, so a client that ignores them is unaffected —
+    # which is exactly the claim this test makes, now over five names instead of three.
     assert set(data) == {
         "expense", "breakdown", "participations", "payments", "alcohol_lines",
-        "receipt", "balances", "personal_items",
+        "receipt", "balances", "personal_items", "shopping", "booking",
     }
+    # ... and they really are the null-shaped ones on a plain hand-entered bill.
+    assert data["shopping"] is None
+    assert data["booking"] is None
     # The exact key set, deliberately — this assertion is what tells us the response SHAPE moved,
-    # and it has already earned its keep once: Ф3 landed `per_payer_paid` and the two per-head
-    # display nominals while Ф2 was in flight, and this is the test that noticed at the merge.
+    # and it has already earned its keep twice: Ф3 landed `per_payer_paid` and the two per-head
+    # display nominals while Ф2 was in flight, and Ф5/Ф6 landed "shopping" and "booking" at the
+    # top level; this is the test that noticed at each merge.
     # Adding a key here is a decision, not a formality: every client parses this body, and zod
     # strips what it was not told about, so a field nobody adds to dto.ts is a field that silently
     # does not exist.
@@ -990,10 +1001,10 @@ def test_create_without_personal_items_is_unchanged(authenticated_client, user):
     assert other["personal_items"] == data["personal_items"] == []
 
 
-def test_migration_0007_is_additive_over_http(authenticated_client, user):
+def test_migration_0008_is_additive_over_http(authenticated_client, user):
     """A bill filed with no dishes still RETRIEVES, EDITS and BALANCES exactly as before.
 
-    The HTTP half of B2's ORM-level additivity proof: migration 0007 adds a table and a boolean,
+    The HTTP half of B2's ORM-level additivity proof: migration 0008 adds a table and a boolean,
     and an expense that predates the feature must keep round-tripping through every verb. An
     absent row set is the DTO's empty-tuple default, so the split is byte-identical.
     """

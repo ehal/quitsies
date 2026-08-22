@@ -18,6 +18,28 @@ from rest_framework.views import exception_handler as drf_default_handler
 
 from domain.errors import DomainValidationError
 
+# --------------------------------------------------------------------------- #
+# Ф6 — the two WRITE-SURFACE coherence codes, raised by ``serializers.py``.
+#
+# Every other service guard code is defined in ``services.py`` beside the function that raises it.
+# These two cannot be: the serializer raises them, and ``services.py`` already imports
+# ``serializers.ReceiptReadSerializer`` at module scope, so ``serializers -> services`` would close
+# an import cycle. This module is the natural third place — it is what the codes are FOR (the global
+# handler below turns any ``DomainValidationError`` into its ``{code, detail}`` 400) and it imports
+# nothing from either side.
+# --------------------------------------------------------------------------- #
+
+#: a ``booking`` block arrived for a category whose ``kind`` is "plain". The prepayment pattern
+#: changes what the expense's ``total`` MEANS — it stops being "the bill" and becomes "what has been
+#: paid so far" — so accepting one silently on a food bill would leave a €50 dinner whose card claims
+#: €190 is still owed on it. Mirrors the alcohol coherence guard (Pitfall 4b). -> HTTP 400.
+BOOKING_NOT_ALLOWED = "BOOKING_NOT_ALLOWED"
+
+#: stay fields (check-in/out, address, listing, deposit) arrived for a category whose ``kind`` is not
+#: "stay". Same class of guard: an excursion with a check-out date renders «6 ночей» on a boat trip.
+#: -> HTTP 400.
+STAY_NOT_ALLOWED = "STAY_NOT_ALLOWED"
+
 
 def custom_exception_handler(exc, context):
     if isinstance(exc, DomainValidationError):

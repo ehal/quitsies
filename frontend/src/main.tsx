@@ -11,6 +11,9 @@ import "./styles/design-system.css";
 import "./styles/read-screens.css";
 // The shopping screens' vocabulary (Ф5) — same rules, same ordering constraint.
 import "./styles/shopping.css";
+// The booking surface (Ф6) — booking/stay panels, the discussion thread, the cancel explainer.
+// Loaded last so it can lean on everything above it; adds no tokens of its own.
+import "./styles/bookings.css";
 
 import { router } from "./app/routes";
 import { SessionProvider } from "./app/SessionProvider";

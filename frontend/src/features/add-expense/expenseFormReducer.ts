@@ -127,6 +127,24 @@ export interface AlcoholLine {
 export interface PayerRow {
   memberId: number;
   amount: string;
+  /**
+   * Ф6 — the day THIS contribution was handed over (`YYYY-MM-DD`), when the server recorded one.
+   *
+   * Never typed here: there is no date input on a payer row, and there should not be — an ordinary
+   * bill's payments all happen on the expense's own date. It exists so an EDIT can carry back what
+   * a BOOKING recorded. A booking's deposit and its remainder are paid on different days by
+   * possibly different people, and the composite edit is a full replace: without this field an
+   * untouched save of a part-paid booking would silently re-date every payment to the day the
+   * booking was made, erasing the only fact that makes «внёс Женя · 21.08 / внёс Толя · 25.08»
+   * legible.
+   *
+   * IT SURVIVES EVERY OTHER TRANSITION FOR FREE, and that is deliberate rather than lucky: every
+   * reducer branch that touches a row rewrites it as `{ ...row, amount }`, so the recorded day
+   * rides along through a clamp, a level-up and a reconcile without any of them knowing about it.
+   * The one place it had to be threaded BY HAND is {@link payerAmounts}, which rebuilds the rows
+   * field by field — see the note there.
+   */
+  paidOn?: string | null;
 }
 
 /**
@@ -161,8 +179,21 @@ export interface AutoTitleState {
 /** «Сегодня» · «Вчера» · «Дата…» — the three chips of the date panel (pattern 17). */
 export type DatePreset = "today" | "yesterday" | "custom";
 
-/** The collapsible sections of the v2 form, in artboard order. */
-export type SectionKey = "date" | "participants" | "eaters" | "dishes" | "alcohol" | "payers";
+/**
+ * The collapsible sections of the v2 form, in artboard order.
+ *
+ * `booking` (Ф6) is the one that is not in the Ф2 artboard: it is a NEW SIBLING, rendered only for
+ * a category whose `kind` takes a booking, and it sits immediately before «Платил» because that is
+ * the question it answers — and, with «Предоплата» on, REPLACES (see AddExpensePage).
+ */
+export type SectionKey =
+  | "date"
+  | "participants"
+  | "eaters"
+  | "dishes"
+  | "alcohol"
+  | "booking"
+  | "payers";
 
 /** The payer block: the rows, WHICH row is the elastic primary, and whether it was hand-edited. */
 export interface PayerState {
@@ -418,7 +449,15 @@ function firstIncludedId(
   return state.members.find((m) => state.included[m.id])?.id;
 }
 
-/** Every section closed — the v2 default, where each section is a one-line «строка-факт». */
+/**
+ * Every section closed — the v2 default, where each section is a one-line «строка-факт».
+ *
+ * `booking` IS THE ONE EXCEPTION, and the rule is what explains it: a section collapses because its
+ * DEFAULT IS ALREADY RIGHT («Участвуют все 6»). A booking has no right default — a «Жильё» bill
+ * with no dates, no address and no price is not a bill anyone meant to enter — so the block that
+ * asks for them opens with the category. It is rendered at all only for a booking category, so this
+ * `true` changes nothing on any other form.
+ */
 function collapsedSections(): Record<SectionKey, boolean> {
   return {
     date: false,
@@ -426,6 +465,7 @@ function collapsedSections(): Record<SectionKey, boolean> {
     eaters: false,
     dishes: false,
     alcohol: false,
+    booking: true,
     payers: false,
   };
 }
@@ -1272,11 +1312,20 @@ export function payerAmountFor(state: ExpenseFormState, index: number): string {
   return formatMinorUnits(resolvePrimaryMinor(payerBalanceInputFor(state)), state.minorUnits);
 }
 
-/** Every payer row as {memberId, amount} with the primary resolved — what `toPayload` submits. */
+/**
+ * Every payer row as {memberId, amount, paidOn} with the primary resolved — what `toPayload` submits.
+ *
+ * `paidOn` IS COPIED THROUGH ON PURPOSE, and this is the one seam where forgetting it costs money.
+ * This function does not spread the row, it rebuilds it, so a recorded payment day dropped here
+ * would reach `toPayload` as `undefined`, the `paid_on` key would simply be absent from the body,
+ * and the server's full-replace edit would re-date every payment of a part-paid booking to the day
+ * the booking was made — silently, with a green suite. See `PayerRow.paidOn`.
+ */
 export function payerAmounts(state: ExpenseFormState): PayerRow[] {
   return state.payers.rows.map((row, i) => ({
     memberId: row.memberId,
     amount: payerAmountFor(state, i),
+    paidOn: row.paidOn,
   }));
 }
 

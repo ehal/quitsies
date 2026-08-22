@@ -31,10 +31,12 @@ from domain.errors import (
     NEGATIVE_TOTAL,
     PAYMENT_AMOUNT_NOT_POSITIVE,
     PERSONAL_ITEM_NOT_POSITIVE,
+    STAY_DATES_INVALID,
     DomainValidationError,
 )
 
-from .models import Expense, ReceiptPhoto, Settlement
+from .exceptions import BOOKING_NOT_ALLOWED, STAY_NOT_ALLOWED
+from .models import Booking, Expense, ExpenseMessage, ReceiptPhoto, Settlement
 
 
 # --------------------------------------------------------------------------- #
@@ -65,6 +67,11 @@ class _PaymentField(serializers.Serializer):
 
     payer = serializers.IntegerField()
     amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    # Ф6 — WHEN this contribution was handed over. Optional and nullable, so every pre-Ф6 client
+    # keeps working unchanged. A booking is the reason it exists: its deposit and its remainder are
+    # paid on different days, and an edit of such an expense (a full replace) has to be able to send
+    # the recorded dates back or they are silently flattened onto the expense's own date.
+    paid_on = serializers.DateField(required=False, allow_null=True)
 
     def validate_amount(self, value):
         """Reject a NEGATIVE payment amount at the HTTP boundary (CR-01), mirroring the
@@ -140,6 +147,110 @@ class _PersonalItemField(serializers.Serializer):
         return value
 
 
+#: URL schemes an ``href`` must never carry. The listing link is rendered as a real anchor on the
+#: card, so a stored ``javascript:`` (or ``data:`` document, or the legacy IE ``vbscript:``) is a
+#: stored-XSS delivery mechanism aimed at every member of the trip who opens that expense. React
+#: escapes text, not hrefs — this is the layer that has to say no.
+_UNSAFE_URL_SCHEMES = ("javascript:", "data:", "vbscript:", "file:")
+
+
+class _BookingField(serializers.Serializer):
+    """The Ф6 booking block: the full price, the deadline, and (for a stay) the roof and the deposit.
+
+    Shape/field-domain validation ONLY, exactly like its sibling nested fields. The two things that
+    are NOT checked here are deliberate:
+
+    * ``full_price >= sum(payments)`` is ARITHMETIC over the resolved total, so it belongs to the
+      service (``remaining_minor`` -> ``BOOKING_OVERPAID``), the same way ``Σpayments == total``
+      belongs to the engine. Duplicating it here would be the two-sources-of-truth mistake this
+      module's header exists to prevent.
+    * whether the CATEGORY may carry a booking at all is a cross-field question, so it lives in
+      ``ExpenseWriteSerializer.validate`` beside the same check for alcohol.
+
+    What IS checked here is everything a DB CHECK would otherwise turn into a 500: a negative price
+    or deposit, half a pair of stay dates, a check-out that is not after the check-in, and a hostile
+    URL scheme.
+    """
+
+    full_price = serializers.DecimalField(max_digits=12, decimal_places=2)
+    due_date = serializers.DateField(required=False, allow_null=True)
+
+    check_in = serializers.DateField(required=False, allow_null=True)
+    check_out = serializers.DateField(required=False, allow_null=True)
+    address = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True
+    )
+    listing_url = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default="", trim_whitespace=True
+    )
+
+    deposit_amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True
+    )
+    deposit_holder = serializers.IntegerField(required=False, allow_null=True)
+
+    def validate_full_price(self, value):
+        """Reject a negative price at the boundary with the engine's stable code.
+
+        Without it the value reaches ``Booking.objects.create`` and trips
+        ``ck_booking_full_price_nonneg`` as an unhandled IntegrityError -> 500 + stack trace
+        (T-03-01) — the identical hole ``validate_total`` closes for the expense total.
+        """
+        if value < 0:
+            raise DomainValidationError(
+                NEGATIVE_TOTAL, "a booking's full price must be >= 0"
+            )
+        return value
+
+    def validate_deposit_amount(self, value):
+        """Same guard for the refundable deposit (``ck_booking_deposit_nonneg``)."""
+        if value is not None and value < 0:
+            raise DomainValidationError(
+                NEGATIVE_TOTAL, "a refundable deposit must be >= 0"
+            )
+        return value
+
+    def validate_listing_url(self, value):
+        """Refuse a scheme that would make the card's link execute something (see the note above).
+
+        The probe lower-cases and strips ALL whitespace — not just spaces — before comparing.
+        Browsers discard tabs and newlines inside a URL before resolving it, so a value with a
+        newline or a tab spliced into the middle of the word "javascript" is a LIVE javascript:
+        URL that a naive ``startswith`` waves through; that is the classic bypass, and it is why
+        the probe splits on any whitespace rather than replacing spaces. The value is STORED as
+        typed (minus the outer trim): the rejection is about what may be stored at all, not about
+        silently rewriting what someone entered.
+
+        Everything else is accepted verbatim — the mockup's scheme-less
+        «booking.com/villa-chania-old-town» is exactly what people paste, and rejecting it would be
+        a validation failure over a decoration.
+        """
+        cleaned = (value or "").strip()
+        probe = "".join(cleaned.lower().split())
+        if probe.startswith(_UNSAFE_URL_SCHEMES):
+            raise serializers.ValidationError("This kind of link is not allowed.")
+        return cleaned
+
+    def validate(self, attrs):
+        """Cross-field: the stay dates are a PAIR, and check-out comes after check-in.
+
+        Both mirror ``Booking``'s CHECK constraints so a bad pair is a clean 400 rather than an
+        IntegrityError 500, and the date order carries the engine's ``STAY_DATES_INVALID`` code so
+        the client sees the same code whichever layer catches it.
+        """
+        check_in = attrs.get("check_in")
+        check_out = attrs.get("check_out")
+        if (check_in is None) != (check_out is None):
+            raise serializers.ValidationError(
+                {"check_out": "check-in and check-out must be given together."}
+            )
+        if check_in is not None and check_out <= check_in:
+            raise DomainValidationError(
+                STAY_DATES_INVALID, "check-out must be after check-in."
+            )
+        return attrs
+
+
 # --------------------------------------------------------------------------- #
 # Composite WRITE serializer (create + edit) — the guided flat payload (EXP-01).
 # --------------------------------------------------------------------------- #
@@ -171,6 +282,10 @@ class ExpenseWriteSerializer(serializers.Serializer):
     # default. The composite edit is a FULL replace, so an omitted key on PUT/PATCH means "this
     # bill has no dishes" — the same semantics ``alcohol`` already has.
     personal_items = _PersonalItemField(many=True, required=False, default=list)
+    # Ф6 — the optional prepayment overlay. ``allow_null`` as well as ``required=False`` because an
+    # EDIT that REMOVES a booking has to be able to say so explicitly: an omitted key on a full
+    # replace is indistinguishable from "leave it alone", and the edit form needs both meanings.
+    booking = _BookingField(required=False, allow_null=True, default=None)
 
     def validate_total(self, value):
         """Reject a negative total at the HTTP boundary with the engine's stable code.
@@ -202,11 +317,15 @@ class ExpenseWriteSerializer(serializers.Serializer):
            the scoped trip.
         2. ALCOHOL COHERENCE (Pitfall 4b): if any ``alcohol`` line is present, the resolved
            category must ``supports_alcohol`` — else a clean 400 (not a silent engine drop).
+        3. BOOKING COHERENCE (Ф6, the same shape as 2): a ``booking`` block requires a category
+           whose ``kind`` supports one, stay fields require a ``stay`` category, and a
+           ``deposit_holder`` must be a person of THIS trip (the CR-01 class again).
 
-        Arithmetic (Σpayments==total, alcohol>0 needs a drinker, alcohol+personal<=total, …) is
-        the ENGINE's job and is deliberately NOT checked here. In particular there is NO sum over
-        ``personal_items``: ``PERSONAL_EXCEEDS_TOTAL`` is the engine's, and re-deriving it here
-        would be the two-sources-of-truth drift the module docstring forbids.
+        Arithmetic (Σpayments==total, alcohol>0 needs a drinker, alcohol+personal<=total,
+        full_price>=paid, …) is the ENGINE's/service's job and is deliberately NOT checked here.
+        In particular there is NO sum over ``personal_items``: ``PERSONAL_EXCEEDS_TOTAL`` is the
+        engine's, and re-deriving it here would be the two-sources-of-truth drift the module
+        docstring forbids.
 
         Personal items are deliberately NOT gated on ``category.supports_alcohol`` either: a dish
         is honoured on EVERY category (decision D2), because a silently dropped dish makes money
@@ -265,11 +384,47 @@ class ExpenseWriteSerializer(serializers.Serializer):
             )
 
         # --- 2. Alcohol coherence (Pitfall 4b) — reject cleanly, never silently drop. ---
-        if attrs.get("alcohol"):
-            category = trip.categories.get(id=attrs["category"])
-            if not category.supports_alcohol:
+        booking = attrs.get("booking")
+        # One fetch for both coherence checks (the id is already proven to be this trip's).
+        category = trip.categories.get(id=attrs["category"]) if (attrs.get("alcohol") or booking) else None
+
+        if attrs.get("alcohol") and not category.supports_alcohol:
+            raise serializers.ValidationError(
+                {"alcohol": "category does not support alcohol."}
+            )
+
+        # --- 3. Booking coherence (Ф6) — same shape as the alcohol gate, same reasoning. ---
+        if booking:
+            if not category.supports_booking:
+                raise DomainValidationError(
+                    BOOKING_NOT_ALLOWED,
+                    "this category does not take bookings; the expense total would stop "
+                    "meaning what the bill cost.",
+                )
+            stay_fields = (
+                booking.get("check_in"),
+                booking.get("check_out"),
+                booking.get("address"),
+                booking.get("listing_url"),
+                booking.get("deposit_amount"),
+                booking.get("deposit_holder"),
+            )
+            if any(field for field in stay_fields) and not category.supports_stay:
+                raise DomainValidationError(
+                    STAY_NOT_ALLOWED,
+                    "this category is not a stay; dates, address, listing and deposit do not "
+                    "apply to it.",
+                )
+            holder = booking.get("deposit_holder")
+            if holder is not None and holder not in valid_person_ids:
                 raise serializers.ValidationError(
-                    {"alcohol": "category does not support alcohol."}
+                    {"booking": f"deposit holder {holder} does not belong to this trip."}
+                )
+            # A deposit is an amount held BY someone — half of that pair is unrenderable («Залог
+            # €200.00 · висит на …?»), and an orphan holder is a name attached to nothing.
+            if (booking.get("deposit_amount") is None) != (holder is None):
+                raise serializers.ValidationError(
+                    {"booking": "a deposit needs both an amount and the person holding it."}
                 )
 
         return attrs
@@ -290,6 +445,9 @@ class ExpenseReadSerializer(serializers.ModelSerializer):
     ``status`` is EXPOSED so the SPA flags a disabled row in the history feed (Pattern 7).
     ``total`` serializes as a STRING via ``COERCE_DECIMAL_TO_STRING = True`` (never hand-``str()``).
 
+    ``booking`` (Ф6) is a THREE-FIELD summary (status / outcome / full price) or ``None``; see
+    ``get_booking`` for why the feed cannot render a booking row honestly without it.
+
     ``payers`` (UX-11) is the ONE addition the history list needed: a row could not answer "who
     paid for this?" — the most common question while scrolling the feed — without opening the
     detail. It is a list of PERSON IDS (never names, never amounts): the client already resolves
@@ -299,6 +457,7 @@ class ExpenseReadSerializer(serializers.ModelSerializer):
     """
 
     payers = serializers.SerializerMethodField()
+    booking = serializers.SerializerMethodField()
 
     class Meta:
         model = Expense
@@ -311,11 +470,38 @@ class ExpenseReadSerializer(serializers.ModelSerializer):
             "total",
             "status",
             "payers",
+            "booking",
             "created_by",
             "created_at",
         ]
         # Output-only serializer -> every field read-only (IN-03 mass-assignment hardening).
         read_only_fields = fields
+
+    def get_booking(self, obj):
+        """A THREE-FIELD booking summary, or ``None`` — the least the feed needs to not lie (Ф6).
+
+        A booking row's ``total`` is what has been PAID, not what the thing costs, so a feed that
+        showed «Катамаран · €50.00» beside four ordinary bills would be quietly telling the user the
+        catamaran cost fifty euros. And a cancelled-but-burned booking stays in the feed as a real
+        €50 expense that nobody is going on — «Катамаран (отменено)» — which is a fact the row can
+        only state if it knows the status.
+
+        Deliberately NOT the full booking block: the remainder, the projection, the nights and the
+        deposit are card material, and computing them per row would put a per-head division and a
+        date subtraction inside the history feed's loop. Status + price + outcome is exactly what
+        the row renders and nothing more.
+
+        Reads the prefetched reverse OneToOne (``ExpenseViewSet.get_queryset`` selects it), so the
+        feed stays one query for the bookings rather than one per row.
+        """
+        booking = getattr(obj, "booking", None)
+        if booking is None:
+            return None
+        return {
+            "status": booking.status,
+            "cancel_outcome": booking.cancel_outcome or None,
+            "full_price": str(booking.full_price),
+        }
 
     def get_payers(self, obj):
         """The ids of the people who fronted this bill, ascending (deterministic order).
@@ -582,12 +768,18 @@ class CategorySerializer(serializers.ModelSerializer):
     ``supports_alcohol`` is the ONE field the ENGINE reads (it becomes ``ExpenseInput.is_food`` —
     Pitfall 4), which is why it is a user-visible choice rather than something inferred from the
     name: it decides whether the bill may carry an alcohol sub-split at all.
+
+    ``kind`` (Ф6) is the second such choice, on a different axis: it decides which ENTRY SHAPE the
+    category uses — a plain bill, a booking with a prepayment, or a stay that adds dates, an address
+    and a refundable deposit. Writable for the same reason ``supports_alcohol`` is: a trip that
+    files its villa under «Дом у моря» must be able to say that it is a stay, and inferring it from
+    the name is the closed-vocabulary coupling UX-10 removed.
     """
 
     class Meta:
         model = Category
         # EXPLICIT fields — never "__all__" (T-02-19). Must equal the frontend Category zod schema.
-        fields = ["id", "name", "supports_alcohol", "status"]
+        fields = ["id", "name", "supports_alcohol", "kind", "status"]
         read_only_fields = ["id", "status"]
 
     def validate_name(self, value):
@@ -600,3 +792,152 @@ class CategorySerializer(serializers.ModelSerializer):
         if not name:
             raise serializers.ValidationError("Category name must not be blank.")
         return name
+
+
+# --------------------------------------------------------------------------- #
+# Ф6 — the three booking ACTION bodies (Э2 «Внести остаток», Э4 «Отменить», Ж2 «Вернули залог»).
+#
+# Each is a plain ``Serializer``: the view hands ``validated_data`` to the matching service, which
+# owns the lock, the arithmetic guard and the audit. They validate SHAPE + SAME-TRIP references
+# only — the "can this booking still be acted on?" question is the service's, because answering it
+# correctly requires the row lock.
+# --------------------------------------------------------------------------- #
+class BookingSettleSerializer(serializers.Serializer):
+    """«Внести остаток» — how much, from whom, and (optionally) on what day.
+
+    ``payer`` is REQUIRED and deliberately not defaulted to the person who put down the deposit:
+    on a real trip the remainder is very often paid by somebody else, and silently crediting the
+    deposit-payer would move real money onto the wrong wallet — the one class of error this product
+    exists to prevent. The card's mini-form asks, which is why the field has no default here.
+    """
+
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    payer = serializers.IntegerField()
+    #: Defaults to the server's today in the service when omitted; the form pre-fills it.
+    paid_on = serializers.DateField(required=False, allow_null=True)
+
+    def validate_amount(self, value):
+        """A settlement must move money. Zero is a no-op that would still write an audit row.
+
+        ``> 0`` rather than ``>= 0``: the engine rejects a zero Payment line
+        (``PAYMENT_AMOUNT_NOT_POSITIVE``) after the row is written, and a negative one would trip
+        ``ck_payment_amount_nonneg`` as a 500. Raising the engine's own code here makes both a
+        clean, uniform 400 before anything is persisted.
+        """
+        if value <= 0:
+            raise DomainValidationError(
+                PAYMENT_AMOUNT_NOT_POSITIVE, "the amount paid must be greater than zero"
+            )
+        return value
+
+    def validate_payer(self, value):
+        """Same-trip payer (CR-01) — resolved against the view-supplied scoped trip."""
+        trip = self.context["trip"]
+        if not trip.persons.filter(id=value).exists():
+            raise serializers.ValidationError("payer does not belong to this trip.")
+        return value
+
+
+class BookingCancelSerializer(serializers.Serializer):
+    """«Отменить бронь» — which outcome, and why.
+
+    The reason is MANDATORY and non-blank. Cancelling is the one booking action that destroys value
+    for the whole group (either the money comes back and every share vanishes, or it does not and
+    everyone eats a share of the loss), so it is accountable in the same way a delete is — the
+    server writes an audited ``edit`` and, for a refund, a ``disable`` on top.
+    """
+
+    outcome = serializers.ChoiceField(choices=[Booking.OUTCOME_REFUNDED, Booking.OUTCOME_BURNED])
+    reason = serializers.CharField(max_length=500, trim_whitespace=True)
+
+    def validate_reason(self, value):
+        """Reject a whitespace-only reason before the audit primitive does, with a field message.
+
+        ``write_audit`` would refuse it too (``AUDIT_ACTOR_REASON_REQUIRED``), but as a generic
+        code with no field attached — and this sheet has exactly one text input to point at.
+        """
+        reason = (value or "").strip()
+        if not reason:
+            raise serializers.ValidationError("A reason is required to cancel a booking.")
+        return reason
+
+
+# --------------------------------------------------------------------------- #
+# Ф6 — the discussion thread (Ж2): one READ shape, one write body, one pin body.
+# --------------------------------------------------------------------------- #
+class ExpenseMessageSerializer(serializers.ModelSerializer):
+    """A thread message for the card — output-only, with the two names the bubble needs.
+
+    EXPLICIT ``fields`` (never ``__all__`` — T-02-19) and every field read-only: ``author``,
+    ``expense`` and ``pinned_by`` are server-set, and a client that could mass-assign ``author``
+    could put words in another member's mouth.
+
+    ``author_person`` is the ONE derived field, and it is what makes the bubble render: the thread
+    is written by USERS, but the trip speaks in PARTICIPANTS — the avatar's duet colour, the name
+    over the bubble and «закрепил Женя» are all keyed by ``Person.id``. Resolving it server-side
+    keeps the client from having to reverse a user->person map it would otherwise need to build on
+    every render. ``None`` for an author who has not claimed a participant (a trip owner who only
+    watches), and the client falls back to a neutral avatar rather than inventing a name.
+    """
+
+    author_person = serializers.SerializerMethodField()
+    author_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExpenseMessage
+        fields = [
+            "id",
+            "expense",
+            "author",
+            "author_person",
+            "author_name",
+            "text",
+            "created_at",
+            "pin_at",
+            "pinned_by",
+            "status",
+        ]
+        read_only_fields = fields
+
+    def _person(self, obj):
+        """The trip Person this message's author claimed, or None.
+
+        Reads ``context["persons_by_user"]`` — a map the VIEW builds ONCE per request. Looking the
+        person up per message would be one query per bubble, and a thread is the one place on the
+        card with an unbounded number of rows.
+        """
+        return (self.context.get("persons_by_user") or {}).get(obj.author_id)
+
+    def get_author_person(self, obj):
+        person = self._person(obj)
+        return person.id if person else None
+
+    def get_author_name(self, obj):
+        person = self._person(obj)
+        return person.display_name if person else None
+
+
+class ExpenseMessageWriteSerializer(serializers.Serializer):
+    """The «Написать…» body — just the text; author, expense and trip are server-set."""
+
+    text = serializers.CharField(max_length=1000, trim_whitespace=True)
+
+    def validate_text(self, value):
+        """No empty bubbles. ``trim_whitespace`` already strips, so this catches the all-space case."""
+        text = (value or "").strip()
+        if not text:
+            raise serializers.ValidationError("A message cannot be empty.")
+        return text
+
+
+class MessagePinSerializer(serializers.Serializer):
+    """«Закрепить напоминанием» — which message, and when it should start showing.
+
+    ``pin_at`` is nullable and that is the UNPIN: one endpoint, two meanings, because "remove the
+    reminder" is the same user gesture reversed and a second route would duplicate the membership
+    scoping for no gain. The ``message`` id is validated against the EXPENSE in the view (it has the
+    scoped expense; this serializer does not).
+    """
+
+    message = serializers.IntegerField()
+    pin_at = serializers.DateTimeField(required=False, allow_null=True)

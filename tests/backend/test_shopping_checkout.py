@@ -108,7 +108,11 @@ def test_the_payer_is_whoever_stood_at_the_till_even_if_they_settle_through_some
         item_ids=[r.id for r in basket],
     ).json()
 
-    assert body["expense"]["payments"] == [{"payer": people["vika"].id, "amount": "30.00"}]
+    # Ф6 widened the echoed payment row with `paid_on` (a booking's payments land on different
+    # days). NULL here — a checkout is one payment on the expense's own date.
+    assert body["expense"]["payments"] == [
+        {"payer": people["vika"].id, "amount": "30.00", "paid_on": None}
+    ]
     paid = {row["payer"]: row["amount"] for row in body["expense"]["breakdown"]["per_payer_paid"]}
     assert paid[people["tolya"].id] == "30.00", "the wallet that fronted it is Толя's"
     assert people["vika"].id not in paid, "a dependent is not a wallet"

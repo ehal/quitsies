@@ -1,4 +1,4 @@
-"""Model-level gates for the Ф2 ledger additions (migration 0007).
+"""Model-level gates for the Ф2 ledger additions (migration 0008).
 
 Two additive changes, both proved here at the persistence layer — below the service, below the
 API, so a regression is attributed to the schema rather than to whatever is calling it:
@@ -9,7 +9,7 @@ API, so a regression is attributed to the schema rather than to whatever is call
   as ``expense.personal_items`` (the ``related_name`` the service prefetches), and floored at
   zero by a DB CHECK.
 * ``Expense.hidden_from_feed`` — the toast-undo flag (decision D3). What matters here is that it
-  defaults False, so every pre-0007 expense keeps its current feed behaviour, and that it is
+  defaults False, so every pre-0008 expense keeps its current feed behaviour, and that it is
   INDEPENDENT of ``status``: an ordinary soft-delete must not set it.
 
 All assertions are UNMARKED (sqlite-fast) — persistence/constraint checks, never gated behind
@@ -97,7 +97,7 @@ def test_personal_item_amount_check_constraint():
 
 
 def test_personal_item_constraint_and_index_are_named_as_the_migration_created_them():
-    """Pin the constraint/index names 0007 shipped — renaming one silently drops it on migrate."""
+    """Pin the constraint/index names 0008 shipped — renaming one silently drops it on migrate."""
     meta = PersonalItem._meta
     assert {c.name for c in meta.constraints} == {"ck_personalitem_amount_nonneg"}
     assert {i.name for i in meta.indexes} == {"idx_personalitem_trip"}
@@ -186,7 +186,7 @@ def test_personal_item_amount_is_decimal_never_float():
 # Expense.hidden_from_feed — the toast-undo flag (D3)
 # --------------------------------------------------------------------------- #
 def test_expense_hidden_from_feed_defaults_false():
-    """Every expense — including every row that predates 0007 — stays in the feed by default."""
+    """Every expense — including every row that predates 0008 — stays in the feed by default."""
     expense = ExpenseFactory()
     assert Expense.objects.get(pk=expense.pk).hidden_from_feed is False
     assert Expense._meta.get_field("hidden_from_feed").default is False
@@ -224,12 +224,12 @@ def test_hidden_from_feed_survives_a_reload_when_set(user):
 
 
 # --------------------------------------------------------------------------- #
-# Migration 0007 is additive
+# Migration 0008 is additive
 # --------------------------------------------------------------------------- #
-def test_migration_0007_is_additive_for_existing_expenses():
-    """An expense written before 0007 is still fully valid after it — no RunPython needed.
+def test_migration_0008_is_additive_for_existing_expenses():
+    """An expense written before 0008 is still fully valid after it — no RunPython needed.
 
-    "Pre-0007" is modelled the only way it can be at runtime: an expense with no PersonalItem
+    "Pre-0008" is modelled the only way it can be at runtime: an expense with no PersonalItem
     rows at all. Its ``personal_items`` is empty, which the service maps to the empty tuple that
     is ``ExpenseInput.personal_items``' own default — so the bill re-splits to byte-identical
     shares — and ``hidden_from_feed`` is False, so it keeps its current feed behaviour.

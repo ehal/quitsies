@@ -9,7 +9,7 @@ A DRF ``DefaultRouter`` registers the trip-scoped expense + settlement viewsets:
 
 FLAT router routes (Pitfall 8 / Open Question 2): ``trip`` is resolved from the payload/query
 via ``_scoped_trip``, consistent with Phase-2's ``/api/persons/``. The NESTED singleton reads
-(``/api/trips/{id}/balances|reports/`` + the guided ``/api/trips/setup/``) are appended below as
+(``/api/trips/{id}/balances|reports|reminders/`` + the guided ``/api/trips/setup/``) are appended below as
 plain ``path()`` views with a ``trip_id`` kwarg (Plan 04). All routes are trip-membership-scoped
 (TripScopedQuerysetMixin + IsTripMember, or membership-scoped trip resolution on the singletons)
 and require authentication.
@@ -24,6 +24,7 @@ from .views import (
     ExpenseViewSet,
     ReceiptDetailView,
     ReceiptUploadView,
+    RemindersView,
     ReportsView,
     SettlementViewSet,
     TripSetupView,
@@ -45,6 +46,10 @@ urlpatterns = router.urls + [
     path("trips/setup/", TripSetupView.as_view(), name="trip-setup"),
     path("trips/<int:trip_id>/balances/", BalancesView.as_view(), name="trip-balances"),
     path("trips/<int:trip_id>/reports/", ReportsView.as_view(), name="trip-reports"),
+    # Ф6 — the balances screen's booking-remainder banner + due pinned reminders. A sibling
+    # singleton of balances/reports, deliberately NOT folded into the balances payload (that one is
+    # embedded in every write response — see the view's docstring).
+    path("trips/<int:trip_id>/reminders/", RemindersView.as_view(), name="trip-reminders"),
     # Phase 4 — receipts: multipart upload nested under an expense + the auth-gated serve/detail.
     # ``name="receipt-detail"`` is LOAD-BEARING — ReceiptReadSerializer.get_url does
     # reverse("receipt-detail", args=[obj.id]); a rename breaks the serializer's url field. The

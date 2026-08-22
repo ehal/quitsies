@@ -25,7 +25,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 
-import { getBalances } from "../../api/trips";
+import { getBalances, getReminders } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
 import { participantsWord, transfersWord } from "../../lib/plural";
@@ -48,6 +48,7 @@ import {
 } from "../../components";
 import type { BalancesT, PersonT } from "../../api/dto";
 import { AllSettled } from "./AllSettled";
+import { BookingReminders } from "./BookingReminders";
 import { BalanceAnswerCard } from "./BalanceAnswerCard";
 import type { PayerNet } from "./BalanceAnswerCard";
 import { TransferRow } from "./TransferRow";
@@ -104,6 +105,16 @@ export function BalancesPage() {
     enabled: Number.isFinite(tripId),
   });
 
+  // Ф6 — the booking-remainder + pinned-reminder banners. A SEPARATE query from the balances on
+  // purpose: this screen's job is «кто кому должен», and a reminders fetch that fails (or is slow)
+  // must cost one banner, not the answer. Its error is deliberately never read — there is no
+  // reading of «мы не смогли загрузить напоминание» that helps anyone.
+  const remindersQuery = useQuery({
+    queryKey: queryKeys.reminders(tripId),
+    queryFn: () => getReminders(tripId),
+    enabled: Number.isFinite(tripId),
+  });
+
   const tripName = trip?.name;
   const hrefFor = tripHrefFor(tripId);
   // Ф5 — the «Покупки» nav cell carries the number of unbought rows, and it has to move while
@@ -152,6 +163,19 @@ export function BalancesPage() {
         >
           Приложение пока не знает, кто из участников — вы, поэтому личный итог не показан.
         </Banner>
+      ) : null}
+
+      {/* Ф6 — «Невнесённый остаток виден там, где смотрят деньги». Above the ledger, because it
+          is a deadline and the ledger is a state; suppressed while the screen is loading or
+          failing so it never competes with those readings, exactly like the «Отметьте, кто вы»
+          banner above it. */}
+      {state !== "loading" && state !== "error" && remindersQuery.data && currency ? (
+        <BookingReminders
+          reminders={remindersQuery.data}
+          tripId={tripId}
+          currency={currency}
+          minorUnits={minorUnits}
+        />
       ) : null}
 
       {state === "loading" ? (

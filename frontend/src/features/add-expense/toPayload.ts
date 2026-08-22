@@ -26,6 +26,7 @@
 
 import type {
   AlcoholInput,
+  BookingInput,
   ExpenseWriteBody,
   ParticipationInput,
   PaymentInput,
@@ -42,6 +43,30 @@ import type { ExpenseFormState } from "./expenseFormReducer";
  * Pure structural re-shape, NOT money math (no rounding, no arithmetic).
  */
 const dot = (s: string): string => s.trim().replace(",", ".");
+
+/**
+ * Ф6 — the booking overlay handed to {@link toPayload}.
+ *
+ * `booking` is the row itself (price, deadline, stay fields, deposit). The other two fields exist
+ * because a booking makes the form's sum field mean the PRICE, while the expense must still record
+ * only what was actually paid — so the body's `total` (and sometimes its `payments`) have to be
+ * replaced by something other than what the survey holds:
+ *
+ * * CREATE with a prepayment — both are overridden: `total` and the single deposit `payments` row.
+ * * EDIT of a booking — only `total` is, and it is the total the SERVER already recorded. The
+ *   payments are lifecycle facts written by «Внести остаток» and are carried back untouched from
+ *   the hydrated survey (see BookingSection's `paidLocked`); re-deriving the total from them would
+ *   be the client adding money up.
+ * * A booking with no prepayment at all (a stay paid in full) — neither: the expense total IS the
+ *   price, and the ordinary payer rows split it.
+ */
+export interface BookingOverlay {
+  booking: BookingInput;
+  /** Replaces the body's `total` (see above). Omit to keep the survey's own. */
+  total?: string;
+  /** Replaces the body's `payments` (create-with-prepayment only). Omit to keep the payer rows. */
+  payments?: PaymentInput[];
+}
 
 /**
  * Build the real composite-expense body from the v2 form state + the active trip id.
@@ -61,9 +86,16 @@ const dot = (s: string): string => s.trim().replace(",", ".");
  *   «чек − Σ соплательщиков»; a frozen primary and every co-payer carry what was typed.
  * - `trip`/`category`/`title`/`date`/`total` are the scalars; money is always a STRING.
  *
+ * - `booking` (Ф6): an optional OVERLAY, and the one thing that can override `total`/`payments`
+ *   after they have been built — see {@link BookingOverlay} and the comment at the override.
+ *
  * The receipt is a separate, optional, post-create endpoint, so no receipt key is part of this body.
  */
-export function toPayload(state: ExpenseFormState, tripId: number): ExpenseWriteBody {
+export function toPayload(
+  state: ExpenseFormState,
+  tripId: number,
+  booking?: BookingOverlay | null,
+): ExpenseWriteBody {
   // The eater/alcohol dimensions only apply where their section was on screen. This mirrors the
   // v2 section reveal exactly — a dimension the user was never asked about is never submitted.
   const asksWhoAte = state.categorySupportsAlcohol;
@@ -90,6 +122,10 @@ export function toPayload(state: ExpenseFormState, tripId: number): ExpenseWrite
   const payments: PaymentInput[] = payerAmounts(state).map((p) => ({
     payer: p.memberId,
     amount: dot(p.amount),
+    // Ф6 — carry back the recorded day when there is one (a booking's deposit and remainder are
+    // paid on different days). `undefined` for every ordinary bill, and the key is then simply
+    // absent from the body, exactly as before Ф6.
+    ...(p.paidOn ? { paid_on: p.paidOn } : {}),
   }));
 
   // A DISH FOR SOMEONE WHO IS NOT ON THE BILL IS NEVER EMITTED. This is the client mirror of the
@@ -110,7 +146,7 @@ export function toPayload(state: ExpenseFormState, tripId: number): ExpenseWrite
         : { person: item.memberId, title, amount: dot(item.amount) };
     });
 
-  return {
+  const body: ExpenseWriteBody = {
     trip: tripId,
     category: state.categoryId,
     // Trimmed here as well as server-side so an all-whitespace name is sent as "" rather than as a
@@ -123,5 +159,26 @@ export function toPayload(state: ExpenseFormState, tripId: number): ExpenseWrite
     alcohol,
     payments,
     personal_items,
+  };
+
+  if (!booking) return body;
+
+  // Ф6 — THE ONE PLACE THE BOOKING SHIFT HAPPENS.
+  //
+  // With a prepayment on, the form's sum field is the PRICE and the expense records only what was
+  // actually handed over, so `total` (and, on create, `payments`) are replaced by the deposit.
+  // Without one (a stay recorded in full) the expense keeps its own total and payer rows, and the
+  // booking rides alongside carrying the price, the deadline, the dates, the address and the
+  // deposit.
+  //
+  // The override is applied HERE, at the single seam that builds the wire body, rather than in the
+  // page: the whole reason this module exists is that the survey shape and the API shape differ,
+  // and "the total means something different when a booking is attached" is exactly that kind of
+  // difference.
+  return {
+    ...body,
+    ...(booking.total !== undefined ? { total: dot(booking.total) } : {}),
+    ...(booking.payments !== undefined ? { payments: booking.payments } : {}),
+    booking: booking.booking,
   };
 }

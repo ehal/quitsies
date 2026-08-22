@@ -2,7 +2,7 @@
 
 All UNMARKED (sqlite-fast) — correctness assertions that MUST run on every default ``pytest``.
 ``POST /api/trips/setup/`` configures a brand-new trip (owner = requester) + its participants +
-the payer overlay + currency + the three default categories (Food alcohol-capable; Store/Excursion
+the payer overlay + currency + the four default categories (Food alcohol-capable; Store/Excursion
 not) in ONE atomic transaction. Covers:
 
   * guided setup atomic (TRIP-02): the response returns the created trip + persons + categories;
@@ -63,14 +63,15 @@ def test_guided_setup_creates_trip_persons_overlay_categories(api_client):
     assert bdep.settled_by_id == b_id
 
     # Three default categories returned + persisted.
-    assert len(data["categories"]) == 3
+    # Ф6 seeds a FOURTH default, «Жильё» — see the kinds assertion in the sibling test.
+    assert len(data["categories"]) == 4
 
 
 # --------------------------------------------------------------------------- #
-# Default categories — exactly Food/Store/Excursion, only Food supports_alcohol
+# Default categories — exactly Food/Store/Excursion/Housing, only Food supports_alcohol
 # --------------------------------------------------------------------------- #
-def test_setup_seeds_three_default_categories(api_client):
-    """After setup, exactly Food/Store/Excursion exist with the correct supports_alcohol flags."""
+def test_setup_seeds_the_default_categories(api_client):
+    """After setup, exactly the four seeds exist with the correct supports_alcohol flags."""
     owner = UserFactory()
     api_client.force_authenticate(user=owner)
 
@@ -83,7 +84,14 @@ def test_setup_seeds_three_default_categories(api_client):
     trip = Trip.objects.get(id=resp.json()["trip"]["id"])
 
     cats = {c.name: c.supports_alcohol for c in Category.objects.filter(trip=trip)}
-    assert cats == {"Еда": True, "Магазин": False, "Экскурсия": False}
+    assert cats == {
+        "Еда": True,
+        "Магазин": False,
+        "Экскурсия": False,
+        # Ф6 — the fourth default. Alcohol-free like the other two non-food seeds; what makes it
+        # different is its `kind`, asserted in tests/backend/test_bookings_api.py.
+        "Жильё": False,
+    }
 
 
 def test_setup_defaults_currency_to_eur(api_client):

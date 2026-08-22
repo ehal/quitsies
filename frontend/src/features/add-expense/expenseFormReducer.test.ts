@@ -1102,3 +1102,60 @@ describe("retyping the total does not destroy money already entered", () => {
     expect(moneyFields(s)).toEqual(["", "54.00", "24.40", "86.40"]);
   });
 });
+
+describe("Ф6 — `paidOn`: the recorded payment day rides on the payer row", () => {
+  const hydrated = () =>
+    expenseFormReducer(seed(), {
+      type: "hydrate",
+      members: ROSTER,
+      categoryId: 8,
+      categorySupportsAlcohol: false,
+      categoryName: "Жильё",
+      title: "Вилла",
+      date: "2026-05-01",
+      total: "500.00",
+      participations: ROSTER.map((m) => ({ person: m.id, ate: true, drank: false })),
+      alcoholLines: [],
+      personalItems: [],
+      payers: [
+        { memberId: ROSTER[0].id, amount: "216.00", paidOn: "2026-08-21" },
+        { memberId: ROSTER[2].id, amount: "284.00", paidOn: "2026-08-25" },
+      ],
+    });
+
+  it("hydrate keeps it on the rows", () => {
+    const s = hydrated();
+    expect(s.payers.rows.map((r) => r.paidOn)).toEqual(["2026-08-21", "2026-08-25"]);
+  });
+
+  it("`payerAmounts` — the selector `toPayload` reads — emits it", () => {
+    // THE SEAM THAT COSTS MONEY IF IT IS FORGOTTEN. This selector REBUILDS each row field by
+    // field instead of spreading it, so it is the one place the day can silently fall off.
+    expect(payerAmounts(hydrated()).map((r) => r.paidOn)).toEqual(["2026-08-21", "2026-08-25"]);
+  });
+
+  it("a co-payer clamp, a level-up and a total commit all leave it alone", () => {
+    let s = hydrated();
+    s = expenseFormReducer(s, { type: "setPayerAmount", index: 1, amount: "300.00" });
+    s = expenseFormReducer(s, { type: "levelUpPayers" });
+    s = commitTotalEdit(s);
+    expect(s.payers.rows.map((r) => r.paidOn)).toEqual(["2026-08-21", "2026-08-25"]);
+  });
+
+  it("is undefined on a row nobody recorded — an ordinary bill is untouched by Ф6", () => {
+    const s = expenseFormReducer(seed(), {
+      type: "addPayer",
+    });
+    expect(payerAmounts(s).every((r) => r.paidOn === undefined)).toBe(true);
+  });
+});
+
+describe("Ф6 — the booking section is the one section that starts OPEN", () => {
+  it("because a booking has no right default to state as a fact", () => {
+    const s = seed();
+    expect(s.expanded.booking).toBe(true);
+    // …and every other section still starts closed, which is the v2 rule this is the exception to.
+    expect(s.expanded.participants).toBe(false);
+    expect(s.expanded.payers).toBe(false);
+  });
+});

@@ -50,6 +50,51 @@ export const Person = z.object({
   status: StatusEnum,
 });
 
+// Ф6 — the booking overlay. EVERY derived reading here is server-computed: `remaining` is a
+// money subtraction, `projected_per_head` and `per_night` are per-head nominals from the engine,
+// `nights` and `days_left` are calendar arithmetic the server owns so the card and the balances
+// banner can never disagree about what day it is. The SPA renders these strings and derives none
+// of them (CLAUDE.md §5 — the client never does money math).
+export const BookingStatus = z.enum(["booked", "paid", "cancelled"]);
+export const BookingOutcome = z.enum(["refunded", "burned"]);
+
+export const BookingRead = z.object({
+  status: BookingStatus,
+  /** Only ever set on a cancelled booking — «Вернули» (reversed) vs «Сгорела» (loss stays split). */
+  cancel_outcome: BookingOutcome.nullable(),
+  full_price: z.string(), // MONEY = string
+  /** What has ACTUALLY been paid — identical to the expense total, which is the whole point. */
+  paid: z.string(), // MONEY = string
+  remaining: z.string(), // MONEY = string
+  due_date: z.string().nullable(),
+  /** Signed: positive while the deadline is ahead, negative once it has passed. Non-money. */
+  days_left: z.number().nullable(),
+  /** «После полной оплаты · по €40.00» — a projection, never summed into anything. */
+  projected_per_head: z.string().nullable(),
+  check_in: z.string().nullable(),
+  check_out: z.string().nullable(),
+  nights: z.number().nullable(),
+  per_night: z.string().nullable(), // MONEY = string
+  address: z.string(),
+  listing_url: z.string(),
+  deposit: z
+    .object({
+      amount: z.string(), // MONEY = string
+      holder: z.number().nullable(),
+      returned_at: z.string().nullable(),
+    })
+    .nullable(),
+});
+
+// The THREE fields a history row needs to describe a booking honestly: its status (so a cancelled
+// one can read «Катамаран (отменено)»), its outcome, and the full price (so the row's own `total`
+// — which is only what has been PAID — is not mistaken for what the thing cost).
+export const BookingSummary = z.object({
+  status: BookingStatus,
+  cancel_outcome: BookingOutcome.nullable(),
+  full_price: z.string(), // MONEY = string
+});
+
 // History list rows + restore body — ExpenseReadSerializer fields
 // = [id,trip,category,date,total,status,created_by,created_at]. total is a STRING.
 export const ExpenseRead = z.object({
@@ -71,6 +116,9 @@ export const ExpenseRead = z.object({
   // the same reason as `title` above — a deploy skew (new bundle, older server) must degrade to
   // "payer unknown" on one meta line, not fail .parse() and blank the whole history screen.
   payers: z.array(z.number()).default([]),
+  // Ф6 — `null` for an ordinary bill. `.optional()` for the deploy-skew reason the two fields above
+  // document: an older server omits it and the row renders as it always did.
+  booking: BookingSummary.nullable().optional(),
   created_by: z.number(),
   created_at: z.string(),
 });
@@ -216,12 +264,31 @@ export const ReceiptRead = z.object({
 // the POST /api/trips/setup/ body does not — those categories are freshly created, so "active" is
 // the only value they could have. Defaulting keeps one Category type across both without either a
 // second schema or a backend field that exists only to satisfy the parser.
+// Ф6 — a category's ENTRY SHAPE, on a different axis from `supports_alcohol`:
+//   plain   — an ordinary bill, split now
+//   booking — a prepayment: a full price, a deposit, a deadline, «внести остаток»
+//   stay    — a booking that also has a roof: check-in/out, address, listing, refundable deposit
+// `.default("plain")` for the usual deploy-skew reason: an older server omits the key, and every
+// screen must then behave exactly as it did before Ф6 rather than failing .parse().
+export const CategoryKind = z.enum(["plain", "booking", "stay"]);
+
 export const Category = z.object({
   id: z.number(),
   name: z.string(),
   supports_alcohol: z.boolean(),
+  kind: CategoryKind.default("plain"),
   status: StatusEnum.default("active"),
 });
+
+/** True when this category's expenses may carry a booking (a prepayment or a full stay). */
+export function supportsBooking(category: { kind?: z.infer<typeof CategoryKind> }): boolean {
+  return category.kind === "booking" || category.kind === "stay";
+}
+
+/** True when the category additionally takes dates, an address, a listing link and a deposit. */
+export function supportsStay(category: { kind?: z.infer<typeof CategoryKind> }): boolean {
+  return category.kind === "stay";
+}
 
 // GET /api/categories/?trip= — a PLAIN array of Category (not paginated; the cursor paginator is
 // expenses/settlements-only). The field names already match Category verbatim (zero divergence).
@@ -278,6 +345,10 @@ export const ExpenseDetail = z.object({
     z.object({
       payer: z.number(),
       amount: z.string(), // MONEY = string
+      // Ф6 — when THIS contribution was handed over. `null` on an ordinary bill (the expense's own
+      // date is the answer for every row); a booking's deposit and remainder differ, which is what
+      // lets the card say «предоплату внёс Женя · 21.08» and «остаток внёс Толя · 25.08».
+      paid_on: z.string().nullable().optional(),
     }),
   ),
   alcohol_lines: z.array(
@@ -288,6 +359,10 @@ export const ExpenseDetail = z.object({
     }),
   ),
   receipt: ReceiptRead.nullable(),
+  // Ф6 — the prepayment overlay, or null for an ordinary bill. `.optional()` on top of
+  // `.nullable()` for deploy skew: a pre-Ф6 server omits the key entirely, and that must cost the
+  // booking panel, not the whole card.
+  booking: BookingRead.nullable().optional(),
   // Ф2's personal line items — a dish one person ordered for themselves, charged to them in full
   // and NOT spread over the eaters («Отдельно: Юля — €24.40» in the card's split story).
   //
@@ -406,6 +481,59 @@ export const InvitationPreview = z.object({
   expires_at: z.string(),
 });
 
+// Ф6 — one message in an expense's discussion thread (GET/POST /api/expenses/:id/messages/).
+//
+// `author` is a USER id; `author_person` is the trip PARTICIPANT that user claimed, resolved
+// server-side because the bubble is rendered in participant terms — the duet avatar colour and the
+// name over the text are both keyed by Person. Both are nullable for an author who never claimed a
+// participant, and the bubble then falls back to a neutral avatar rather than inventing a name.
+export const ExpenseMessage = z.object({
+  id: z.number(),
+  expense: z.number(),
+  author: z.number(),
+  author_person: z.number().nullable(),
+  author_name: z.string().nullable(),
+  text: z.string(),
+  created_at: z.string(),
+  /** When set, THIS message is the expense's one pinned reminder, shown from that moment on. */
+  pin_at: z.string().nullable(),
+  pinned_by: z.number().nullable(),
+  status: StatusEnum,
+});
+
+export const ExpenseMessageList = z.array(ExpenseMessage);
+
+// GET /api/trips/:id/reminders/ — the two things the balances screen says that are not balances.
+//
+// `outstanding_total` is server-computed on purpose: the collapsed «2 брони ждут остатка — €340»
+// line is a SUM OF MONEY, and the client adding up `remaining` strings to render it would be
+// exactly the client-side money math the project bans.
+export const Reminders = z.object({
+  bookings: z.array(
+    z.object({
+      expense: z.number(),
+      title: z.string(),
+      category_name: z.string(),
+      full_price: z.string(), // MONEY = string
+      paid: z.string(), // MONEY = string
+      remaining: z.string(), // MONEY = string
+      due_date: z.string().nullable(),
+      days_left: z.number().nullable(),
+    }),
+  ),
+  outstanding_total: z.string(), // MONEY = string
+  pins: z.array(
+    z.object({
+      expense: z.number(),
+      expense_title: z.string(),
+      message: z.number(),
+      text: z.string(),
+      pinned_by: z.string().nullable(),
+      pin_at: z.string(),
+    }),
+  ),
+});
+
 // --------------------------------------------------------------------------- //
 // Ф5 — shopping lists (apps/shopping/services.serialize_list / serialize_item).
 // --------------------------------------------------------------------------- //
@@ -481,6 +609,12 @@ export type ExpenseDetailT = z.infer<typeof ExpenseDetail>;
 export type ReportsT = z.infer<typeof Reports>;
 export type SettlementT = z.infer<typeof Settlement>;
 export type CategoryT = z.infer<typeof Category>;
+export type CategoryKindT = z.infer<typeof CategoryKind>;
+export type BookingT = z.infer<typeof BookingRead>;
+export type BookingStatusT = z.infer<typeof BookingStatus>;
+export type BookingOutcomeT = z.infer<typeof BookingOutcome>;
+export type ExpenseMessageT = z.infer<typeof ExpenseMessage>;
+export type RemindersT = z.infer<typeof Reminders>;
 export type CategoryListT = z.infer<typeof CategoryList>;
 export type TripSetupResultT = z.infer<typeof TripSetupResult>;
 export type ReceiptReadT = z.infer<typeof ReceiptRead>;

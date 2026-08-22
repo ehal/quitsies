@@ -27,7 +27,11 @@ export type IconName =
   | "info" // info circle — info banner
   | "alert" // alert circle — error banner
   | "luggage" // suitcase glyph — trip avatar placeholder
-  | "cart"; // shopping trolley — Покупки nav (Ф5)
+  | "cart" // shopping trolley — Покупки nav (Ф5)
+  | "pin" // map marker — a stay's address (Ф6)
+  | "link" // chain — the listing a stay was booked from (Ф6)
+  | "bell" // bell — a pinned reminder (Ф6)
+  | "send"; // arrow up — post a thread message (Ф6)
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, "ref"> {
   /** Glyph to render. */
@@ -103,6 +107,31 @@ const PATHS: Record<IconName, React.ReactNode> = {
   ),
   // design/balances.html L112 — suitcase / trip placeholder
   luggage: <path d="M3 20h18M7 20c0-5 2-9 5-13M12 7c2 1 4 3 5 6M12 7c-2 1-4 1-6 0M12 7c2-1 3-3 3-5" />,
+  // Ф6 — «Покупки и предоплата» Ж1/Ж2, ported verbatim from the mockup's inline SVGs.
+  pin: (
+    <>
+      <path d="M12 21s-6.5-5.2-6.5-10a6.5 6.5 0 0 1 13 0c0 4.8-6.5 10-6.5 10z" />
+      <circle cx="12" cy="11" r="2.3" />
+    </>
+  ),
+  link: (
+    <>
+      <path d="M10 13a4 4 0 0 0 6 .4l2.5-2.5a4 4 0 1 0-5.7-5.7L11.6 6.4" />
+      <path d="M14 11a4 4 0 0 0-6-.4L5.5 13.1a4 4 0 1 0 5.7 5.7l1.2-1.2" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+    </>
+  ),
+  send: (
+    <>
+      <path d="M12 19V5" />
+      <path d="M5 12l7-7 7 7" />
+    </>
+  ),
   // «Покупки и предоплата» Л1 — the trolley, ported verbatim from the mockup's nav cell.
   cart: (
     <>

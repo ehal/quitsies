@@ -171,8 +171,9 @@ plate. That third layer now exists end to end:
   partitions into three layers (`food + alcohol + personal == total`), and the dish is the one
   thing that never goes through the Hamilton allocator — see `ENGINE.md` and CC-73..CC-78. The
   flagship arithmetic the brief names, `108.00/5 + 24.40 + 54.00/2 == 186.40`, is a pinned test;
-- `PersonalItem` is the 4th child relation on an expense, added by migration `0007` alongside
-  `Expense.hidden_from_feed`. Purely additive: existing expenses have zero dish rows, which the
+- `PersonalItem` is the 4th child relation on an expense, added by migration `0008` alongside
+  `Expense.hidden_from_feed` (it was authored as `0007` and renumbered when Ф6 landed its own `0007`
+  in the same app — two heads that git merges silently, see PHASE-2-NOTES §6). Purely additive: existing expenses have zero dish rows, which the
   service maps to an empty tuple, so **every historical bill re-splits to byte-identical shares**;
 - the service bridge threads dishes through create, edit (full replace), the audit before/after
   snapshot, and the idempotency payload hash — that last one deliberately, because a same-key

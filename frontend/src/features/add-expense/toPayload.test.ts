@@ -298,3 +298,132 @@ describe("toPayload — a category without alcohol (no «кто ел», no dishe
     expect(body.payments).toEqual([{ payer: 11, amount: "23.80" }]);
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Ф6 — the booking overlay, and the payment DAY that rides on the payer rows    //
+// --------------------------------------------------------------------------- //
+
+describe("toPayload — Ф6: the booking overlay", () => {
+  /** A store bill (no «кто ел», no alcohol) — the shape every booking category actually has. */
+  function excursion(total: string): ExpenseFormState {
+    return run(
+      initialFormState({ members: ROSTER, now: FRIDAY_DINNER }),
+      { type: "setCategory", categoryId: STORE_CATEGORY, supportsAlcohol: false, name: "Экскурсии" },
+      { type: "setTotal", total },
+    );
+  }
+
+  const BOOKING = {
+    full_price: "240.00",
+    due_date: "2026-08-20",
+    check_in: null,
+    check_out: null,
+    address: "",
+    listing_url: "",
+    deposit_amount: null,
+    deposit_holder: null,
+  };
+
+  it("without an overlay the body is byte-identical to a plain expense (no `booking` key at all)", () => {
+    const body = toPayload(excursion("240.00"), TRIP_ID);
+    expect("booking" in body).toBe(false);
+    expect(body.total).toBe("240.00");
+  });
+
+  it("CREATE with a prepayment: the ledger records the DEPOSIT, the price rides alongside", () => {
+    const body = toPayload(excursion("240.00"), TRIP_ID, {
+      booking: BOOKING,
+      total: "50.00",
+      payments: [{ payer: 11, amount: "50.00", paid_on: "2026-08-21" }],
+    });
+    // «в балансы идёт только внесённое», expressed as a payload.
+    expect(body.total).toBe("50.00");
+    expect(body.payments).toEqual([{ payer: 11, amount: "50.00", paid_on: "2026-08-21" }]);
+    expect(body.booking?.full_price).toBe("240.00");
+  });
+
+  it("EDIT: only the total is overridden — the payer rows ride back untouched", () => {
+    const body = toPayload(excursion("240.00"), TRIP_ID, { booking: BOOKING, total: "50.00" });
+    expect(body.total).toBe("50.00");
+    // The survey's own payer rows, NOT a single re-derived deposit row.
+    expect(body.payments).toEqual([{ payer: 11, amount: "240.00" }]);
+  });
+
+  it("a booking paid in full overrides neither: the expense total IS the price", () => {
+    const body = toPayload(excursion("240.00"), TRIP_ID, { booking: BOOKING });
+    expect(body.total).toBe("240.00");
+    expect(body.payments).toEqual([{ payer: 11, amount: "240.00" }]);
+    expect(body.booking).toEqual(BOOKING);
+  });
+
+  it("a comma decimal in the overridden total still becomes a dot at this boundary", () => {
+    const body = toPayload(excursion("240,00"), TRIP_ID, { booking: BOOKING, total: "50,00" });
+    expect(body.total).toBe("50.00");
+  });
+});
+
+describe("toPayload — Ф6: `paid_on` on a payer row", () => {
+  it("is ABSENT for an ordinary bill — the body is exactly what it was before Ф6", () => {
+    const body = toPayload(
+      run(
+        initialFormState({ members: ROSTER, now: FRIDAY_DINNER }),
+        { type: "setCategory", categoryId: STORE_CATEGORY, supportsAlcohol: false, name: "Магазин" },
+        { type: "setTotal", total: "23.80" },
+      ),
+      TRIP_ID,
+    );
+    expect(body.payments).toEqual([{ payer: 11, amount: "23.80" }]);
+    expect("paid_on" in body.payments[0]).toBe(false);
+  });
+
+  it("carries the RECORDED day of each payment through hydrate → payload, unchanged", () => {
+    // A part-paid booking, hydrated: two payments, two people, two days.
+    const s = expenseFormReducer(initialFormState({ members: ROSTER, now: FRIDAY_DINNER }), {
+      type: "hydrate",
+      members: ROSTER,
+      categoryId: STORE_CATEGORY,
+      categorySupportsAlcohol: false,
+      categoryName: "Жильё",
+      title: "Вилла в Ханье",
+      date: "2026-05-01",
+      total: "500.00",
+      participations: ROSTER.map((m) => ({ person: m.id, ate: true, drank: false })),
+      alcoholLines: [],
+      personalItems: [],
+      payers: [
+        { memberId: 11, amount: "216.00", paidOn: "2026-08-21" },
+        { memberId: 13, amount: "284.00", paidOn: "2026-08-25" },
+      ],
+    });
+
+    // NOT TOUCHED. Straight back out again.
+    const body = toPayload(s, TRIP_ID);
+    expect(body.payments).toEqual([
+      { payer: 11, amount: "216.00", paid_on: "2026-08-21" },
+      { payer: 13, amount: "284.00", paid_on: "2026-08-25" },
+    ]);
+  });
+
+  it("survives an edit of the AMOUNTS — the day is not the thing being corrected", () => {
+    let s = expenseFormReducer(initialFormState({ members: ROSTER, now: FRIDAY_DINNER }), {
+      type: "hydrate",
+      members: ROSTER,
+      categoryId: STORE_CATEGORY,
+      categorySupportsAlcohol: false,
+      categoryName: "Жильё",
+      title: "Вилла",
+      date: "2026-05-01",
+      total: "500.00",
+      participations: ROSTER.map((m) => ({ person: m.id, ate: true, drank: false })),
+      alcoholLines: [],
+      personalItems: [],
+      payers: [
+        { memberId: 11, amount: "216.00", paidOn: "2026-08-21" },
+        { memberId: 13, amount: "284.00", paidOn: "2026-08-25" },
+      ],
+    });
+    s = run(s, { type: "setPayerAmount", index: 1, amount: "280.00" });
+    const body = toPayload(s, TRIP_ID);
+    expect(body.payments[1]).toEqual({ payer: 13, amount: "280.00", paid_on: "2026-08-25" });
+  });
+});

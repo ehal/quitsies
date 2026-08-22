@@ -108,14 +108,52 @@ async function waitForForm() {
 
 /** Wait until the trip's own category chips have resolved and one is selected (UX-10). */
 async function waitForCategories() {
-  await waitFor(() =>
-    expect(
-      within(screen.getByRole("radiogroup", { name: "Категория" })).getByRole("radio", {
-        name: "Еда",
-      }),
-    ).toHaveAttribute("aria-checked", "true"),
+  // 5s, not the 1000ms default. Whichever describe runs FIRST in this file pays the cold-start cost
+  // — module graph, MSW boot, the first React render — and the default budget expires with «Еда»
+  // still aria-checked=false. It surfaced when a recovered describe was inserted at the top of the
+  // file: that test went red in the full suite and green standalone, while the very next test using
+  // this same helper passed in the same run. A per-file ordering accident, not pollution and not a
+  // product defect — so the fix belongs in the budget, and raising it here hardens all ~30 callers.
+  await waitFor(
+    () =>
+      expect(
+        within(screen.getByRole("radiogroup", { name: "Категория" })).getByRole("radio", {
+          name: "Еда",
+        }),
+      ).toHaveAttribute("aria-checked", "true"),
+    { timeout: 5000 },
   );
 }
+
+describe("AddExpensePage — the trip's own category list (UX-10)", () => {
+  // RECOVERED AT THE Ф2/Ф6 MERGE. The old form had this assertion; the v2 rewrite dropped the
+  // whole describe it lived in, and Ф6's ONLY change to this file was a line inside it (adding
+  // «Жильё» as a fourth default). Re-pointed at the v2 radiogroup rather than lost with the file
+  // it was written for.
+  it("offers the trip's own categories, «Жильё» included, and never a REMOVED one", async () => {
+    renderPage();
+    await waitForCategories();
+    const tiles = within(screen.getByRole("radiogroup", { name: "Категория" }))
+      .getAllByRole("radio")
+      .map((b) => b.textContent);
+    // Ф6 added «Жильё» (kind: "stay") as a fourth DEFAULT category, so the picker is five tiles
+    // wide here: the four active seeds plus the trip's own «Паром». «Такси» is `status:"disabled"`
+    // and is filtered out, which is what this assertion has always been about.
+    expect(tiles).toEqual(["Еда", "Магазин", "Экскурсии", "Паром", "Жильё"]);
+    expect(tiles).not.toContain("Такси");
+  });
+
+  it("offers «Своя» as a link to the trip's settings screen", async () => {
+    renderPage();
+    await waitForCategories();
+    // You notice you need «Паром» while entering the ferry ticket — that is where the door to the
+    // category list has to be.
+    expect(screen.getByRole("link", { name: "Своя категория" })).toHaveAttribute(
+      "href",
+      `/trips/${greek.TRIP_ID}/settings`,
+    );
+  });
+});
 
 describe("AddExpensePage — the headline: a typical dinner is 5 in-form taps and 2 numbers", () => {
   it("records the bill with five pointer interactions, no typed text, and an exact POST body", async () => {
