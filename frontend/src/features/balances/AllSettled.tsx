@@ -54,12 +54,21 @@ export function AllSettled({ payers }: AllSettledProps) {
         <h2>Все в расчёте</h2>
         <p>Никто никому не должен — все балансы сведены к нулю.</p>
         {payers.length > 0 ? (
-          <div className="settled-chips" aria-label="Участники, рассчитавшиеся между собой">
+          // `role="list"` for the same reason the shopping chips carry it: `aria-label` on a
+          // roleless <div> is prohibited by ARIA and dropped by the browser, so this sentence -
+          // the one that says WHAT the row of faces is - reached nobody. The roles also give the
+          // Avatars' own names (each renders `aria-label={name}`) a role that may carry them,
+          // instead of a second bare span.
+          <div
+            className="settled-chips"
+            role="list"
+            aria-label="Участники, рассчитавшиеся между собой"
+          >
             {payers.map((p) => (
               // Ф1: the hand-rolled <span class="avatar payer"> became the real primitive, so
               // these get their duet colour like every other avatar. The overlap separator and
               // the payer ring are box-shadows in the CSS and still draw over the gradient.
-              <Avatar key={p.id} payer name={p.name} personId={p.id} />
+              <Avatar key={p.id} role="listitem" payer name={p.name} personId={p.id} />
             ))}
           </div>
         ) : null}

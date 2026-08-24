@@ -304,6 +304,45 @@ describe("HistoryPage — soft-deleted row + restore", () => {
     // A success toast confirms the restore.
     expect(await screen.findByText("Операция восстановлена")).toBeInTheDocument();
   });
+
+  it("also evicts the restored row's OWN detail cache, so tapping it does not re-open the deleted card", async () => {
+    // The list and the detail screen cache the SAME expense under different keys. This path
+    // invalidated the four trip-wide ledger keys and stopped there, leaving
+    // ['expense', tripId, id] holding the struck-through, "hidden by X" reading. staleTime is 30s
+    // (main.tsx), so a user who restored a row and immediately tapped it got the deleted card back
+    // - restore button and all - with no refetch to correct it.
+    const disabledRow = greek.expenseRows.find((e) => e.id === greek.EXPENSE_IDS.disabledSnacks)!;
+    server.use(
+      http.get("*/api/expenses/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [disabledRow] }),
+      ),
+      http.get("*/api/settlements/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+      http.post("*/api/expenses/:id/restore/", () =>
+        HttpResponse.json({ ...disabledRow, status: "active" }, { status: 200 }),
+      ),
+    );
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const { container } = renderHistory(queryClient);
+
+    const deletedRow = await waitFor(() => {
+      const el = container.querySelector('[data-row="expense-deleted"]') as HTMLElement | null;
+      expect(el).toBeTruthy();
+      return el!;
+    });
+
+    const user = userEvent.setup();
+    await user.click(within(deletedRow).getByRole("button", { name: /Восстановить/ }));
+
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["expense", greek.TRIP_ID, greek.EXPENSE_IDS.disabledSnacks],
+      }),
+    );
+  });
 });
 
 describe("HistoryPage — settlement transfer row", () => {
@@ -363,6 +402,32 @@ describe("HistoryPage — deleting a transfer", () => {
     await user.click(screen.getByRole("button", { name: "Удалить перевод" }));
 
     expect(await screen.findByText("Перевод удалён")).toBeInTheDocument();
+  });
+
+  it("invalidates the WHOLE ledger set, not the three keys it used to spell out", async () => {
+    // This site listed balances + history + settlements + reports by hand. `reminders` was
+    // missing - harmless today (compute_trip_reminders reads Bookings and pinned messages, never
+    // Settlements) but the drift is the point: five money writes each kept their own private idea
+    // of "what a ledger write makes stale" and three of them were already wrong. The set is named
+    // once now, in `invalidateLedger`.
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const user = userEvent.setup();
+    renderHistory(queryClient);
+
+    await user.click(await screen.findByRole("button", { name: "Удалить" }));
+    await screen.findByText("Удалить перевод?");
+    await user.type(screen.getByLabelText("Причина удаления"), "ошиблись суммой");
+    await user.click(screen.getByRole("button", { name: "Удалить перевод" }));
+
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["reminders", greek.TRIP_ID] }),
+    );
+    for (const key of ["balances", "history", "reports"]) {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key, greek.TRIP_ID] });
+    }
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["settlements", greek.TRIP_ID] });
   });
 
   it("refuses to submit a blank reason (no request leaves the client)", async () => {

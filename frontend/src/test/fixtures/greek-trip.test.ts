@@ -105,3 +105,37 @@ describe("greek-trip negative fixture — don't trust the wire", () => {
     expect(Balances.safeParse(greek.legacyBalancesPayload).success).toBe(false);
   });
 });
+
+// --------------------------------------------------------------------------- //
+// THE KEY ITSELF, not the parsed value — `expense_status` on the shopping card
+// (apps/shopping/services.py::serialize_list, emitted on EVERY card).
+//
+// The parse tests above cannot catch a MISSING key here, and that is the point: `expense_status`
+// is `StatusEnum.nullable().default(null)` (api/dto.ts), so a card with the key absent parses
+// exactly like one with the key null. A fixture that omits it therefore models a server that no
+// longer exists while every test around it stays green — which is finding 33's mechanism
+// (`personal_items` vs `personal_line_items` shipped with both halves green). Assert on presence.
+// --------------------------------------------------------------------------- //
+describe("greek-trip — the shopping cards carry every key the server always sends", () => {
+  it.each(greek.shoppingListCards.map((card, i) => [i, card] as const))(
+    "shoppingListCards[%i] has `expense_status` PRESENT, not merely nullish",
+    (_i, card) => {
+      expect("expense_status" in card).toBe(true);
+      expect([null, "active", "disabled"]).toContain(card.expense_status);
+    },
+  );
+
+  it("answers null exactly when the list never became an expense", () => {
+    // `_expense_status` returns None iff `expense_id is None`. A fixture that disagreed would let a
+    // card test pass against a state the server cannot produce — an expense id with no status, or
+    // a status with no expense.
+    for (const card of greek.shoppingListCards) {
+      expect(card.expense_status === null).toBe(card.expense === null);
+    }
+  });
+
+  it("carries onto the Л2 detail shapes too — the banner asks the same question", () => {
+    expect("expense_status" in greek.supermarketDetail).toBe(true);
+    expect("expense_status" in greek.wineDetail).toBe(true);
+  });
+});

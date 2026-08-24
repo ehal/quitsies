@@ -46,7 +46,7 @@ import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { tripHrefFor } from "../../lib/tripNav";
 import { useShoppingBadge } from "../shopping/useShoppingBadge";
 import { useSession } from "../../app/SessionProvider";
-import { toUiError } from "../../lib/errors";
+import { domainMessage, toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
 import { useLogout } from "../../lib/useLogout";
 import {
@@ -73,6 +73,10 @@ const PERSON_REMOVED_REASON = "участник убран в настройка
 const CATEGORY_REMOVED_REASON = "категория убрана в настройках поездки";
 
 const NETWORK_ERROR = "Сервер не ответил. Попробуйте ещё раз.";
+// The fallback for a DOMAIN rejection whose code neither map knows yet. NOT `NETWORK_ERROR`: a 400
+// with a code is the server having read the request and refused it, so blaming the connection sends
+// the user to retry something that will be refused again. Same sentence MembersPage uses.
+const ACTION_REFUSED = "Действие не выполнено — обновите страницу и попробуйте ещё раз.";
 
 // Ф0 fix 9: these three buttons used to sit DISABLED until their field had text in it, which on
 // the cream surface renders as a washed-out control that reads broken rather than waiting — and
@@ -94,6 +98,9 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   PERSON_IN_LEDGER:
     "Этот участник уже есть в записанных расходах или переводах — убрать его нельзя, иначе его " +
     "доля молча разошлась бы по остальным, а балансы перестали бы называть его по имени.",
+  // Its twin, PAYER_IN_LEDGER (the «Оплата через» select below raises it), lives in the SHARED map
+  // in lib/errors.ts — `handleError` falls through to it. Deliberately not copied here: one code,
+  // one sentence, and the shared map is where a screen that is not this one would look.
   CATEGORY_NAME_TAKEN: "Категория с таким названием в поездке уже есть.",
   CATEGORY_LAST_ACTIVE:
     "Это последняя категория — без неё расход будет некуда записать. Сначала добавьте другую.",
@@ -180,7 +187,13 @@ export function TripSettingsPage() {
   function handleError(e: unknown) {
     const ui = toUiError(e);
     if (ui.kind === "domain") {
-      setError(DOMAIN_MESSAGES[ui.code] ?? ui.detail ?? NETWORK_ERROR);
+      // NEVER `ui.detail`. That is the SERVER's own sentence — English, and for the money codes
+      // with the amounts printed in raw minor units. It used to be the second link of this chain,
+      // which is how «Оплата через» answered a PAYER_IN_LEDGER rejection with «This participant
+      // already appears in recorded expenses or transfers while settling for themselves…» to a
+      // Russian-speaking user. The chain is now local copy → the SHARED map (lib/errors) → a
+      // true-but-vague Russian sentence; an unmapped code is a line to add to one of the two maps.
+      setError(DOMAIN_MESSAGES[ui.code] ?? domainMessage(ui.code, ACTION_REFUSED));
       return;
     }
     if (ui.kind === "fields") {

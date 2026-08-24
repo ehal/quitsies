@@ -12,18 +12,23 @@ the surface it was fiction:
     Ignoring view for now») — 19 of the generator's remaining errors — so MEMBER-02, the whole
     join flow, was ABSENT from the document a client would be generated from.
 
-Two kinds of assertion here, and the second is the one that keeps working:
+Three kinds of assertion here, and the second is the one that keeps working:
 
   1. a GENERATION gate — zero warnings and zero errors attributable to ``apps/shopping`` or
-     ``apps/trips``. Scoped to those two apps on purpose: the neighbouring gate in
-     tests/backend/test_expenses_review_fixes.py covers ``apps/expenses`` the same way, and a
-     global assertion in either file would fail on the other's account and get muted, which is how
-     the error count reached 42 in the first place. Widen both once nothing else can regress.
+     ``apps/trips``. It stays scoped to those two apps for the sake of a failure message that
+     names the app; the WHOLE-schema version now lives next door in
+     tests/backend/test_expenses_review_fixes.py, which stopped filtering to ``apps/expenses``
+     once these two were clean. (The filters existed because a global assertion in either file
+     would have failed on the other's account and been muted — which is how the error count
+     reached 42 in the first place.)
   2. a CONFORMANCE gate — for each documented operation, call the real endpoint and compare the
      KEYS of the live JSON against the properties of the schema component it points at, plus the
      status code against the documented ones. A schema can be error-free and still lie; this is
      what catches a service dict growing a field (``expense_status`` did, days ago) while the
      documented shape stays behind.
+  3. one COST gate — ``expense_status`` is read through a forward FK once per card, so the browse
+     screen is only one query because ``get_queryset`` joins ``expense``. Right-by-accident is
+     what the review kept finding; section 4 makes it right-on-purpose.
 
 All UNMARKED (sqlite-fast) per CLAUDE.md.
 """
@@ -250,6 +255,47 @@ def test_soft_deletes_answer_the_documented_204(schema, authenticated_client, us
     )
 
 
+def test_the_invitation_serializer_itself_types_a_missing_participant_as_null():
+    """The SOURCE of the invite row, not the schema-only subclass that wrapped it.
+
+    ``person_display_name`` is a ``SerializerMethodField``; an unannotated one is typed a
+    NON-nullable ``string`` with a generation warning, i.e. the document promises "always a
+    name" for a field that is ``null`` on every invite minted without a participant. Ф7 papered
+    over that with an annotated override on ``apps/trips/views.InvitationReadSerializer`` — which
+    kept the published document honest only for as long as every future reader of the invite row
+    remembered to go through that subclass. This pins the parent in ``apps/trips/serializers.py``
+    directly, by generating a document for a throwaway view that uses it unwrapped: annotate the
+    method and this passes with the field nullable and no complaint; drop the annotation and it
+    fails on both counts, whatever the subclass says.
+    """
+    from apps.trips.serializers import InvitationSerializer
+    from django.urls import path
+    from drf_spectacular.drainage import GENERATOR_STATS
+    from drf_spectacular.generators import SchemaGenerator
+    from drf_spectacular.utils import extend_schema
+    from rest_framework.views import APIView
+
+    class _InvitationProbeView(APIView):
+        @extend_schema(responses={200: InvitationSerializer})
+        def get(self, request):  # pragma: no cover — only ever read by the generator
+            raise NotImplementedError
+
+    GENERATOR_STATS.reset()
+    with GENERATOR_STATS.silence():
+        probe = SchemaGenerator(
+            patterns=[path("__probe__/invitation/", _InvitationProbeView.as_view())]
+        ).get_schema(request=None, public=True)
+    complaints = sorted(
+        list(GENERATOR_STATS._warn_cache) + list(GENERATOR_STATS._error_cache)
+    )
+    GENERATOR_STATS.reset()
+
+    assert complaints == [], "\n".join(complaints)
+    prop = probe["components"]["schemas"]["Invitation"]["properties"]["person_display_name"]
+    assert prop.get("nullable") is True, prop
+    assert prop.get("type") == "string", prop
+
+
 # --------------------------------------------------------------------------- #
 # 3. Conformance — the invitation flow (MEMBER-02), absent from the document entirely.
 # --------------------------------------------------------------------------- #
@@ -301,3 +347,63 @@ def test_preview_and_accept_match_the_documented_shapes(schema, api_client, user
     accepted = api_client.post("/api/invitations/accept/", {"token": raw}, format="json")
     assert accepted.status_code == 200, accepted.content
     _assert_body_matches(schema, "/api/invitations/accept/", "post", accepted)
+
+
+# --------------------------------------------------------------------------- #
+# 4. The join the card shape depends on (``expense_status``).
+# --------------------------------------------------------------------------- #
+def test_the_browse_screen_costs_the_same_no_matter_how_many_lists_became_bills(
+    authenticated_client, user
+):
+    """``expense_status`` is read through a forward FK, once PER CARD — an N+1 unless joined.
+
+    ``serialize_list`` calls ``_expense_status``, which touches ``shopping_list.expense.status``.
+    ``ShoppingListViewSet.get_queryset`` joins ``expense`` and that is the only reason Л1 is one
+    query for the page instead of one per archived list; nothing asserted it, so the join was a
+    line anybody could "tidy away" while every test stayed green. The review has twice caught
+    behaviour that was right by accident — this pins it.
+
+    Counted as a DELTA, not an absolute: the third checkout must not cost a query more than the
+    first. An absolute number would break on any unrelated middleware or savepoint change and get
+    relaxed to meaninglessness; the delta is the actual claim (constant in the number of cards).
+    """
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    trip, people = _trip_with_roster(user)
+
+    def _browse():
+        with CaptureQueriesContext(connection) as captured:
+            resp = authenticated_client.get(LISTS, {"trip": trip.id})
+        assert resp.status_code == 200, resp.content
+        return resp, len(captured)
+
+    def _one_more_bill(n):
+        shopping_list, rows = _stocked_list(trip, user)
+        resp = authenticated_client.post(
+            f"{LISTS}{shopping_list.id}/checkout/",
+            {"total": f"1{n}.00", "payer": people["zhenya"].id, "item_ids": [rows[0].id]},
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+
+    _one_more_bill(1)
+    first_resp, one_bill = _browse()
+
+    _one_more_bill(2)
+    _one_more_bill(3)
+    third_resp, three_bills = _browse()
+
+    # The cards really are reporting a live bill each — otherwise the count proves nothing.
+    def _with_a_bill(resp):
+        return [card for card in resp.json() if card["expense"] is not None]
+
+    assert len(_with_a_bill(first_resp)) == 1
+    assert len(_with_a_bill(third_resp)) == 3
+    assert {card["expense_status"] for card in _with_a_bill(third_resp)} == {"active"}
+
+    assert three_bills == one_bill, (
+        "the browse screen re-queries per archived list: "
+        f"{one_bill} queries for one bill, {three_bills} for three — "
+        "ShoppingListViewSet.get_queryset lost its select_related('expense')"
+    )

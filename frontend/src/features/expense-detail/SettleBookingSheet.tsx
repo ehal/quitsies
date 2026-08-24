@@ -17,7 +17,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { settleBooking } from "../../api/expenses";
-import { queryKeys } from "../../api/queryKeys";
+import { invalidateLedger, queryKeys } from "../../api/queryKeys";
 import { domainMessage, toUiError } from "../../lib/errors";
 import { Banner, Button, Field, Input, Select, Sheet } from "../../components";
 import type { BookingT, PersonT } from "../../api/dto";
@@ -80,13 +80,12 @@ export function SettleBookingSheet({
       settleBooking(expenseId, body),
     onSuccess: async () => {
       // Everything the settlement moved is server-owned: the split, the balances, the feed row's
-      // total, the reports, and the reminders banner that was chasing this very remainder.
+      // total, the reports, and the reminders banner that was chasing this very remainder. Those
+      // four are `invalidateLedger` (api/queryKeys) — named once so no caller can forget the
+      // fourth. The card's own row rides alongside: the id is known only here.
       await Promise.all([
+        invalidateLedger(queryClient, tripId),
         queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
       ]);
       onSettled?.();
       onClose();
@@ -131,11 +130,8 @@ export function SettleBookingSheet({
   /** Re-read the card (and everything the settlement could have moved), then close. */
   async function refreshCard() {
     await Promise.all([
+      invalidateLedger(queryClient, tripId),
       queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
     ]);
     onClose();
   }

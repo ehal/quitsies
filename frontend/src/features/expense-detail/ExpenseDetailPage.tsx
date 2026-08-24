@@ -22,7 +22,7 @@ import { useNavigate, useParams } from "react-router-dom";
 
 import { getExpense, restoreExpense, returnDeposit } from "../../api/expenses";
 import { listCategories } from "../../api/trips";
-import { queryKeys } from "../../api/queryKeys";
+import { invalidateLedger, queryKeys } from "../../api/queryKeys";
 import { formatDayCompact, formatDayNumeric } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
 import { participantsWord, peopleWord, pluralRu } from "../../lib/plural";
@@ -163,15 +163,13 @@ export function ExpenseDetailPage() {
     onSuccess: async () => {
       // The ledger/balances are server-owned — invalidate so the detail re-fetches as active and the
       // dependent views update. Never recompute.
-      // `reminders` rides along for the same reason the delete path invalidates it: a restore puts
-      // an open booking BACK into GET /trips/:id/reminders/, and that key is deliberately separate
-      // from `balances`, so nothing else brings the banner back.
+      // `reminders` rides along inside `invalidateLedger` (api/queryKeys) for the same reason the
+      // delete path needs it: a restore puts an open booking BACK into GET /trips/:id/reminders/,
+      // and that key is deliberately separate from `balances`, so nothing else brings the banner
+      // back. The expense's own row is added here because only this caller knows the id.
       setSelfDeleted(false);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) }),
+        invalidateLedger(queryClient, tripId),
         queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
       ]);
       setToast(RESTORED_TOAST);
@@ -194,6 +192,11 @@ export function ExpenseDetailPage() {
   const depositReturn = useMutation({
     mutationFn: () => returnDeposit(expenseId),
     onSuccess: async () => {
+      // DELIBERATELY NOT `invalidateLedger`. Returning the deposit is a FACT, not a money movement
+      // (services.return_deposit only stamps deposit_returned_at/_by): no payment moves, no total
+      // changes, the booking keeps its status, and the history row's BookingSummary carries only
+      // status/outcome/full_price — so history, reports and reminders cannot have gone stale here.
+      // The card is the one view that shows the stamp; `balances` stays as the cheap belt-and-braces.
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),

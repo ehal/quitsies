@@ -43,10 +43,20 @@ export function ShoppingComposition({ shopping, tripId }: ShoppingCompositionPro
         </span>
       </div>
       <div className="card">
-        <div className="shop-composition" aria-label={`${shopping.items.length} ${itemsWord(shopping.items.length)}`}>
+        {/* `role="list"` is what makes the count audible. The chips ARE a list, and a bare <div>
+            has role `generic` - which ARIA forbids from carrying `aria-label`, so the count used
+            to be dropped by the browser before any screen reader saw it. Naming the role costs no
+            markup and no CSS (both selectors are class-based) and buys the label back, plus the
+            "N items" a list announces for free. */}
+        <div
+          className="shop-composition"
+          role="list"
+          aria-label={`${shopping.items.length} ${itemsWord(shopping.items.length)}`}
+        >
           {shopping.items.map((item) => (
             <span
               key={item.id}
+              role="listitem"
               className={`shop-chip${item.is_alcohol ? " is-alcohol" : ""}`}
             >
               {item.title}

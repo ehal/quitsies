@@ -198,6 +198,26 @@ describe("BalancesPage — all-settled", () => {
     expect(screen.getByText("Сумма позиций сходится в ноль")).toBeInTheDocument();
   });
 
+  it("names the row of faces under the seal, in a role that may actually carry the name", async () => {
+    // The strip carried its sentence as `aria-label` on a bare <div>. ARIA prohibits a name on
+    // role `generic`, so the browsers dropped it and the celebration ended in a run of unexplained
+    // initials. The chips ARE a list of people; saying so restores the label AND gives each
+    // Avatar's own `aria-label` (also on a span) a role that is allowed to keep it.
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => HttpResponse.json(greek.balancesAllSettled)),
+    );
+
+    renderBalances();
+
+    const roster = await screen.findByRole("list", {
+      name: "Участники, рассчитавшиеся между собой",
+    });
+    const faces = within(roster).getAllByRole("listitem");
+    expect(faces).toHaveLength(greek.balancesAllSettled.per_payer.length);
+    // Each face keeps the person's name as its accessible name - now on a role that carries it.
+    expect(within(roster).getByRole("listitem", { name: "Женя" })).toBeInTheDocument();
+  });
+
   it("is a DIFFERENT reading from «nothing recorded yet»", async () => {
     // An empty per_payer means the ledger is empty; a populated one with no edges means it nets
     // out. Collapsing the two would tell a group with unpaid debts that they have none.

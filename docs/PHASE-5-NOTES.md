@@ -120,6 +120,24 @@ from localStorage on mount, with no `online` event at all», «retries a tick lo
 next successful poll, with no `online` event», «does not re-send a tick the group has already
 overruled», and «says «Нет сети» again when the restored tick still cannot be sent».
 
+## Changed by Ф7 (2026-08-24)
+
+Two things the sections above describe are no longer true as written; both changes are Ф7's and
+both are covered by tests in `frontend/src/features/shopping/`.
+
+- **Л4 can be abandoned.** The «Мы на кассе» sheet now has an «Отмена» button next to the
+  confirm (`CheckoutSheet.tsx`), and closing it that way discards the draft receipt — re-opening
+  starts from an empty one rather than from the abandoned total. The only way out of the sheet
+  used to be to check out.
+- **An archived card no longer links to a bill that was deleted.** The card contract gained
+  `expense_status` (`"active"` / `"disabled"` / `null`), served by
+  `apps/shopping/services.py::_expense_status` and read by `ShoppingListsPage.tsx` and
+  `ShoppingListPage.tsx`. «Archived lists collapse to a line linking the expense they became» now
+  holds only while that expense is alive: a list whose bill was soft-deleted shows the fact
+  instead of an arrow into a 404, exactly as the history feed does. The join that keeps this from
+  costing a query per card is pinned by
+  `tests/backend/test_schema_shopping_trips.py::test_the_browse_screen_costs_the_same_no_matter_how_many_lists_became_bills`.
+
 ## Verified in a browser (2026-08-22, sqlite-fast + vite)
 
 Optimistic tick visible at ~400ms with the row held in place; row moves and the nav badge drops

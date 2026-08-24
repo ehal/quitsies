@@ -91,9 +91,17 @@ export function MembersPage() {
     mutationFn: (personId: number) => claimPerson(personId),
     onSuccess: async () => {
       // The roster drives the balances hero, so both caches must re-read.
+      //
+      // NOT `invalidateLedger`: a claim moves no money, and history/reports resolve their names
+      // from the roster CLIENT-side, so neither can have gone stale. `reminders` is the one
+      // ledger-adjacent read that can: compute_trip_reminders builds its author map from the
+      // trip's persons that HAVE a user (`name_by_user`), so a reminder pinned by this account
+      // before the claim comes back with `pinned_by: null` and the banner drops its
+      // "закрепил <name>" clause until something else evicts the key.
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.persons(tripId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) }),
       ]);
       setError(null);
       setToast(CLAIM_TOAST);

@@ -1094,14 +1094,19 @@ class CategoryViewSet(
 class ReceiptUploadThrottle(UserRateThrottle):
     """Per-user rate limit on receipt uploads — the most expensive authenticated request there is.
 
-    THE SETTINGS FILE SAYS THE AVATAR UPLOAD IS THE EXPENSIVE ONE. It is not. A receipt is allowed
-    10 MB and 40 megapixels against the avatar's 5 MB and 24, and — unlike the avatar, which is
-    downscaled to 512×512 before it is re-encoded — ``sanitize_image`` re-encodes a receipt at FULL
-    resolution in its ORIGINAL format. A flat 6300×6300 WebP is 69 KB on the wire and roughly five
-    seconds of CPU and 700 MB of peak RSS to process; the target box is 2 vCPU / 4 GB running three
-    gunicorn workers next to Postgres, so three concurrent uploads of a small file are an OOM. The
-    project's own stated principle ("no global UserRateThrottle — but throttle the expensive
-    authenticated path") applies here more strongly than where it was first applied.
+    WHY THIS PATH AND NOT ONLY THE AVATAR. A receipt is allowed 10 MB and 40 megapixels against
+    the avatar's 5 MB and 24, and — unlike the avatar, which is downscaled to 512×512 BEFORE it is
+    re-encoded — ``sanitize_image`` re-encodes a receipt at FULL resolution in its ORIGINAL format.
+    Measured at each endpoint's own limits, one receipt upload costs 1.3× an avatar for a flat
+    6300×6300 PNG and 6.7× for the same image as WebP: 5.46 s of CPU and roughly 710 MB of peak
+    RSS for a 69 KB request. The target box is 2 vCPU / 4 GB running three gunicorn workers next
+    to Postgres, so three concurrent uploads of a tiny file are an OOM. The project's stated
+    principle ("no global UserRateThrottle — but throttle the expensive authenticated path")
+    therefore applies here at least as strongly as to the avatar.
+
+    ``settings/base.py`` now says the same thing next to the two rates, with the same numbers —
+    keep the two in step. (It used to say the avatar was the heavyweight; this docstring was
+    written to argue with that sentence and outlived it.)
 
     The rate is read from ``DEFAULT_THROTTLE_RATES["receipt"]`` when the deployment defines one and
     otherwise falls back to the avatar's order of magnitude. The fallback is deliberate rather than

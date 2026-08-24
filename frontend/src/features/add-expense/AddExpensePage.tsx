@@ -83,7 +83,7 @@ import { listCategories, selectableCategories } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
 import type { CategoryT } from "../../api/dto";
 import { supportsBooking, supportsStay } from "../../api/dto";
-import { domainCodeToStep, toUiError } from "../../lib/errors";
+import { domainCodeToStep, domainMessage, toUiError } from "../../lib/errors";
 import type { SurveyStep } from "../../lib/errors";
 import { newIdempotencyKey } from "../../lib/idempotency";
 import { formatParts } from "../../lib/money";
@@ -159,6 +159,14 @@ const TOAST_BEFORE_NAV_MS = 700;
  */
 const UNDO_TOAST_MS = 5000;
 const TRIPS_ROUTE = "/trips";
+/**
+ * The ONE 409 code this screen must not read as "your write may already have landed".
+ *
+ * Spelled out rather than imported because the SPA has no generated code vocabulary yet — the
+ * codes travel as strings from `apps/expenses/services.py` and every other screen names them the
+ * same way (`ui.code === "PERSON_ALREADY_CLAIMED"` in MembersPage, and so on).
+ */
+const DEPOSIT_ALREADY_RETURNED = "DEPOSIT_ALREADY_RETURNED";
 
 // --------------------------------------------------------------------------- //
 // The page's own reducer wrapper: form state + «did a human touch this?»       //
@@ -1044,11 +1052,18 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
       }
       const step = domainCodeToStep(ui.code);
       if (step) {
-        // The server's own `detail` wins when it has one — pinned by EditExpensePage.test.tsx, and
-        // deliberately left that way (docs/NEXT-STEPS.md §4.5 records the trade-off).
-        revealStep(step, ui.detail || stepMessageFor(ui.code));
+        // THE RUSSIAN COPY WINS, and `ui.detail` is gone from this screen. docs/NEXT-STEPS.md §4.5
+        // left the precedence inverted («the server's English detail wins whenever both exist»)
+        // and named the two ways out: send localisable codes only, or let `stepMessageFor` win
+        // whenever it has a specific sentence. This is the second one. It costs nothing — every
+        // code `domainCodeToStep` routes has a sentence in `stepMessageFor` — and it stops the
+        // engine's own English, printed with the amounts in RAW MINOR UNITS, from being the thing
+        // a Russian-speaking user reads under a field label.
+        revealStep(step, stepMessageFor(ui.code));
       } else {
-        setBannerError(ui.detail || "Не удалось сохранить расход");
+        // No step: a code this survey cannot point at (the booking guards, the roster guards).
+        // The SHARED map answers the ones it knows; the rest degrade to a Russian sentence.
+        setBannerError(domainMessage(ui.code, "Не удалось сохранить расход"));
       }
       return;
     }
@@ -1065,6 +1080,24 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
       return;
     }
     if (ui.kind === "conflict") {
+      // NOT EVERY 409 ON THIS SCREEN IS A REPLAY. A returned deposit is FROZEN — an edit that
+      // moves, resizes or drops it is refused with DEPOSIT_ALREADY_RETURNED, and the view maps
+      // that code to 409 alongside the replay guards (apps/expenses/views.py::_CONFLICT_CODES;
+      // the status is pinned by tests/backend/test_expenses_review_fixes.py
+      // ::test_dropping_a_returned_deposit_is_a_clean_409_not_a_500). Falling into the generic
+      // banner told that user «Похоже, расход уже сохранён · Этот расход мог быть записан в
+      // прошлой попытке» — every word of it false: nothing was written, there is no duplicate to
+      // hunt for, and the one thing they needed to know (their whole edit was refused, and why)
+      // was not on screen. The sentence is written here rather than taken from the shared map
+      // because the map holds the FACT, which both this edit and the double tap on «Вернули»
+      // share, while the CONSEQUENCE is only true of an edit.
+      if (ui.code === DEPOSIT_ALREADY_RETURNED) {
+        setBannerError(
+          "Залог уже отмечен возвращённым — его сумму и того, кто его держит, изменить нельзя. " +
+            "Верните эти поля как было и сохраните: остальные правки пройдут.",
+        );
+        return;
+      }
       setConflict(true);
       return;
     }

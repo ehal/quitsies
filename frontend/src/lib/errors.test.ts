@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { domainCodeToStep, isLoginCredentialsError, toUiError } from "./errors";
+import { domainCodeToStep, domainMessage, isLoginCredentialsError, toUiError } from "./errors";
 
 /** Build an axios-style error with a response status + body. */
 function axiosError(status: number, data?: unknown, url?: string) {
@@ -133,5 +133,65 @@ describe("domainCodeToStep — add-expense survey step mapping", () => {
 
   it("an unknown/unmapped code → undefined (no step jump)", () => {
     expect(domainCodeToStep("SOME_FUTURE_CODE")).toBeUndefined();
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// domainMessage — the code→Russian map. What is under test is COVERAGE, not prose: an unmapped
+// code is not a neutral outcome here, it is the caller's fallback standing in for a sentence that
+// should exist, and before this map existed it was the SERVER's English standing in for it.
+// --------------------------------------------------------------------------- //
+describe("domainMessage — a domain code never reaches a person in English", () => {
+  const FALLBACK = "FALLBACK";
+
+  it("PAYER_IN_LEDGER is mapped, and says what to do instead", () => {
+    // «Оплата через» on a participant the ledger already names raises this (apps/trips/services.py
+    // ::assert_payer_not_in_ledger). It had NO entry, so TripSettingsPage printed the server's own
+    // «This participant already appears in recorded expenses or transfers…» to a Russian user.
+    const msg = domainMessage("PAYER_IN_LEDGER", FALLBACK);
+    expect(msg).not.toBe(FALLBACK);
+    expect(msg).toMatch(/платит сам за себя/);
+    // The refusal is permanent for the rest of the trip, so the copy has to name the way out.
+    expect(msg).toMatch(/переводом на экране балансов/);
+  });
+
+  it("DEPOSIT_ALREADY_RETURNED states the FACT both of its two raise sites share", () => {
+    // The double tap on «Вернули» and an edit of a frozen deposit answer with the SAME code. The
+    // shared map may therefore only claim what is true of both — never «правка не сохранена».
+    const msg = domainMessage("DEPOSIT_ALREADY_RETURNED", FALLBACK);
+    expect(msg).toMatch(/уже отмечен возвращённым/);
+    // …and it says that the record is now closed, which the bare statement of fact did not: both
+    // callers land here only because something the user just tried was REFUSED.
+    expect(msg).toMatch(/больше не изменить/);
+    // Never the edit-path consequence — on the tap path nothing was being saved to begin with.
+    expect(msg).not.toMatch(/сохран/i);
+  });
+
+  it("an unmapped code degrades to the CALLER's Russian fallback, never to the wire text", () => {
+    expect(domainMessage("SOME_FUTURE_CODE", FALLBACK)).toBe(FALLBACK);
+  });
+
+  it.each([
+    "BOOKING_OVERPAID",
+    "BOOKING_ABSENT",
+    "BOOKING_CLOSED",
+    "DEPOSIT_ABSENT",
+    "DEPOSIT_ALREADY_RETURNED",
+    "PAYMENT_AMOUNT_NOT_POSITIVE",
+    "SHOPPING_LIST_ARCHIVED_READONLY",
+    "SHOPPING_LIST_ALREADY_ARCHIVED",
+    "SHOPPING_CHECKOUT_NO_ITEMS",
+    "RECEIPT_TOO_LARGE",
+    "RECEIPT_INVALID_IMAGE",
+    "RECEIPT_UNSUPPORTED_FORMAT",
+    "REASON_REQUIRED",
+    "AUDIT_ACTOR_REASON_REQUIRED",
+    "PAYER_IN_LEDGER",
+  ])("%s has Russian copy, not a fallback and not Latin prose", (code) => {
+    const msg = domainMessage(code, FALLBACK);
+    expect(msg).not.toBe(FALLBACK);
+    expect(msg).toMatch(/[а-яё]/i);
+    // No English sentence smuggled in: nothing but the odd unit/format token may be Latin.
+    expect(msg).not.toMatch(/(the|this|already|cannot|must)/i);
   });
 });

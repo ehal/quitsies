@@ -836,6 +836,12 @@ export const shoppingListCards = [
     state: "active" as const,
     archived_at: null,
     expense: null,
+    // NULL, but PRESENT. `serialize_list` (apps/shopping/services.py) emits `expense_status` on
+    // EVERY card — `None` for a list that never became an expense, "active"/"disabled" otherwise.
+    // A fixture that omits the key models a server that no longer exists, and zod's `.default(null)`
+    // makes the lie invisible: the parse succeeds either way, so a screen reading the key would be
+    // green here and wrong in production. That is finding 33 in miniature.
+    expense_status: null,
     total_count: 12,
     open_count: 5,
     updated_at: "2026-08-21T09:05:00.000Z",
@@ -849,6 +855,7 @@ export const shoppingListCards = [
     state: "active" as const,
     archived_at: null,
     expense: null,
+    expense_status: null,
     total_count: 4,
     open_count: 4,
     updated_at: "2026-08-20T18:00:00.000Z",
@@ -862,6 +869,9 @@ export const shoppingListCards = [
     state: "archived" as const,
     archived_at: "2026-08-21T11:00:00.000Z",
     expense: EXPENSE_IDS.market,
+    // The €23.80 market run: `ledgerRows` carries it with status "active", so the status of the
+    // expense this list became is "active" too — the card draws a live arrow to it.
+    expense_status: "active" as const,
     total_count: 6,
     open_count: 0,
     updated_at: "2026-08-21T11:00:00.000Z",

@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { server } from "../../test/handlers";
 import * as greek from "../../test/fixtures/greek-trip";
@@ -18,8 +18,9 @@ import { SessionProvider } from "../../app/SessionProvider";
 import { ActiveTripProvider } from "../../app/ActiveTripProvider";
 import { MembersPage } from "./MembersPage";
 
-function renderMembers() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderMembers(
+  queryClient: QueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <SessionProvider>
@@ -83,6 +84,33 @@ describe("MembersPage", () => {
     await user.click(firstClaim);
 
     expect(await screen.findByText(/теперь виден ваш личный баланс/)).toBeInTheDocument();
+  });
+
+  it("evicts `reminders` too - a claim renames the author of every pin this account made", async () => {
+    // A claim moves no money, so this is NOT the ledger set: history and reports resolve their
+    // names from the roster client-side and cannot go stale here. `reminders` is the exception,
+    // and it is a SERVER-rendered name: compute_trip_reminders builds its author map from the
+    // trip's persons that have a user, so a pin this account made before claiming comes back with
+    // `pinned_by: null` and the balances banner drops its "закрепил <имя>" clause. staleTime is
+    // 30s (main.tsx), so nothing else would have corrected it on the way to the balances screen.
+    nobodyClaimed();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const user = userEvent.setup();
+    renderMembers(queryClient);
+
+    const [firstClaim] = await screen.findAllByRole("button", { name: "Это я" });
+    await user.click(firstClaim);
+
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["reminders", greek.TRIP_ID] }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["persons", greek.TRIP_ID] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["balances", greek.TRIP_ID] });
+    // NOT the whole ledger set: over-invalidating a roster write would refetch two screens'
+    // worth of money for a link that moved none.
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ["history", greek.TRIP_ID] });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ["reports", greek.TRIP_ID] });
   });
 
   it("surfaces a taken participant as a plain explanation, not a raw error", async () => {

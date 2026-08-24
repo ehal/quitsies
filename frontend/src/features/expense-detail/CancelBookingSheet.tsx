@@ -18,7 +18,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cancelBooking } from "../../api/expenses";
-import { queryKeys } from "../../api/queryKeys";
+import { invalidateLedger, queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
 import { Banner, Button, Field, Input, Money, Segmented, Sheet } from "../../components";
 import type { BookingOutcomeT } from "../../api/dto";
@@ -78,12 +78,13 @@ export function CancelBookingSheet({
     mutationFn: (body: { outcome: BookingOutcomeT; reason: string }) =>
       cancelBooking(expenseId, body),
     onSuccess: async (_data, variables) => {
+      // The ledger-wide set (balances + history + reports + reminders) is named ONCE, in
+      // `invalidateLedger` — spelling it out per call site is how three of these sheets ended up
+      // knowing about `reminders` and three not. The card's own row is added alongside: only this
+      // caller knows the expense id, which is why it is deliberately NOT in the shared set.
       await Promise.all([
+        invalidateLedger(queryClient, tripId),
         queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
       ]);
       onCancelled?.(variables.outcome);
       onClose();

@@ -151,6 +151,68 @@ describe("TripSettingsPage — participants (UX-05)", () => {
     expect(captured).toMatchObject({ display_name: "Евгений" });
   });
 
+  it("explains PAYER_IN_LEDGER in Russian — the «Оплата через» refusal, verbatim from the server", async () => {
+    // THE LIVE DEFECT. `apps/trips/services.py::assert_payer_not_in_ledger` is a code Ф-trips added
+    // late (PAYER_IN_LEDGER), and no map on the client knew it — so `handleError`'s second link,
+    // `?? ui.detail`, printed the ENGLISH sentence below to a Russian-speaking user, on the one
+    // screen where the select had already snapped back and nothing said what to do next.
+    const SERVER_ENGLISH =
+      "This participant already appears in recorded expenses or transfers while settling for " +
+      "themselves, so they can no longer be moved onto someone else's wallet.";
+    const user = userEvent.setup();
+    server.use(
+      http.patch("*/api/persons/:id/", () =>
+        HttpResponse.json({ code: "PAYER_IN_LEDGER", detail: SERVER_ENGLISH }, { status: 400 }),
+      ),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    // Женя settles for themselves; re-pointing them at Толя is precisely the NULL -> payer move
+    // the guard refuses once the ledger names them.
+    const zhenyaRow = row("Участники", "Женя");
+    await user.click(within(zhenyaRow).getByRole("button", { name: "Изменить" }));
+    await user.selectOptions(
+      screen.getByLabelText("Оплата через", {
+        selector: `#s-person-payer-${greek.PERSON_IDS.zhenya}`,
+      }),
+      String(greek.PERSON_IDS.tolya),
+    );
+
+    expect(
+      await screen.findByText(/перевести его на чужой кошелёк больше нельзя/i),
+    ).toBeInTheDocument();
+    // The move is refused for the rest of the trip, so the message has to leave a way forward.
+    expect(screen.getByText(/переводом на экране балансов/i)).toBeInTheDocument();
+    // And the wire text never reaches the screen — not even a fragment of it.
+    expect(screen.queryByText(/already appears in recorded expenses/i)).not.toBeInTheDocument();
+  });
+
+  it("falls back to RUSSIAN, never to the server's sentence, for a code no map knows yet", async () => {
+    // The chain's last link. A code neither map has an entry for used to degrade to `ui.detail`;
+    // it now degrades to a true-but-vague Russian sentence, so the leak cannot come back through
+    // the next domain code the backend adds.
+    const user = userEvent.setup();
+    server.use(
+      http.delete("*/api/persons/:id/", () =>
+        HttpResponse.json(
+          { code: "SOME_FUTURE_GUARD", detail: "a brand new English refusal" },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    const zhenyaRow = row("Участники", "Женя");
+    await user.click(within(zhenyaRow).getByRole("button", { name: "Убрать" }));
+
+    expect(
+      await screen.findByText("Действие не выполнено — обновите страницу и попробуйте ещё раз."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/brand new English refusal/i)).not.toBeInTheDocument();
+  });
+
   it("explains PAYER_HAS_DEPENDENTS instead of surfacing a raw 400", async () => {
     const user = userEvent.setup();
     server.use(

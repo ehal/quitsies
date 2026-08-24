@@ -15,7 +15,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { deleteSettlement } from "../../api/settlements";
-import { queryKeys } from "../../api/queryKeys";
+import { invalidateLedger, queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
 import { Banner, Button, Field, Input, Sheet } from "../../components";
 
@@ -49,12 +49,14 @@ export function DeleteSettlementSheet({
     mutationFn: (r: string) => deleteSettlement(settlementId, r),
     onSuccess: async () => {
       // A transfer is a ledger row: removing it moves the balances and the netted edges, so every
-      // server-owned view of them must re-read. Nothing is recomputed client-side.
+      // server-owned view of them must re-read. Nothing is recomputed client-side. The trip-wide
+      // set is `invalidateLedger` (api/queryKeys) rather than four hand-written lines - this is
+      // the site that had spelled out three of the four, and the fourth being unnecessary TODAY
+      // (compute_trip_reminders reads Bookings and pinned messages, not Settlements) is exactly
+      // the kind of fact that stops being true without anyone editing this file.
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
+        invalidateLedger(queryClient, tripId),
         queryClient.invalidateQueries({ queryKey: queryKeys.settlements(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
       ]);
       onDeleted?.();
       onClose();

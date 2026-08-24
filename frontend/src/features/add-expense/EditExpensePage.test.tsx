@@ -453,11 +453,17 @@ describe("EditExpensePage — the audited save", () => {
     // section (G, the payer step) rather than becoming a page-level banner.
     await waitFor(() => expect(screen.queryByText("Сохранить изменения?")).not.toBeInTheDocument());
     const payerStep = document.querySelector('[data-step="G"]') as HTMLElement;
+    // AND IT IS THE RUSSIAN COPY THAT RENDERS. This assertion used to pin the opposite — the
+    // server's own «sum(payments) must equal expense total», verbatim, under a Russian field label
+    // — which docs/NEXT-STEPS.md §4.5 recorded as a deliberate but unresolved trade-off with two
+    // sanctioned ways out. This is the one that does not need the backend: `stepMessageFor` wins
+    // whenever it has a specific sentence, and it has one for every code that resolves to a step.
     await waitFor(() =>
       expect(within(payerStep).getByRole("alert").textContent).toContain(
-        "sum(payments) must equal expense total",
+        "Сумма плательщиков не сходится с итогом.",
       ),
     );
+    expect(within(payerStep).getByRole("alert").textContent).not.toContain("sum(payments)");
     expect(amountField().value).toBe("186.40");
   });
 
@@ -560,6 +566,73 @@ describe("EditExpensePage — edge cases", () => {
     expect(await screen.findByText("Категория этого расхода убрана")).toBeInTheDocument();
     // Submit is gated: the server would reject a bill filed under a tombstone.
     expect(saveButton()).toBeDisabled();
+  });
+
+  it("a 409 on a FROZEN DEPOSIT is not read as «расход уже сохранён»", async () => {
+    // Two guards share HTTP 409 on this route and mean opposite things. The replay guards say
+    // «your write may already have landed»; DEPOSIT_ALREADY_RETURNED says «your write was refused,
+    // in full, and here is the field that refused it» (apps/expenses/services.py::_apply_booking,
+    // status pinned by tests/backend/test_expenses_review_fixes.py). The generic banner answered
+    // the second with the first: nothing was written, no duplicate existed to hunt for, and the
+    // person who had just unticked «залог» was told to go check the balances.
+    const user = userEvent.setup();
+    server.use(
+      http.put("*/api/expenses/:id/", () =>
+        HttpResponse.json(
+          {
+            code: "DEPOSIT_ALREADY_RETURNED",
+            detail: "this deposit is already marked as returned; it can no longer be changed.",
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    renderEdit();
+    await waitForHydrated();
+
+    await user.click(saveButton());
+    await user.type(screen.getByLabelText("Причина правки"), "убрал залог");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    expect(
+      await screen.findByText(/Залог уже отмечен возвращённым — его сумму и того, кто его держит/),
+    ).toBeInTheDocument();
+    // …and it names the way to keep the REST of the edit, which is the question the fact alone
+    // leaves unanswered.
+    expect(screen.getByText(/остальные правки пройдут/)).toBeInTheDocument();
+    // The replay banner is false here, word for word.
+    expect(screen.queryByText("Похоже, расход уже сохранён")).not.toBeInTheDocument();
+    expect(screen.queryByText(/this deposit is already marked/i)).not.toBeInTheDocument();
+  });
+
+  it("a domain code with no survey step is answered from the shared map, not from the wire", async () => {
+    // BOOKING_OVERPAID resolves to no step, so it becomes a page banner. The engine's own sentence
+    // prints the money in RAW MINOR UNITS — «paid 55000 > price 24000» about a €550 attempt on a
+    // €240 booking — which is the money-mis-statement this product exists to prevent, arriving
+    // through the error channel.
+    const user = userEvent.setup();
+    server.use(
+      http.put("*/api/expenses/:id/", () =>
+        HttpResponse.json(
+          {
+            code: "BOOKING_OVERPAID",
+            detail: "a booking cannot be paid beyond its full price (paid 55000 > price 24000)",
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderEdit();
+    await waitForHydrated();
+
+    await user.click(saveButton());
+    await user.type(screen.getByLabelText("Причина правки"), "поправил сумму");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    expect(
+      await screen.findByText("Сумма больше, чем осталось внести по этой брони."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/55000/)).not.toBeInTheDocument();
   });
 
   it("says so plainly when the expense cannot be loaded", async () => {

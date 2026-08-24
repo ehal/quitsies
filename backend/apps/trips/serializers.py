@@ -185,7 +185,14 @@ class InvitationSerializer(serializers.ModelSerializer):
     # read_only with default, and without a default the traversal raises on a null person.
     person_display_name = serializers.SerializerMethodField()
 
-    def get_person_display_name(self, obj):
+    # THE RETURN ANNOTATION IS LOAD-BEARING, NOT DECORATION — and it is a comment, not a
+    # docstring, because drf-spectacular publishes a method field's docstring as the property's
+    # description and this rationale is for us, not for the contract. The annotation is what the
+    # generator reads to type the field; without it it warns and defaults the property to a
+    # NON-nullable ``string``, i.e. the document would promise "always a name" about a field that
+    # is ``null`` for every invite minted without a participant — and a strictly generated bot or
+    # iOS client rejects the whole listing on the first such row.
+    def get_person_display_name(self, obj) -> str | None:
         return obj.person.display_name if obj.person_id else None
 
     class Meta:

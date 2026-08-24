@@ -706,13 +706,17 @@ class TestExpenseSchemaTellsTheTruth:
         assert thread["type"] == "array", thread
         assert "ExpenseMessage" in thread["items"]["$ref"], thread
 
-    def test_the_expenses_surface_generates_without_a_warning_or_an_error(self):
+    def test_the_whole_schema_generates_without_a_warning_or_an_error(self):
         """The gate. Every line it collects is a lie in the document, and nothing else catches one.
 
-        Scoped to THIS app's files rather than the whole schema: ``apps/shopping`` and
-        ``apps/trips`` carry the same class of gap and are owned elsewhere — a global assertion
-        here would fail on their account and get muted, which is how the count reached 42 in the
-        first place. Widen it to the whole schema once the other two are clean.
+        NO LONGER SCOPED TO THIS APP. It used to filter down to ``apps/expenses`` because
+        ``apps/shopping`` and ``apps/trips`` still carried the same class of gap and were owned
+        elsewhere, so a global assertion here would have failed on their account and been muted —
+        which is how the count reached 42 in the first place. Ф7 cleaned both (see
+        tests/backend/test_schema_shopping_trips.py) and the generator now emits NOTHING for the
+        whole surface, so the gate guards the whole surface: an unannotated method field or an
+        unguessable ``APIView`` added ANYWHERE in the API turns this red, in whichever app it
+        lands. The per-app gates next door stay only for a failure message that names the app.
         """
         from drf_spectacular.drainage import GENERATOR_STATS
         from drf_spectacular.generators import SchemaGenerator
@@ -720,13 +724,11 @@ class TestExpenseSchemaTellsTheTruth:
         GENERATOR_STATS.reset()
         with GENERATOR_STATS.silence():
             SchemaGenerator().get_schema(request=None, public=True)
-        ours = sorted(
-            line
-            for line in list(GENERATOR_STATS._warn_cache) + list(GENERATOR_STATS._error_cache)
-            if "apps\\expenses" in line or "apps/expenses" in line
+        complaints = sorted(
+            list(GENERATOR_STATS._warn_cache) + list(GENERATOR_STATS._error_cache)
         )
         GENERATOR_STATS.reset()
-        assert ours == [], "\n".join(ours)
+        assert complaints == [], "\n".join(complaints)
 
 
 # =========================================================================== #

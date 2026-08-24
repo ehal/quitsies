@@ -34,7 +34,7 @@ import { listExpenses, restoreExpense } from "../../api/expenses";
 import { DeleteSettlementSheet } from "./DeleteSettlementSheet";
 import { listSettlements } from "../../api/settlements";
 import { listCategories } from "../../api/trips";
-import { queryKeys } from "../../api/queryKeys";
+import { invalidateLedger, queryKeys } from "../../api/queryKeys";
 import { formatDayHeading } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
 import { operationsWord, participantsWord } from "../../lib/plural";
@@ -159,17 +159,22 @@ export function HistoryPage() {
     mutationFn: (expenseId: number) => restoreExpense(expenseId, RESTORE_REASON),
     onMutate: (expenseId: number) => setRestoringId(expenseId),
     onSettled: () => setRestoringId(null),
-    onSuccess: async () => {
-      // `reminders` rides along (Ф6): compute_trip_reminders filters BOTH its lists by
-      // expense__status = ACTIVE, so restoring a booking puts it back into
+    onSuccess: async (_data, expenseId) => {
+      // `reminders` rides along inside `invalidateLedger` (Ф6): compute_trip_reminders filters
+      // BOTH its lists by expense__status = ACTIVE, so restoring a booking puts it back into
       // GET /trips/:id/reminders/. The key is deliberately separate from `balances`, so without
-      // this call the balances screen silently stops reminding the group about a remainder that is
-      // due again.
+      // it the balances screen silently stops reminding the group about a remainder that is due
+      // again.
+      //
+      // AND THE ROW'S OWN CARD. The restored expense has its own cache entry,
+      // ['expense', tripId, id], written the last time anybody opened its detail - as the
+      // struck-through "hidden by X" reading. staleTime is 30s (main.tsx), so tapping the row
+      // right after restoring it re-opened the DELETED card, restore button and all, with no
+      // refetch to correct it. The detail screen's own restore path has always invalidated this
+      // key; the list's had not, and it is the same expense.
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) }),
+        invalidateLedger(queryClient, tripId),
+        queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
       ]);
       setToast(RESTORED_TOAST);
     },

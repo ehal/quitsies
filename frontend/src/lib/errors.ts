@@ -80,7 +80,16 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   BOOKING_ABSENT: "Это обычный расход, а не бронь — вносить по нему нечего.",
   BOOKING_CLOSED: "Бронь уже закрыта — остаток внесён или бронь отменена.",
   DEPOSIT_ABSENT: "По этой брони залог не записан.",
-  DEPOSIT_ALREADY_RETURNED: "Залог уже отмечен возвращённым.",
+  // ONE CODE, TWO ACTIONS — and this entry is the FACT, not the consequence. The server raises
+  // DEPOSIT_ALREADY_RETURNED (409) from two places: the double tap on «Вернули»
+  // (services.return_deposit) and an EDIT that would move, resize or drop a deposit already
+  // returned (services._apply_booking — pinned by tests/backend/test_expenses_review_fixes.py
+  // ::test_dropping_a_returned_deposit_is_a_clean_409_not_a_500). The fact is identical; what the
+  // user must DO is not — after the tap there is nothing to do, after the edit the whole PUT was
+  // refused and the deposit fields have to go back as they were. So the consequence is written by
+  // the screen that fired the action (ExpenseDetailPage's toast, AddExpensePage's edit banner) and
+  // this line stays the true-on-both-paths fallback for any screen that has nothing better to say.
+  DEPOSIT_ALREADY_RETURNED: "Залог уже отмечен возвращённым — эту запись больше не изменить.",
   PAYMENT_AMOUNT_NOT_POSITIVE: "Сумма должна быть больше нуля.",
   // Ф5 — the shopping list. The archived-list rejection is a RACE (one person checks a row out
   // while another is at the till), so its wording explains what happened rather than blaming.
@@ -92,6 +101,19 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   RECEIPT_TOO_LARGE: "Файл больше 10 МБ — сожмите фото или снимите заново.",
   RECEIPT_INVALID_IMAGE: "Это не изображение или файл повреждён.",
   RECEIPT_UNSUPPORTED_FORMAT: "Такой формат не поддерживается — подойдут JPEG, PNG или WEBP.",
+  // The roster (apps/trips/services.py). PAYER_IN_LEDGER is the twin of PERSON_IN_LEDGER — that
+  // one refuses to REMOVE someone the ledger names, this one refuses to move their WALLET. It is
+  // raised on exactly one move, NULL -> payer: every expense freezes its own overlay snapshot
+  // (CC-23), so the bills recorded while this person settled for themselves keep landing on THEIR
+  // node, while SettlementSerializer refuses any transfer naming a dependent — the balances screen
+  // would go on offering an edge the settlements endpoint answers 400 to. The copy therefore has
+  // to name the way OUT (stay self-settling, close the debt with a transfer), because the move
+  // itself is refused for the rest of the trip and «нельзя» alone leaves the user stuck on a
+  // screen whose select has already snapped back.
+  PAYER_IN_LEDGER:
+    "Этот участник уже есть в записанных расходах или переводах и платит сам за себя — " +
+    "перевести его на чужой кошелёк больше нельзя: записанный на него долг стало бы нечем " +
+    "закрыть. Оставьте «платит за себя», а расчёт проведите переводом на экране балансов.",
   // The audit channel, shared by every accountable write.
   REASON_REQUIRED: "Не удалось записать причину — обновите страницу и повторите.",
   AUDIT_ACTOR_REASON_REQUIRED: "Не удалось записать причину — обновите страницу и повторите.",

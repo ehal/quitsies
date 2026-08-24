@@ -24,13 +24,10 @@ from django.utils import timezone
 
 from apps.audit.services import disable, serialize_snapshot, write_audit
 from apps.expenses.models import Expense
-from apps.expenses.services import (
-    create_expense,
-    # Module-private by name, imported deliberately: the checkout OWES its caller a body that
-    # describes the world AFTER the whole transaction, and this is the single place that shape
-    # is built. Rebuilding it here would be a second answer that can drift from the card's.
-    _serialize_expense_result as serialize_expense_result,
-)
+# The checkout owes its caller a body describing the world AFTER the whole transaction, and
+# ``serialize_expense_result`` is the single place that shape is built; rebuilding it here would
+# be a second answer free to drift from the card's.
+from apps.expenses.services import create_expense, serialize_expense_result
 from apps.trips.services import create_category, update_category
 from domain.errors import DomainValidationError
 

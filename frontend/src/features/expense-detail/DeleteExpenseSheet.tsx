@@ -23,7 +23,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { deleteExpense } from "../../api/expenses";
-import { queryKeys } from "../../api/queryKeys";
+import { invalidateLedger, queryKeys } from "../../api/queryKeys";
 import { toUiError } from "../../lib/errors";
 import { Banner, Button, Field, Input, Sheet } from "../../components";
 
@@ -53,13 +53,12 @@ export function DeleteExpenseSheet({ open, expenseId, tripId, onClose, onDeleted
     mutationFn: (r: string) => deleteExpense(expenseId, r),
     onSuccess: () => {
       // The ledger/balances are server-owned — invalidate every dependent view so the soft-delete
-      // is reflected. Never recompute. `reminders` is in the list because compute_trip_reminders
-      // filters BOTH its lists by expense__status = ACTIVE: without this call the balances screen
-      // keeps a booking banner pointing at a row that is now hidden.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) });
+      // is reflected. Never recompute. The four trip-wide ones are `invalidateLedger`
+      // (api/queryKeys), which is where `reminders` is guaranteed to be in the set:
+      // compute_trip_reminders filters BOTH its lists by expense__status = ACTIVE, so without it
+      // the balances screen keeps a booking banner pointing at a row that is now hidden.
+      // Not awaited on purpose — the sheet closes immediately and the refetches land behind it.
+      void invalidateLedger(queryClient, tripId);
       void queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) });
       onDeleted?.();
       onClose();
