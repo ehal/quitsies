@@ -104,17 +104,22 @@ export function SettlePage() {
   /**
    * A 5xx / network failure on the POST — the typed draft stays under the banner.
    *
-   * It is called AMBIGUOUS, not "failed", and that word is the whole design of this branch. A
-   * transfer has no natural uniqueness rule (two identical payments are legitimate — people really
-   * do pay the same person the same amount twice), so a request that got no answer may well have
-   * COMMITTED, and only the server can tell a retry apart from a second payment.
+   * It is called AMBIGUOUS, not "failed", and that word is still exact: a transfer has no natural
+   * uniqueness rule (two identical payments are legitimate — people really do pay the same person
+   * the same amount twice), so a request that got no answer may well have COMMITTED, and this
+   * screen cannot see which.
    *
-   * It now CAN: the POST carries an `Idempotency-Key` (see `keyForAttempt`), and a server that
-   * honours it replays the original settlement instead of writing a second one. The gate below
-   * stays anyway, for the two cases the client cannot see from here — a deployment that predates
-   * the header, and a key minted afresh because the draft was edited between the attempts. So the
-   * sheet still does not INVITE the retry: while this is set the primary action is locked and the
-   * banner says what is actually known; re-sending stays possible, behind one explicit tap.
+   * What it no longer means is "do not touch it". The POST carries an `Idempotency-Key` (see
+   * `keyForAttempt`), and `SettlementViewSet.create` honours it: the same key with the same body
+   * REPLAYS the original settlement as a 200 and writes nothing new. So re-sending an untouched
+   * draft cannot produce a second transfer, and the banner says exactly that instead of the old
+   * warning about two indistinguishable rows in the ledger — a threat the key had already removed,
+   * addressed to the one person who most needs to press the button.
+   *
+   * The gate stays for the case the key deliberately does NOT cover: an EDITED draft is a
+   * different payment, mints a fresh key, and would be recorded on top of a first attempt that may
+   * have landed. Hence one deliberate tap rather than a re-armed primary CTA — and that tap sends,
+   * because that is what its label promises.
    */
   const [ambiguous, setAmbiguous] = useState(false);
   const [showToast, setShowToast] = useState(false);
@@ -199,18 +204,39 @@ export function SettlePage() {
     },
   });
 
-  function submit(values: SettleFormValues) {
-    // Belt and braces: the CTA is disabled while `ambiguous`, and a submit that slipped through
-    // anyway (Enter in a field, an assistive click) must not send either.
-    if (ambiguous || mutation.isPending) return;
-    mutation.mutate({
+  /**
+   * The wire body for a draft, built in ONE place so the retry sends byte-identical JSON — that
+   * identity is what `keyForAttempt` compares, and therefore what keeps the Idempotency-Key (and
+   * with it the server-side replay) across the second attempt.
+   */
+  function bodyOf(values: SettleFormValues): SettlementWriteBody {
+    return {
       trip: tripId,
       from_payer: values.from_payer,
       to_payer: values.to_payer,
       // Normalize the locale-tolerant decimal comma to a dot for the wire (server wants a dot string).
       amount: values.amount.trim().replace(",", "."),
       date: values.date,
-    });
+    };
+  }
+
+  function submit(values: SettleFormValues) {
+    // Belt and braces: the CTA is disabled while `ambiguous`, and a submit that slipped through
+    // anyway (Enter in a field, an assistive click) must not send either.
+    if (ambiguous || mutation.isPending) return;
+    mutation.mutate(bodyOf(values));
+  }
+
+  /**
+   * «Отправить ещё раз» inside the ambiguity banner — ONE tap that actually sends. It goes through
+   * `handleSubmit`, so a draft corrected in the meantime is re-validated before it leaves and the
+   * body is built from what is on screen NOW: unchanged, it keeps its key and the server replays
+   * the first attempt; edited, it mints a fresh key because it is a different payment.
+   */
+  function resend(values: SettleFormValues) {
+    if (mutation.isPending) return;
+    setAmbiguous(false);
+    mutation.mutate(bodyOf(values));
   }
 
   function close() {
@@ -331,17 +357,19 @@ export function SettlePage() {
         {ambiguous ? (
           <Banner kind="error" title="Сервер не ответил" className={styles.sheetErr}>
             <p>
-              Платёж мог сохраниться, а мог и нет — узнать это отсюда нельзя. Откройте «Историю» и
-              посмотрите, есть ли там эта запись: если отправить ещё раз, в реестре окажутся два
-              перевода на одну сумму, и отличить их от настоящей двойной оплаты будет невозможно.
+              Платёж мог сохраниться, а мог и нет — отсюда этого не видно. Отправить ещё раз
+              безопасно: запрос уйдёт с тем же ключом, и если первая попытка всё-таки записалась,
+              сервер вернёт ту же запись, а не добавит второй перевод. Второй появится только если
+              изменить сумму, направление или дату — это уже другой платёж.
             </p>
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => setAmbiguous(false)}
+              onClick={() => void handleSubmit(resend)()}
+              disabled={mutation.isPending}
             >
-              Всё равно отправить ещё раз
+              Отправить ещё раз
             </Button>
           </Banner>
         ) : null}

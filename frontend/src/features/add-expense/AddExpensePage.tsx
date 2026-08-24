@@ -697,18 +697,19 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
             ? l.qty.replace(/\.0+$/, "")
             : l.qty.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, ""),
       })),
-      // THE READ HALF OF THE DISH CONTRACT IS LIVE (it was not, until the Ф3 merge). `personal_items` is emitted by the
-      // server on every expense (docs/NEXT-STEPS.md §4.1) but `ExpenseDetail` does not declare it,
-      // and zod STRIPS what it was not told about — so this reads `[]` today and starts hydrating
-      // the moment phase 3's schema lands, with no change here. Typed locally rather than asserted
-      // away so the shape is stated where it is consumed.
-      personalItems:
-        (detail as unknown as { personal_items?: { person: number; title?: string; amount: string }[] })
-          .personal_items?.map((i) => ({
-            person: i.person,
-            title: i.title ?? "",
-            amount: i.amount,
-          })) ?? [],
+      // THE READ HALF OF THE DISH CONTRACT IS LIVE, and `ExpenseDetail` DECLARES the key: the
+      // server emits `personal_items` on every expense (docs/NEXT-STEPS.md §4.1), `api/dto.ts`
+      // parses it, and an edit hydrates the recorded dish rows. This used to read the field through
+      // a local `as unknown as {…}` cast, under a comment saying the schema did not know the key
+      // and the array was therefore always empty — untrue since the Ф3 merge, and the cast hid the
+      // one difference that IS real: the owner is optional on the wire. The schema tolerates both
+      // spellings (`person`, and the Ф2 brief's `member_id`), exactly as ExpenseDetailPage reads
+      // them, and a row that names NEITHER is dropped rather than hydrated onto an undefined owner
+      // — such a row has no avatar, no name, and would be sent back as a dish belonging to nobody.
+      personalItems: (detail.personal_items ?? []).flatMap((i) => {
+        const owner = i.person ?? i.member_id;
+        return owner == null ? [] : [{ person: owner, title: i.title ?? "", amount: i.amount }];
+      }),
       // Ф6 — CARRY THE RECORDED DAY BACK. The composite edit is a FULL REPLACE, so a payment
       // that arrives here without its date is re-dated to the expense's own day on save. For an
       // ordinary bill that is a no-op (they all happened that day); for a part-paid booking it

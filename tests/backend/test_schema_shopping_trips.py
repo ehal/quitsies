@@ -30,6 +30,16 @@ Three kinds of assertion here, and the second is the one that keeps working:
      screen is only one query because ``get_queryset`` joins ``expense``. Right-by-accident is
      what the review kept finding; section 4 makes it right-on-purpose.
 
+Round 3 added two more, both aimed at things the GENERATION gate is structurally blind to:
+
+  4. the DELETE BODIES (section 2b) — three routes 400 without ``{"reason": ...}`` and documented
+     ``request=None``, because drf-spectacular refuses a request body on any method outside
+     PUT/PATCH/POST and refuses it SILENTLY: the annotation is swallowed with no warning, so a
+     zero-complaint document can still tell a generated client that the one call which corrects
+     wrongly recorded money takes nothing. Section 2b asks the document AND the running server.
+  5. the DIALECT (section 5) — whether the nullability spelling in the body matches the OpenAPI
+     version in the header. Nothing in the generator checks that the two agree.
+
 All UNMARKED (sqlite-fast) per CLAUDE.md.
 """
 
@@ -81,6 +91,43 @@ def _documented_properties(schema, path, method, status):
 
 def _documented_statuses(schema, path, method):
     return set(schema["paths"][path][method]["responses"])
+
+
+def _documented_request(schema, path, method):
+    """The request body one operation promises, dereferenced. ``None`` when it documents none."""
+    body = schema["paths"][path][method].get("requestBody")
+    if body is None:
+        return None
+    return _deref(schema, body["content"]["application/json"]["schema"])
+
+
+def _allows_null(schema, node):
+    """Does this node admit ``null`` in the dialect THIS document declares — and only that one?
+
+    3.0 spells it ``nullable: true`` beside the type. 3.1 DELETED that keyword and spells it
+    ``type: [..., "null"]`` (or a ``null`` branch of a ``oneOf``). Accepting either spelling
+    whatever the header says would be the comfortable choice and a useless one: a leftover
+    ``nullable`` in a 3.1 document is not a nullable field, it is an unknown annotation a 3.1
+    reader ignores — so the field reads as a REQUIRED STRING. Strictness here is the entire
+    value of the caller below.
+    """
+    if schema["openapi"].startswith("3.0"):
+        return node.get("nullable") is True
+    declared = node.get("type")
+    if isinstance(declared, list) and "null" in declared:
+        return True
+    return any(
+        branch.get("type") == "null" for branch in node.get("oneOf", []) if isinstance(branch, dict)
+    )
+
+
+def _base_type(node):
+    """The node's non-null type, in either dialect (``"string"`` from ``["string", "null"]``)."""
+    declared = node.get("type")
+    if isinstance(declared, list):
+        rest = [t for t in declared if t != "null"]
+        return rest[0] if len(rest) == 1 else declared
+    return declared
 
 
 def _assert_body_matches(schema, path, method, resp):
@@ -232,9 +279,17 @@ def test_checkout_matches_the_documented_result(schema, authenticated_client, us
     detail_props = set(schema["components"]["schemas"]["ShoppingListDetail"]["properties"])
     assert set(body["list"]) == detail_props
     assert set(body["new_list"]) == detail_props, "the carry-over list is the same shape"
-    # The nested expense body is documented as a free object (the expenses surface owns its shape);
-    # this pins that it IS an object, so the declaration is not quietly wrong.
-    assert isinstance(body["expense"], dict)
+    # The nested expense used to be a free ``DictField`` — "the expenses surface owns its shape" —
+    # which no conformance check could ever contradict. It points at that surface's own component
+    # now, so the checkout's biggest key is held to the same standard as its two smaller ones.
+    expense_props = set(schema["components"]["schemas"]["ExpenseDetail"]["properties"])
+    assert set(body["expense"]) == expense_props, (
+        f"the checkout's nested expense carries {sorted(set(body['expense']))}, "
+        f"ExpenseDetail documents {sorted(expense_props)}"
+    )
+    assert "$ref" in schema["components"]["schemas"]["ShoppingCheckoutResult"]["properties"][
+        "expense"
+    ].get("allOf", [{}])[0], "the nested expense went back to being a free-form object"
 
 
 def test_the_expense_a_checkout_creates_documents_its_shopping_block(
@@ -284,6 +339,86 @@ def test_soft_deletes_answer_the_documented_204(schema, authenticated_client, us
     )
 
 
+# --------------------------------------------------------------------------- #
+# 2b. The DELETE bodies these three routes REQUIRE (round-3, findings 10 + 11).
+# --------------------------------------------------------------------------- #
+# All three soft-delete 400 without ``{"reason": ...}`` and all three documented ``request=None``
+# — a POSITIVE claim that they take no body. Three docstrings blamed OpenAPI ("no slot for a
+# DELETE body"); the slot exists and drf-spectacular is what declined to fill it, for any method
+# outside PUT/PATCH/POST, SILENTLY — no warning, so section 1's generation gate cannot see it.
+# ``AuditedDeleteAutoSchema`` lifts that refusal for an audit-reason body, and this is what keeps
+# the lift wired: drop the ``schema =`` line or revert an ``@extend_schema`` and the body vanishes
+# from the document again without a single complaint from the generator.
+_AUDITED_DELETES = [
+    ("/api/shopping/lists/{id}/", "the list soft-delete"),
+    ("/api/shopping/items/{id}/", "the row soft-delete"),
+    ("/api/trips/{trip_id}/invitations/{id}/", "the invite revoke"),
+]
+
+
+@pytest.mark.parametrize("path,label", _AUDITED_DELETES)
+def test_the_audited_delete_documents_the_reason_it_refuses_to_work_without(schema, path, label):
+    node = _documented_request(schema, path, "delete")
+    assert node is not None, f"{label}: DELETE {path} documents no body at all"
+    assert "reason" in node["properties"], node
+    assert "reason" in node.get("required", []), (
+        f"{label}: the reason is documented OPTIONAL, and omitting it is a 400"
+    )
+
+
+def test_the_documented_delete_body_is_the_one_the_three_servers_enforce(
+    schema, authenticated_client, user
+):
+    """A named field is worth nothing if it is not the field that works.
+
+    Each route is called TWICE: once with the documented field absent (must be the 400 the
+    document's absence used to hide) and once with it present (must be the documented 204). Purely
+    schema-side assertions would keep passing if someone renamed the body field in the view.
+    """
+    trip, people = _trip_with_roster(user)
+    shopping_list, rows = _stocked_list(trip, user)
+    invitation, _raw = create_invitation(trip=trip, created_by=user, person=None)
+
+    field = "reason"
+    for path, url in (
+        ("/api/shopping/items/{id}/", f"{ITEMS}{rows[2].id}/"),
+        ("/api/shopping/lists/{id}/", f"{LISTS}{shopping_list.id}/"),
+        (
+            "/api/trips/{trip_id}/invitations/{id}/",
+            f"/api/trips/{trip.id}/invitations/{invitation.id}/",
+        ),
+    ):
+        assert field in _documented_request(schema, path, "delete")["properties"]
+
+        refused = authenticated_client.delete(url, {}, format="json")
+        assert refused.status_code == 400, (
+            f"DELETE {path} accepted a body without «{field}»: {refused.content}"
+        )
+        assert refused.json()["code"] == "REASON_REQUIRED", refused.json()
+
+        accepted = authenticated_client.delete(url, {field: "передумали"}, format="json")
+        assert accepted.status_code == 204, accepted.content
+        assert str(accepted.status_code) in _documented_statuses(schema, path, "delete")
+
+
+def test_the_lift_stays_narrow_on_these_three_views():
+    """It documents a DELETE body ONLY when that body is the audit reason.
+
+    Without the narrowing, the next DELETE added to one of these viewsets and left un-annotated
+    would inherit ``serializer_class`` — ``ShoppingListWrite`` / ``ItemPatch`` — and be documented
+    as taking the whole ROW. That is finding 2's defect re-entering through a route that simply
+    said nothing, so the guard is asserted here and not only next door in the expenses file.
+    """
+    from apps.common.mixins import AuditedDeleteAutoSchema
+    from apps.shopping.serializers import ItemPatchSerializer, ShoppingListWriteSerializer
+
+    for row_serializer in (ShoppingListWriteSerializer(), ItemPatchSerializer()):
+        inspector = AuditedDeleteAutoSchema()
+        inspector.method = "DELETE"
+        inspector.get_request_serializer = lambda s=row_serializer: s
+        assert inspector._get_request_body() is None
+
+
 def test_the_invitation_serializer_itself_types_a_missing_participant_as_null():
     """The SOURCE of the invite row, not the schema-only subclass that wrapped it.
 
@@ -321,8 +456,10 @@ def test_the_invitation_serializer_itself_types_a_missing_participant_as_null():
 
     assert complaints == [], "\n".join(complaints)
     prop = probe["components"]["schemas"]["Invitation"]["properties"]["person_display_name"]
-    assert prop.get("nullable") is True, prop
-    assert prop.get("type") == "string", prop
+    # Nullability is asked in the dialect the probe DECLARES — the claim is about the field, not
+    # about which of the two spellings the project's ``OAS_VERSION`` happens to be on today.
+    assert _allows_null(probe, prop), prop
+    assert _base_type(prop) == "string", prop
 
 
 # --------------------------------------------------------------------------- #
@@ -435,4 +572,55 @@ def test_the_browse_screen_costs_the_same_no_matter_how_many_lists_became_bills(
         "the browse screen re-queries per archived list: "
         f"{one_bill} queries for one bill, {three_bills} for three — "
         "ShoppingListViewSet.get_queryset lost its select_related('expense')"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# 5. The document's declared OAS version and the dialect it actually speaks (finding 13).
+# --------------------------------------------------------------------------- #
+def test_the_page_links_are_documented_nullable_in_the_dialect_the_document_declares(
+    schema, authenticated_client, user
+):
+    """``next``/``previous`` are ``null`` on the last page — in whatever spelling the header claims.
+
+    This is the gate that stands in the way of a one-line ``OAS_VERSION: "3.1.0"`` bump, and it is
+    deliberately in the way. 3.1 DELETES the ``nullable`` keyword in favour of
+    ``type: ["string", "null"]``, and drf-spectacular 0.28 converts only what passes through
+    ``plumbing.append_meta``. DRF builds the paginated envelope itself
+    (``pagination.get_paginated_response_schema`` hardcodes ``'nullable': True``) and the generator
+    copies that dict through untouched — so after the bump these four components would carry a
+    keyword 3.1 does not define, i.e. they would document ``next`` as a REQUIRED STRING while the
+    API answers ``null``. That is exactly the "``booking`` is a non-nullable string" defect this
+    review round already paid to fix, bought back on four more components.
+
+    So: the bump is not free, and it is not blocked by anything in a route. Whoever takes it must
+    also carry the pagination envelope across (a postprocessing hook, or a newer drf-spectacular),
+    and this test is what tells them — at which point teaching ``_allows_null`` the new spelling is
+    already done and this passes on its own.
+
+    The live half is what makes it more than a spelling check: ``/api/trips/`` really does answer
+    ``next: null``, so the documented node has to admit it.
+    """
+    _trip, _people = _trip_with_roster(user)
+    listed = authenticated_client.get("/api/trips/")
+    assert listed.status_code == 200, listed.content
+    assert listed.json()["next"] is None, "no page 2 to document nullability against"
+
+    paginated = {
+        name: component
+        for name, component in schema["components"]["schemas"].items()
+        if name.startswith("Paginated")
+    }
+    # PaginatedTripList and PaginatedPersonList are this file's own surface; the other two ride
+    # along because the defect would be identical and the fix is one setting for all of them.
+    assert paginated, "no paginated component to check — did TripListPagination disappear?"
+    offenders = [
+        f"{name}.{field} = {component['properties'][field]}"
+        for name, component in sorted(paginated.items())
+        for field in ("next", "previous")
+        if not _allows_null(schema, component["properties"][field])
+    ]
+    assert offenders == [], (
+        "documented non-nullable but live null, under openapi "
+        f"{schema['openapi']}:\n" + "\n".join(offenders)
     )

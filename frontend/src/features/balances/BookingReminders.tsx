@@ -12,8 +12,15 @@
 // answer it exists to give. The collapsed line's total is a SERVER string (`outstanding_total`):
 // adding up the remainders client-side to render it would be exactly the money math the SPA bans.
 //
-// The pinned-reminder banners are separate and unconditional — a pin whose day has come is
-// somebody's deliberate «напомнить всем», and collapsing those would defeat the point.
+// PINS GET THE SAME TREATMENT, for the same reason. A pin whose day has come is somebody's
+// deliberate «напомнить всем», so one of them is shown in full — but a pin is shown «от того
+// момента и ДАЛЬШЕ, пока его не снимут» (domain/booking.reminder_is_due), and there is one per
+// expense: nothing on the server bounds how many are due at once, and this used to map the whole
+// array unconditionally. A trip that pins a note on each of its bookings would push the balances
+// themselves below the fold — the exact failure the collapsed booking line exists to prevent.
+// The one kept open is the LAST row, i.e. the one whose moment came most recently: the server
+// orders pins by `pin_at` ascending, and a reminder that surfaced today outranks one that
+// surfaced three weeks ago and was never unpinned.
 
 import { useNavigate } from "react-router-dom";
 
@@ -40,6 +47,8 @@ export function BookingReminders({
   if (bookings.length === 0 && pins.length === 0) return null;
 
   const single = bookings.length === 1 ? bookings[0] : null;
+  // The pin kept in full — see the header note on why it is the last row and not the first.
+  const newestPin = pins.length > 0 ? pins[pins.length - 1] : null;
 
   return (
     <>
@@ -103,27 +112,50 @@ export function BookingReminders({
         </Banner>
       ) : null}
 
-      {pins.map((pin) => (
+      {newestPin ? (
         <Banner
-          key={pin.message}
           kind="info"
-          title={pin.text}
+          title={newestPin.text}
           action={
             <Button
               as="button"
               variant="secondary"
               size="sm"
-              onClick={() => navigate(`/trips/${tripId}/expenses/${pin.expense}`)}
+              onClick={() => navigate(`/trips/${tripId}/expenses/${newestPin.expense}`)}
             >
               Открыть
             </Button>
           }
         >
-          {[pin.expense_title, pin.pinned_by ? `закрепил ${pin.pinned_by}` : null]
+          {[newestPin.expense_title, newestPin.pinned_by ? `закрепил ${newestPin.pinned_by}` : null]
             .filter(Boolean)
             .join(" · ")}
         </Banner>
-      ))}
+      ) : null}
+
+      {pins.length > 1 ? (
+        <Banner
+          kind="info"
+          title={`Ещё ${pins.length - 1} ${pluralRu(
+            pins.length - 1,
+            "напоминание",
+            "напоминания",
+            "напоминаний",
+          )}`}
+          action={
+            <Button
+              as="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate(`/trips/${tripId}/history`)}
+            >
+              Показать
+            </Button>
+          }
+        >
+          Они закреплены на карточках расходов — откройте историю, чтобы прочитать их.
+        </Banner>
+      ) : null}
     </>
   );
 }

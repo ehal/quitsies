@@ -97,6 +97,15 @@ const DOMAIN_MESSAGES: Record<string, string> = {
     "Список уже закрыт чеком — он хранит то, что было куплено, и не меняется.",
   SHOPPING_LIST_ALREADY_ARCHIVED: "Этот список уже закрыт чеком.",
   SHOPPING_CHECKOUT_NO_ITEMS: "Нечего проводить: в списке не отмечено ни одной покупки.",
+  // The stay dates (domain/booking.py). The add-expense form already refuses check-out ≤ check-in
+  // on the client, so this is the server having the last word — but it is the ENGINE's code, not a
+  // field error, so it arrives with no step to point at and used to land on «Не удалось сохранить
+  // расход», which names neither of the two fields the person has to look at.
+  STAY_DATES_INVALID: "Выезд должен быть позже заезда — проверьте обе даты.",
+  // Ф5 — a tick landing on a row that is no longer on the list. Another shopper removed it while
+  // this phone was offline, so the tap is not a mistake and there is nothing to correct: the
+  // wording says the row is gone, not that the tap failed.
+  SHOPPING_ITEM_NOT_IN_LIST: "Этой позиции в списке больше нет — её убрали, пока вы были офлайн.",
   // Receipts (Ф4).
   RECEIPT_TOO_LARGE: "Файл больше 10 МБ — сожмите фото или снимите заново.",
   RECEIPT_INVALID_IMAGE: "Это не изображение или файл повреждён.",
@@ -114,6 +123,25 @@ const DOMAIN_MESSAGES: Record<string, string> = {
     "Этот участник уже есть в записанных расходах или переводах и платит сам за себя — " +
     "перевести его на чужой кошелёк больше нельзя: записанный на него долг стало бы нечем " +
     "закрыть. Оставьте «платит за себя», а расчёт проведите переводом на экране балансов.",
+  // The category guards (apps/expenses/services.py::assert_category_kind_demotable). Only
+  // TripSettingsPage can PATCH a category today, and it answers this one from its own local map —
+  // this line is the code's BASELINE, for the day a second surface (the add-expense category
+  // sheet, the bot) raises it. A domain code with no entry here is one screen away from a generic
+  // «действие отклонено», and the local map is an exception for one screen rather than the place
+  // domain codes live. Deliberately screen-neutral: the local copy ends with «Заведите новую
+  // категорию», which is advice only the settings screen can act on.
+  CATEGORY_KIND_LOCKED:
+    "По этой категории уже есть брони — понизить её тип нельзя: цена, даты и залог перестали бы " +
+    "показываться и стали бы нередактируемыми.",
+  // The idempotency contract (apps/expenses/services.py). A 409, not a 400: the key was already
+  // spent on a DIFFERENT body, so neither a replay nor a fresh write is possible under it. The
+  // booking sheet cannot reach it — its repeat re-sends the recorded body verbatim from a ref —
+  // but SettlePage routes conflicts through this map, and the generic «не удалось записать
+  // платёж» left the one thing that matters unsaid: SOMETHING under this key may already be
+  // recorded, so the answer is to look before re-sending, never to tap again.
+  IDEMPOTENCY_KEY_PAYLOAD_MISMATCH:
+    "Эта попытка уже была отправлена с другими данными. Обновите экран и посмотрите, что " +
+    "записалось, прежде чем отправлять снова — иначе можно записать то же самое дважды.",
   // The audit channel, shared by every accountable write.
   REASON_REQUIRED: "Не удалось записать причину — обновите страницу и повторите.",
   AUDIT_ACTOR_REASON_REQUIRED: "Не удалось записать причину — обновите страницу и повторите.",
@@ -125,6 +153,11 @@ const DOMAIN_MESSAGES: Record<string, string> = {
  * The raw `ui.detail` never comes back out of here — see {@link DOMAIN_MESSAGES}. Callers pass a
  * fallback that fits their own screen ("Проверьте сумму…"), so an unmapped code degrades to a
  * true-but-vague Russian sentence instead of an English one carrying cents.
+ *
+ * IT IS KEYED BY CODE, NOT BY STATUS. Some codes arrive as a 400 `domain` and some as a 409
+ * `conflict` (views.py::_CONFLICT_CODES), and screens route both kinds here — SettlePage does,
+ * because the code is the contract and the status is the transport. So a conflict code is as
+ * legitimate an entry here as a rejection code.
  */
 export function domainMessage(code: string, fallback: string): string {
   return DOMAIN_MESSAGES[code] ?? fallback;

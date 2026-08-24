@@ -163,3 +163,29 @@ describe("InvitePage — a server failure is not a dead link", () => {
     expect(screen.queryByRole("button", { name: "Повторить" })).toBeNull();
   });
 });
+// --------------------------------------------------------------------------- //
+// The footnote describes the SERVER's rule, not a guess                        //
+// --------------------------------------------------------------------------- //
+describe("InvitePage — what spends the invitation", () => {
+  it("does not tell a logged-out visitor that signing in kills the link", async () => {
+    // `accept_invitation` is the only write that stamps `accepted_at`; logging in touches nothing.
+    // The screen offers a logged-out visitor exactly two doors, both of them the login round trip,
+    // so a footnote saying the link dies "after you log in" scares them off the only way forward.
+    signedOut();
+    renderInvite();
+
+    await screen.findByRole("link", { name: /Зарегистрироваться/ });
+    expect(screen.getByText(/когда по ней присоединятся/)).toBeInTheDocument();
+    expect(screen.getByText(/Вход и регистрация её не расходуют/)).toBeInTheDocument();
+    expect(screen.queryByText(/перестанет работать после входа/)).toBeNull();
+  });
+
+  it("states the single-use rule to a signed-in visitor without the login clause", async () => {
+    renderInvite();
+
+    await screen.findByRole("button", { name: "Присоединиться" });
+    expect(screen.getByText(/Ссылка одноразовая/)).toBeInTheDocument();
+    // Nothing about signing in — that visitor is already past it.
+    expect(screen.queryByText(/Вход и регистрация/)).toBeNull();
+  });
+});

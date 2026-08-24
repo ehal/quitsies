@@ -8,6 +8,9 @@
 //   banners above the actual balances turns the home screen into a notification centre and buries
 //   the answer it exists to give.
 //
+// Pins are bounded the same way and for the same reason — one open, the rest counted on one line —
+// because nothing on the server limits how many are due at once.
+//
 // Everything else here is the same no-recompute rule the rest of the SPA lives under: the collapsed
 // total is `outstanding_total` off the wire, never a sum of the rows.
 
@@ -131,6 +134,52 @@ describe("BookingReminders — pinned reminders", () => {
     renderBalances(greek.remindersTwoBookings);
     await screen.findByText(/ждут остатка/);
     expect(screen.getByText("Выезд до 15:00, ключи — в бокс у двери")).toBeInTheDocument();
+  });
+
+  // A pin stays due «от того момента и ДАЛЬШЕ, пока его не снимут» (domain/booking.reminder_is_due)
+  // and there is one per expense, so a trip that pins a note on each of its bookings has as many
+  // due pins as it has bookings — with nothing on the server capping the array. Mapped
+  // unconditionally, that turns the screen that answers «кто кому должен» into a feed and pushes
+  // the answer below the fold.
+  it("keeps ONE pin open and collapses the rest into a single line", async () => {
+    const base = greek.remindersTwoBookings.pins[0];
+    renderBalances({
+      ...greek.remindersTwoBookings,
+      pins: [
+        { ...base, message: 601, text: "Мусор выносят по вторникам", pin_at: "2026-08-18T09:00:00Z" },
+        { ...base, message: 602, text: "Залог вернут наличными", pin_at: "2026-08-22T09:00:00Z" },
+        { ...base, message: 603, text: "Выезд до 15:00, ключи — в бокс у двери", pin_at: "2026-08-26T09:00:00Z" },
+      ],
+    });
+
+    // The one whose moment came LAST is the one worth the room (server order is `pin_at` asc).
+    expect(
+      await screen.findByText("Выезд до 15:00, ключи — в бокс у двери"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Мусор выносят по вторникам")).toBeNull();
+    expect(screen.queryByText("Залог вернут наличными")).toBeNull();
+
+    // …and the other two are accounted for, not silently dropped.
+    expect(screen.getByText("Ещё 2 напоминания")).toBeInTheDocument();
+  });
+
+  it("counts the collapsed pins in the right Russian form", async () => {
+    const base = greek.remindersTwoBookings.pins[0];
+    renderBalances({
+      ...greek.remindersTwoBookings,
+      pins: [
+        { ...base, message: 601, text: "Мусор выносят по вторникам" },
+        { ...base, message: 602, text: "Выезд до 15:00, ключи — в бокс у двери" },
+      ],
+    });
+
+    expect(await screen.findByText("Ещё 1 напоминание")).toBeInTheDocument();
+  });
+
+  it("shows no collapsed line when there is only one pin", async () => {
+    renderBalances(greek.remindersTwoBookings);
+    await screen.findByText("Выезд до 15:00, ключи — в бокс у двери");
+    expect(screen.queryByText(/Ещё \d+ напоминани/)).toBeNull();
   });
 });
 

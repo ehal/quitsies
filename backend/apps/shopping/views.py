@@ -24,9 +24,17 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from apps.common.mixins import TripScopedQuerysetMixin
+from apps.common.mixins import (
+    AuditedDeleteAutoSchema,
+    AuditReasonSerializer,
+    TripScopedQuerysetMixin,
+)
 from apps.common.permissions import IsTripMember
 from apps.common.queryparams import coerce_trip_pk_or_404, parse_optional_trip_filter
+# The composite answer ``create_expense`` returns — see ``ShoppingCheckoutResultSchema``. Imported
+# for its SHAPE only (it is never instantiated to serialize anything here); the money still travels
+# through apps.expenses.services, which stays the sole engine importer.
+from apps.expenses.serializers import ExpenseDetailSerializer
 from apps.trips.models import Trip
 from domain.errors import DomainValidationError
 
@@ -150,10 +158,14 @@ ShoppingCheckoutResultSchema = type(
     "ShoppingCheckoutResult",
     (serializers.Serializer,),
     {
-        # The very body POST /api/expenses/ returns ({expense, breakdown, balances}); documented as
-        # a free object for the same reason the expense endpoints document it that way.
-        "expense": serializers.DictField(
-            help_text="The {expense, breakdown, balances} body POST /api/expenses/ returns."
+        # The very body POST /api/expenses/ returns. It used to be declared a free ``DictField``
+        # with the excuse that "the expenses surface owns its shape" — true, and beside the point:
+        # that surface now NAMES the shape (``ExpenseDetailSerializer``, round-2 finding 7), so
+        # pointing at the component costs one import and buys the checkout the same conformance
+        # gate every other key here has. A free object can never be wrong and so can never be
+        # checked; ``$ref: ExpenseDetail`` goes red the day the two drift.
+        "expense": ExpenseDetailSerializer(
+            help_text="The ten-key composite detail POST /api/expenses/ returns."
         ),
         "list": ShoppingListDetailSchema(),
         "new_list": ShoppingListDetailSchema(
@@ -192,6 +204,9 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
     queryset = ShoppingList.objects.all()
     permission_classes = [IsAuthenticated, IsTripMember]
     serializer_class = ShoppingListWriteSerializer
+    #: So ``destroy`` can document the ``{reason}`` body it REQUIRES — drf-spectacular drops a
+    #: request body on DELETE unless the schema class says otherwise (``AuditedDeleteAutoSchema``).
+    schema = AuditedDeleteAutoSchema()
 
     def get_queryset(self):
         """Membership-scoped (the IDOR guard) + the additive ``?trip=`` narrowing.
@@ -297,12 +312,16 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
         update_list(shopping_list=shopping_list, actor=request.user, **s.validated_data)
         return Response(serialize_list_detail(shopping_list, viewer=request.user))
 
-    @extend_schema(request=None, responses={204: None})
+    @extend_schema(request=AuditReasonSerializer, responses={204: None})
     def destroy(self, request, *args, **kwargs):
         """Audited soft-delete — never a hard delete. Send ``{"reason": "..."}``; a blank
-        one is a 400 (``REASON_REQUIRED``). OpenAPI has no slot for a DELETE body, so the
-        field cannot be expressed here — hence ``request=None`` rather than a body the
-        document would drop silently."""
+        one is a 400 (``REASON_REQUIRED``).
+
+        That body IS in the document. The comment this replaces said OpenAPI has no slot for a
+        DELETE body; it has one — drf-spectacular is what declined to fill it, silently, for any
+        method outside PUT/PATCH/POST. ``AuditedDeleteAutoSchema`` on the viewset lifts exactly
+        that refusal, so a client generated from the schema is told about the reason it cannot
+        omit."""
         shopping_list = self.get_object()
         disable_list(
             shopping_list=shopping_list,
@@ -389,6 +408,9 @@ class ListItemViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
     queryset = ListItem.objects.all()
     permission_classes = [IsAuthenticated, IsTripMember]
     serializer_class = ItemPatchSerializer
+    #: Same reason as on the list viewset: this DELETE requires a ``{reason}`` body, and the
+    #: generator will not document one for a DELETE unless the schema class allows it.
+    schema = AuditedDeleteAutoSchema()
 
     def get_queryset(self):
         return super().get_queryset().select_related("shopping_list", "trip")
@@ -412,10 +434,10 @@ class ListItemViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
             item = update_item(item=item, actor=request.user, **text_fields)
         return Response(serialize_item(item))
 
-    @extend_schema(request=None, responses={204: None})
+    @extend_schema(request=AuditReasonSerializer, responses={204: None})
     def destroy(self, request, *args, **kwargs):
-        """Audited soft-delete of one row. Send ``{"reason": "..."}`` — see the list
-        endpoint's DELETE for why that body cannot appear in the schema."""
+        """Audited soft-delete of one row. Send ``{"reason": "..."}``; a blank one is a 400
+        (``REASON_REQUIRED``) — documented, like the list endpoint's DELETE next door."""
         item = self.get_object()
         disable_item(item=item, actor=request.user, reason=request.data.get("reason", ""))
         return Response(status=http_status.HTTP_204_NO_CONTENT)

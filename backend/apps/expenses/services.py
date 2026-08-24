@@ -72,7 +72,7 @@ from .models import (
     ReceiptPhoto,
     Settlement,
 )
-from .serializers import ReceiptReadSerializer
+from .serializers import BOOKING_UNSTATED, ReceiptReadSerializer
 
 # ``ReceiptReadSerializer`` is the SINGLE source of the receipt wire-shape ({id, expense, url,
 # status, uploaded_by, created_at}) — including the load-bearing ``url = reverse("receipt-detail")``
@@ -169,6 +169,17 @@ DEPOSIT_ABSENT = "DEPOSIT_ABSENT"
 #: guard, so a double tap is idempotent-looking to the user rather than writing a second audit row.
 #: Mapped to HTTP 409.
 DEPOSIT_ALREADY_RETURNED = "DEPOSIT_ALREADY_RETURNED"
+
+#: an edit that says NOTHING about the booking (the ``booking`` key is absent from the body — see
+#: ``serializers.BOOKING_UNSTATED``) would have deleted a booking that holds a DEPOSIT. A deposit is
+#: the one thing on that row that is somebody's own money — €200 of Толя's cash the group owes him
+#: back — and the whole record of it (amount, holder, and the roster guard that keeps his name
+#: alive) lived in the row the delete removed. A client that never mentioned the booking cannot
+#: have meant that: the Telegram bot fixing a title, a future mobile build, a curl. Removing the
+#: booking is still allowed — it just has to be SAID, as ``"booking": null``, which is the round-3
+#: correction path («свернул Предоплату» on an unreturned deposit) unchanged apart from being
+#: spoken. Mapped to HTTP 400: it is a contract error, not a race.
+BOOKING_DEPOSIT_UNSTATED = "BOOKING_DEPOSIT_UNSTATED"
 
 #: an attempt to demote a category out of its booking/stay ``kind`` while bookings are already
 #: filed under it (Ф6). The sibling of ``CATEGORY_ALCOHOL_LOCKED``: the demotion does not touch a
@@ -674,6 +685,27 @@ def _apply_booking(expense, booking_data, exponent):
     RETURNED DEPOSIT — see below: a frozen fact cannot be erased by the door next to the one it is
     frozen against.
 
+    ``booking_data is BOOKING_UNSTATED`` IS NOT ``None``, AND THAT DISTINCTION IS THE POINT. The
+    wire has three meanings and used to carry two: the serializer's ``default=None`` turned an
+    ABSENT ``booking`` key into the same value an explicit ``"booking": null`` produces, so an edit
+    that never mentioned the booking deleted it. The SPA can no longer send that shape (its
+    ``bookingActive`` stays true for the whole life of a recorded booking, and re-filing to a
+    non-booking category is refused), but the SPA is one of three planned clients and the only one
+    that knows: the Telegram bot correcting a title, a future mobile build, a curl replaying a
+    payload it copied from the docs — each of them sends exactly this body, and each of them used
+    to erase a villa's price, dates, address and deposit by saying nothing at all.
+
+    WHAT SILENCE MAY STILL DO, AND WHAT IT MAY NOT. A booking that holds a DEPOSIT is refused
+    (``BOOKING_DEPOSIT_UNSTATED``): the deposit is one named person's own money, it is the only
+    field here that no other row records, and ``assert_person_not_in_ledger`` hangs that person's
+    place in the roster off its existence — deleting it unnamed frees the name too, and «кому
+    возвращать двести евро» stops having an answer anywhere. A booking with no deposit is still
+    collapsed by an unstated key, because that is the contract the composite full-replace edit has
+    had since Ф6 and its whole content (price, deadline, dates) is restated in the audit ``before``
+    and re-enterable by hand. Removing a deposit-carrying booking is NOT forbidden — it is exactly
+    the round-3 correction path and it stays open through ``"booking": null``, which is the same
+    act with the intent said out loud.
+
     THE DEPOSIT IS THE ONE EDITABLE FIELD WITH A LIFECYCLE ATTACHED, and that is why it gets its
     own guard. ``deposit_returned_at``/``deposit_returned_by`` belong to «вернули залог», exactly
     like the fields the paragraph above protects — but the AMOUNT and the HOLDER they depend on
@@ -701,11 +733,35 @@ def _apply_booking(expense, booking_data, exponent):
 
     Raises:
         DomainValidationError: ``BOOKING_OVERPAID`` when the payments already recorded exceed the
-            full price being set — the guard that keeps ``remaining`` from ever going negative; or
-            ``DEPOSIT_ALREADY_RETURNED`` when the edit would rewrite a deposit already returned.
+            full price being set — the guard that keeps ``remaining`` from ever going negative;
+            ``DEPOSIT_ALREADY_RETURNED`` when the edit would rewrite a deposit already returned; or
+            ``BOOKING_DEPOSIT_UNSTATED`` when an edit that never mentioned the booking would delete
+            one that holds a deposit.
     """
     existing = Booking.objects.filter(expense=expense).first()
     deposit_is_frozen = existing is not None and existing.deposit_returned_at is not None
+
+    if booking_data is BOOKING_UNSTATED:
+        # SILENCE IS NOT A DELETE ORDER — not over somebody's own money. See the docstring for who
+        # sends this body and why none of them is asking for anything.
+        #
+        # ``not deposit_is_frozen`` is not a softening, it is a HANDOVER: a RETURNED deposit is
+        # refused either way, and it is refused by the freeze below with ``DEPOSIT_ALREADY_
+        # RETURNED`` / 409, which is the stronger and more specific statement («кто-то уже отметил
+        # залог возвращённым») and the one the round-2 contract fixed. Answering the same body with
+        # this 400 instead would have replaced that code with a vaguer one. So this branch owns
+        # exactly the case the freeze does not: a deposit still outstanding.
+        if (
+            existing is not None
+            and existing.deposit_amount is not None
+            and not deposit_is_frozen
+        ):
+            raise DomainValidationError(
+                BOOKING_DEPOSIT_UNSTATED,
+                "this booking holds a deposit; an edit that does not mention the booking may not "
+                "delete it. Send the booking block to keep it, or `booking: null` to remove it.",
+            )
+        booking_data = None
 
     if booking_data is None:
         # THE FREEZE COMES FIRST, ABOVE THIS BRANCH. It used to sit below it, so the SMALLER act
@@ -1056,6 +1112,14 @@ def create_expense(
         DomainValidationError: propagated from the engine on invalid arithmetic (-> 400); or
             ``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH`` on a same-key/different-payload resubmit (-> 409).
     """
+    # Ф6 — on a CREATE the two absences mean the same thing: a row that does not exist yet has no
+    # booking to preserve, so «I said nothing» and «there is none» are one state. Normalised here,
+    # ABOVE the hash, so the idempotency digest of a bookingless create is byte-identical to what
+    # every pre-existing key was reserved under (a live key must keep replaying across this
+    # deploy). ``edit_expense`` is where the distinction is real and it keeps the sentinel.
+    if booking is BOOKING_UNSTATED:
+        booking = None
+
     # The stable hash of THIS request's logical payload — used to detect key reuse (G1) on replay
     # and stored on reserve. Computed once whether or not a key is present (cheap; ignored if no key).
     payload_hash = _idempotency_payload_hash(
@@ -1274,7 +1338,7 @@ def edit_expense(
     payments,
     personal_items=(),
     title="",
-    booking=None,
+    booking=BOOKING_UNSTATED,
 ):
     """In-place update of an expense + its child rows in one atomic txn, audited before/after.
 
@@ -1291,7 +1355,9 @@ def edit_expense(
        an orphan dish on EVERY edit (silently inflating one person's share); dropping the recreate
        would silently discard the dishes the client just sent. The Ф6 booking is the ONE child
        updated in place rather than replaced, because it carries lifecycle state an edit must not
-       reset — see ``_apply_booking``;
+       reset — and the ONE child whose OMISSION is not read as «this bill has none»: it defaults to
+       ``BOOKING_UNSTATED``, not ``None``, so a caller that never mentions the booking cannot
+       delete a deposit by saying nothing. See ``_apply_booking``;
     4. re-validate via the engine (a rejection rolls back the whole edit);
     5. write the ``action="edit"`` audit (accountable -> actor + non-blank reason required, else
        ``AUDIT_ACTOR_REASON_REQUIRED`` from ``write_audit``);

@@ -171,6 +171,46 @@ describe("domainMessage — a domain code never reaches a person in English", ()
     expect(domainMessage("SOME_FUTURE_CODE", FALLBACK)).toBe(FALLBACK);
   });
 
+  // ------------------------------------------------------------------------- //
+  // The three codes the audit of the whole map against the server's own found missing. Each one
+  // is reachable from a real screen and each one used to arrive as somebody's generic fallback.
+  // ------------------------------------------------------------------------- //
+
+  it("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH tells the user to LOOK before re-sending", () => {
+    // A 409, and SettlePage routes conflicts through this map (`ui.kind === "domain" || "conflict"`
+    // → domainMessage). Unmapped it read «Не удалось записать платёж» — which invites exactly the
+    // second tap that the key was spent to prevent.
+    const msg = domainMessage("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH", FALLBACK);
+    expect(msg).not.toBe(FALLBACK);
+    expect(msg).toMatch(/посмотрите, что/i);
+    expect(msg).toMatch(/дважды/);
+  });
+
+  it("CATEGORY_KIND_LOCKED has a SCREEN-NEUTRAL baseline in the shared map", () => {
+    // TripSettingsPage keeps its own, screen-tuned line (it can offer «Заведите новую категорию»);
+    // the shared map holds the sentence any other surface can print. It must therefore state the
+    // refusal without the settings screen's advice.
+    const msg = domainMessage("CATEGORY_KIND_LOCKED", FALLBACK);
+    expect(msg).not.toBe(FALLBACK);
+    expect(msg).toMatch(/брони/);
+    expect(msg).not.toMatch(/Заведите новую категорию/);
+  });
+
+  it("STAY_DATES_INVALID names the two date fields, not «не удалось сохранить»", () => {
+    // The engine's code, so AddExpensePage cannot route it to a survey step — it lands on the
+    // shared map or on the generic banner.
+    const msg = domainMessage("STAY_DATES_INVALID", FALLBACK);
+    expect(msg).not.toBe(FALLBACK);
+    expect(msg).toMatch(/выезд/i);
+    expect(msg).toMatch(/заезд/i);
+  });
+
+  it("SHOPPING_ITEM_NOT_IN_LIST says the row is gone, not that the tap failed", () => {
+    const msg = domainMessage("SHOPPING_ITEM_NOT_IN_LIST", FALLBACK);
+    expect(msg).not.toBe(FALLBACK);
+    expect(msg).toMatch(/больше нет/);
+  });
+
   it.each([
     "BOOKING_OVERPAID",
     "BOOKING_ABSENT",
@@ -187,6 +227,10 @@ describe("domainMessage — a domain code never reaches a person in English", ()
     "REASON_REQUIRED",
     "AUDIT_ACTOR_REASON_REQUIRED",
     "PAYER_IN_LEDGER",
+    "STAY_DATES_INVALID",
+    "SHOPPING_ITEM_NOT_IN_LIST",
+    "CATEGORY_KIND_LOCKED",
+    "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
   ])("%s has Russian copy, not a fallback and not Latin prose", (code) => {
     const msg = domainMessage(code, FALLBACK);
     expect(msg).not.toBe(FALLBACK);

@@ -71,8 +71,33 @@ describe("CreateTripPage — submit", () => {
               { id: 1, display_name: "Женя", user: null, settled_by: null },
               { id: 2, display_name: "Галя", user: null, settled_by: 1 },
             ],
+            // THE FOUR CATEGORIES `setup_trip` REALLY SEEDS, each with its Ф6 `kind` — «Еда» and
+            // «Магазин» plain, «Экскурсия» booking, «Жильё» stay (_DEFAULT_CATEGORIES). This test
+            // only reads the request body, so a thinner mock costs nothing HERE; it costs later,
+            // when someone copies it. One row with no `kind` (zod defaults it to "plain") is the
+            // shape that made the shared handler teach «создали поездку → сразу завели бронь» the
+            // opposite of production, and CreateTripPage seeds this very array into
+            // `queryKeys.tripCategories(tripId)` for the add-expense form to read.
             categories: [
-              { id: greek.CATEGORY_IDS.food, name: "Food", supports_alcohol: true },
+              { id: greek.CATEGORY_IDS.food, name: "Food", supports_alcohol: true, kind: "plain" },
+              {
+                id: greek.CATEGORY_IDS.store,
+                name: "Store",
+                supports_alcohol: false,
+                kind: "plain",
+              },
+              {
+                id: greek.CATEGORY_IDS.excursion,
+                name: "Excursion",
+                supports_alcohol: false,
+                kind: "booking",
+              },
+              {
+                id: greek.CATEGORY_IDS.housing,
+                name: "Housing",
+                supports_alcohol: false,
+                kind: "stay",
+              },
             ],
           },
           { status: 201 },

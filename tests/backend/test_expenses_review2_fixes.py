@@ -23,6 +23,7 @@ import datetime
 from decimal import Decimal
 
 import pytest
+from apps.audit.models import AuditLogEntry
 from apps.expenses.models import Booking, Expense
 from apps.trips.models import Category, Person
 
@@ -439,7 +440,13 @@ class TestARefundedDepositCannotBeErasedByDroppingTheBooking:
     def test_dropping_a_booking_whose_deposit_was_never_returned_still_works(
         self, authenticated_client, trip, cast, housing, plain
     ):
-        """The documented correction path — «пользователь свернул Предоплату» — stays open."""
+        """The documented correction path — «пользователь свернул Предоплату» — stays open.
+
+        Round 3 decided an UNRETURNED deposit stays freely removable: it moves no settled money
+        and the audit's ``before`` holds the old pair. Round 4 (finding 8) changed nothing about
+        that except the wording on the wire — the removal is now SAID (``booking: null``) rather
+        than implied by an absent key, because absence is also what a client that knows nothing
+        about bookings sends. Same act, same 200, same empty table."""
         holder = cast["tolya"]
         created = authenticated_client.post(
             "/api/expenses/", self._villa_payload(trip, cast, housing, holder), format="json"
@@ -447,6 +454,7 @@ class TestARefundedDepositCannotBeErasedByDroppingTheBooking:
         expense_id = created.json()["expense"]["id"]
 
         payload = self._villa_payload(trip, cast, housing, holder, with_booking=False)
+        payload["booking"] = None
         payload["category"] = plain.id
         payload["reason"] = "не та категория"
         resp = authenticated_client.put(
@@ -455,6 +463,12 @@ class TestARefundedDepositCannotBeErasedByDroppingTheBooking:
 
         assert resp.status_code == 200, resp.content
         assert not Booking.objects.filter(expense_id=expense_id).exists()
+        # ...and the deposit that went with it is recoverable from the append-only trail.
+        edit = AuditLogEntry.objects.filter(
+            target_type="expenses.expense", target_id=expense_id, action="edit"
+        ).latest("id")
+        assert edit.before["_children"]["booking"]["deposit_amount"] == "200.00"
+        assert edit.before["_children"]["booking"]["deposit_holder_id"] == holder.id
 
     def test_dropping_a_booking_with_no_deposit_at_all_still_works(
         self, authenticated_client, trip, cast, housing, plain
@@ -560,3 +574,160 @@ class TestTheOverlayPayerIsAlsoANameTheLedgerUses:
             f"/api/persons/{zhenya.id}/", {"reason": "уехал раньше"}, format="json"
         )
         assert resp.status_code == 204, resp.content
+
+
+# =========================================================================== #
+# Round-4 finding 8 — an edit that never mentioned the booking deleted it.
+# =========================================================================== #
+class TestSilenceIsNotADeleteOrderForADeposit:
+    """The server read the ABSENCE of a ``booking`` key as «убрать бронь» and hard-deleted the row.
+
+    The SPA can no longer send that body (round 3 pinned ``bookingActive`` on for the whole life of
+    a recorded booking, and refused re-filing to a non-booking category), but the SPA is one of
+    three planned clients: the Telegram bot correcting a title, a future mobile build and a plain
+    ``curl`` all send exactly this shape, and all of them used to erase the villa's price, dates,
+    address — and the €200 that is Толя's own money, together with the roster guard that keeps his
+    name alive while the group still owes it to him.
+
+    The cure is the third of the three the review offered: the removal has to be SAID. ``booking:
+    null`` still removes (the round-3 correction path, unchanged in effect); an absent key now
+    refuses when a deposit is at stake, and is still read as «this bill has no overlay» when there
+    is no deposit to lose — which is the composite full-replace contract Ф6 shipped with.
+    """
+
+    def _villa(self, client, trip, cast, housing, holder, deposit=True):
+        payload = {
+            "trip": trip.id,
+            "category": housing.id,
+            "title": "Вилла в Ханье",
+            "date": str(TODAY),
+            "total": "300.00",
+            "participations": [
+                {"person": p.id, "ate": True, "drank": False} for p in cast.values()
+            ],
+            "alcohol": [],
+            "payments": [{"payer": cast["tolya"].id, "amount": "300.00"}],
+            "booking": {
+                "full_price": "900.00",
+                "due_date": "2026-08-20",
+                "check_in": "2026-08-25",
+                "check_out": "2026-08-30",
+                "address": "Χανιά, Крит",
+            },
+        }
+        if deposit:
+            payload["booking"]["deposit_amount"] = "200.00"
+            payload["booking"]["deposit_holder"] = holder.id
+        created = client.post("/api/expenses/", payload, format="json")
+        assert created.status_code == 201, created.content
+        return created.json()["expense"]["id"]
+
+    def _title_fix(self, trip, cast, housing):
+        """The body a client that knows nothing about bookings sends to fix a typo: no key."""
+        return {
+            "trip": trip.id,
+            "category": housing.id,
+            "title": "Вилла в Ханье (правильно)",
+            "date": str(TODAY),
+            "total": "300.00",
+            "participations": [
+                {"person": p.id, "ate": True, "drank": False} for p in cast.values()
+            ],
+            "alcohol": [],
+            "payments": [{"payer": cast["tolya"].id, "amount": "300.00"}],
+            "reason": "поправил название",
+        }
+
+    def test_an_edit_that_never_mentions_the_booking_cannot_delete_its_deposit(
+        self, authenticated_client, trip, cast, housing
+    ):
+        """THE FINDING: this used to answer 200 and leave the Booking table empty."""
+        holder = cast["tolya"]
+        expense_id = self._villa(authenticated_client, trip, cast, housing, holder)
+
+        resp = authenticated_client.put(
+            f"/api/expenses/{expense_id}/",
+            self._title_fix(trip, cast, housing),
+            format="json",
+        )
+
+        assert resp.status_code == 400, resp.content
+        assert resp.json()["code"] == "BOOKING_DEPOSIT_UNSTATED"
+        # Nothing moved: the row, the deposit and the holder are all exactly where they were.
+        booking = Booking.objects.get(expense_id=expense_id)
+        assert booking.full_price == Decimal("900.00")
+        assert booking.deposit_amount == Decimal("200.00")
+        assert booking.deposit_holder_id == holder.id
+        assert booking.check_in == datetime.date(2026, 8, 25)
+        # ...and the title fix rolled back with it, so the refusal is not half-applied.
+        assert Expense.objects.get(pk=expense_id).title == "Вилла в Ханье"
+
+    def test_the_holder_stays_pinned_in_the_roster_after_the_refused_edit(
+        self, authenticated_client, trip, cast, housing
+    ):
+        """The second half of the same damage: the deleted row freed the name it was holding.
+
+        The deposit is the ONE reference to a person that carries money and appears in no
+        participation, no payment and no settlement — ``assert_person_not_in_ledger`` hangs the
+        holder's place in the roster off the Booking row itself. Оля is therefore a name the
+        ledger knows through nothing BUT the €200: delete that row silently and she is prunable,
+        and «кому возвращать двести евро» stops having an answer on any screen."""
+        olya = PersonFactory(trip=trip, display_name="Оля")
+        expense_id = self._villa(authenticated_client, trip, cast, housing, olya)
+        # She is on no participation and no payment: the deposit is her only tie to the ledger.
+        assert olya.id not in {p.id for p in cast.values()}
+
+        refused = authenticated_client.put(
+            f"/api/expenses/{expense_id}/",
+            self._title_fix(trip, cast, housing),
+            format="json",
+        )
+        assert refused.status_code == 400, refused.content
+
+        resp = authenticated_client.delete(
+            f"/api/persons/{olya.id}/", {"reason": "уехала раньше"}, format="json"
+        )
+        assert resp.status_code == 400, resp.content
+        assert resp.json()["code"] == "PERSON_IN_LEDGER"
+        assert Person.objects.get(pk=olya.id).status == Person.Status.ACTIVE
+        assert Booking.objects.get(expense_id=expense_id).deposit_holder_id == olya.id
+
+    def test_an_unstated_booking_with_no_deposit_is_still_collapsed(
+        self, authenticated_client, trip, cast, housing
+    ):
+        """The guard is a guard, not a freeze. A booking that holds no deposit keeps the Ф6
+        full-replace contract: an absent key means «this bill has no overlay», its whole content
+        is restated in the audit ``before``, and there is no third party's money in it."""
+        expense_id = self._villa(
+            authenticated_client, trip, cast, housing, cast["tolya"], deposit=False
+        )
+
+        resp = authenticated_client.put(
+            f"/api/expenses/{expense_id}/",
+            self._title_fix(trip, cast, housing),
+            format="json",
+        )
+
+        assert resp.status_code == 200, resp.content
+        assert resp.json()["booking"] is None
+        assert not Booking.objects.filter(expense_id=expense_id).exists()
+
+    def test_a_create_that_states_no_booking_is_untouched(
+        self, authenticated_client, trip, cast, plain
+    ):
+        """On a CREATE the two absences are one state — there is no row to preserve. The sentinel
+        must not reach ``Booking(...)`` or the idempotency hash as anything but ``None``."""
+        payload = dinner_payload(trip, plain, list(cast.values()), cast["tolya"])
+        created = authenticated_client.post(
+            "/api/expenses/", payload, format="json", HTTP_IDEMPOTENCY_KEY="dinner-1"
+        )
+        assert created.status_code == 201, created.content
+        assert created.json()["booking"] is None
+
+        # ...and the same body under the same key still replays rather than writing a second bill.
+        replay = authenticated_client.post(
+            "/api/expenses/", payload, format="json", HTTP_IDEMPOTENCY_KEY="dinner-1"
+        )
+        assert replay.status_code == 200, replay.content
+        assert replay.json()["expense"]["id"] == created.json()["expense"]["id"]
+        assert Expense.objects.filter(trip=trip).count() == 1

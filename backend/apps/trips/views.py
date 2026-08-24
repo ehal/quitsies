@@ -24,7 +24,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.audit.services import disable
-from apps.common.mixins import SoftDeleteDestroyMixin, TripScopedQuerysetMixin
+from apps.common.mixins import (
+    AuditedDeleteAutoSchema,
+    AuditReasonSerializer,
+    SoftDeleteDestroyMixin,
+    TripScopedQuerysetMixin,
+)
 from apps.common.permissions import IsTripMember
 from apps.common.queryparams import coerce_trip_pk_or_404, parse_optional_trip_filter
 from domain.errors import DomainValidationError
@@ -373,12 +378,21 @@ class TripInvitationDetailView(APIView):
     """
 
     permission_classes = [IsAuthenticated, IsTripMember]
+    #: So the DELETE below can document the ``{reason}`` it REQUIRES. drf-spectacular drops a
+    #: request body on any method outside PUT/PATCH/POST — silently, without a warning the schema
+    #: gate could catch — and :class:`AuditedDeleteAutoSchema` lifts that for an audit-reason body
+    #: only. An ``APIView`` takes the attribute exactly as the three soft-delete viewsets do.
+    schema = AuditedDeleteAutoSchema()
 
-    @extend_schema(request=None, responses={204: None})
+    @extend_schema(request=AuditReasonSerializer, responses={204: None})
     def delete(self, request, trip_id, pk):
         """Revoke a pending invite. Send ``{"reason": "..."}``; a blank reason is a 400
-        (``REASON_REQUIRED``). OpenAPI has no slot for a DELETE body, so ``request=None`` is the
-        honest declaration — a documented body would be dropped from the document anyway."""
+        (``REASON_REQUIRED``).
+
+        The comment this replaces called ``request=None`` "the honest declaration" because OpenAPI
+        supposedly has no slot for a DELETE body. It has one, and 3.0 consumers were the only
+        caveat; what dropped the body was the generator, not the spec. So the reason a revoke
+        cannot omit is now IN the contract the bot and the iOS client are built from."""
         trip = get_object_or_404(
             Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
         )

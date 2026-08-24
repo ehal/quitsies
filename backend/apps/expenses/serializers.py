@@ -41,6 +41,35 @@ from .exceptions import BOOKING_NOT_ALLOWED, STAY_NOT_ALLOWED
 from .models import Booking, Expense, ExpenseMessage, ReceiptPhoto, Settlement
 
 
+class _BookingUnstated:
+    """The value of ``booking`` when the request said NOTHING about it (Ф6).
+
+    THREE MEANINGS, and until this existed the wire could only express two. ``booking: {...}`` is
+    "this is the booking"; ``booking: null`` is "remove the booking"; and an ABSENT ``booking`` key
+    is "I have no opinion about the booking" — which is what every client that predates Ф6, and
+    every client that simply is not a booking client (the Telegram bot, a curl fixing a typo in the
+    title), sends on an otherwise perfectly ordinary edit. The field used to carry
+    ``default=None``, which collapsed the third meaning into the second: silence WAS a delete
+    order, and ``_apply_booking`` executed it against a real row.
+
+    Falsy on purpose, so the coherence checks in ``ExpenseWriteSerializer.validate`` (``if
+    booking:``) read it as "no block to check" without needing to know it exists. The service is
+    where the distinction is acted on — see ``services._apply_booking``.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self):  # pragma: no cover - debugging aid only
+        return "BOOKING_UNSTATED"
+
+    def __bool__(self):
+        return False
+
+
+#: Singleton sentinel — compare with ``is``, never ``==`` (see :class:`_BookingUnstated`).
+BOOKING_UNSTATED = _BookingUnstated()
+
+
 # --------------------------------------------------------------------------- #
 # Nested composite fields (plain Serializers — shape/type only).
 # --------------------------------------------------------------------------- #
@@ -324,10 +353,14 @@ class ExpenseWriteSerializer(serializers.Serializer):
     # default. The composite edit is a FULL replace, so an omitted key on PUT/PATCH means "this
     # bill has no dishes" — the same semantics ``alcohol`` already has.
     personal_items = _PersonalItemField(many=True, required=False, default=list)
-    # Ф6 — the optional prepayment overlay. ``allow_null`` as well as ``required=False`` because an
-    # EDIT that REMOVES a booking has to be able to say so explicitly: an omitted key on a full
-    # replace is indistinguishable from "leave it alone", and the edit form needs both meanings.
-    booking = _BookingField(required=False, allow_null=True, default=None)
+    # Ф6 — the optional prepayment overlay, and the ONE field of this full-replace payload whose
+    # absence is NOT the same as ``null``. ``allow_null`` says «remove the booking» out loud;
+    # omitting the key says «I have no opinion about the booking», which is what every non-booking
+    # client sends. There is deliberately NO ``default`` here: a default would put one of the two
+    # meanings in the other's mouth (it used to be ``default=None``, and silence really did delete
+    # the row). ``validate()`` fills the absent case with :data:`BOOKING_UNSTATED` instead, so the
+    # service receives all three meanings distinctly.
+    booking = _BookingField(required=False, allow_null=True)
 
     def validate_total(self, value):
         """Reject a negative total at the HTTP boundary with the engine's stable code.
@@ -362,6 +395,9 @@ class ExpenseWriteSerializer(serializers.Serializer):
         3. BOOKING COHERENCE (Ф6, the same shape as 2): a ``booking`` block requires a category
            whose ``kind`` supports one, stay fields require a ``stay`` category, and a
            ``deposit_holder`` must be a person of THIS trip (the CR-01 class again).
+        4. BOOKING INTENT (Ф6): the one field whose ABSENCE differs from ``null`` is marked as
+           such with :data:`BOOKING_UNSTATED`, so the service can tell «remove the booking» from
+           «this request has no opinion about the booking». Not a check — a disambiguation.
 
         Arithmetic (Σpayments==total, alcohol>0 needs a drinker, alcohol+personal<=total,
         full_price>=paid, …) is the ENGINE's/service's job and is deliberately NOT checked here.
@@ -468,6 +504,14 @@ class ExpenseWriteSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"booking": "a deposit needs both an amount and the person holding it."}
                 )
+
+        # --- 4. Ф6 — say which of the two absences this is (see ``BOOKING_UNSTATED``). ---
+        # The field carries no ``default``, so an omitted key is simply not in ``attrs`` here,
+        # while an explicit ``booking: null`` is present-and-None. The view splats ``attrs``
+        # through ``dict.get("booking")`` on its way to the service, which would flatten the two
+        # back together — so the distinction is materialised as a value before it leaves.
+        if "booking" not in attrs:
+            attrs["booking"] = BOOKING_UNSTATED
 
         return attrs
 

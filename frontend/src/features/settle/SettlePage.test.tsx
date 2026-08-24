@@ -181,7 +181,7 @@ describe("SettlePage — the explanation", () => {
 // An unanswered POST is not a failed POST                                       //
 // --------------------------------------------------------------------------- //
 describe("SettlePage — a 5xx/network failure does not invite a duplicate transfer", () => {
-  it("warns that the payment may already be recorded and takes a second, explicit tap to resend", async () => {
+  it("says the payment may already be recorded, and resends on ONE deliberate tap", async () => {
     const user = userEvent.setup();
     let calls = 0;
     server.use(
@@ -202,9 +202,8 @@ describe("SettlePage — a 5xx/network failure does not invite a duplicate trans
     await user.click(submit);
     await waitFor(() => expect(calls).toBe(1));
 
-    // The truth of a 502 is "unknown", not "failed": /settlements/ has no idempotency key and no
-    // uniqueness rule (two identical transfers are legitimate — people do pay twice), so a blind
-    // retry writes a SECOND €120 into the ledger and swings the edge by the full amount.
+    // The truth of a 502 is "unknown", not "failed": a transfer has no uniqueness rule (two
+    // identical payments are legitimate — people do pay twice), so the write may well have landed.
     expect(
       await screen.findByText(/мог(л[аи])? сохранит|уже записан/i),
     ).toBeInTheDocument();
@@ -215,10 +214,32 @@ describe("SettlePage — a 5xx/network failure does not invite a duplicate trans
     await user.click(lockedSubmit);
     expect(calls).toBe(1);
 
-    // Re-sending stays POSSIBLE — it just has to be asked for.
-    await user.click(screen.getByRole("button", { name: "Всё равно отправить ещё раз" }));
-    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+    // Re-sending stays POSSIBLE — it just has to be asked for. ONE tap does it, because that is
+    // what the button says; it used to only unlock the CTA, leaving the label a half-truth.
+    await user.click(screen.getByRole("button", { name: "Отправить ещё раз" }));
     await waitFor(() => expect(calls).toBe(2));
+  });
+
+  it("promises the retry is safe instead of threatening two indistinguishable rows", async () => {
+    // The banner predates the Idempotency-Key. It told people a retry would put two identical
+    // transfers in the ledger «и отличить их будет невозможно» — which the key made false: the
+    // same key with the same body replays the ORIGINAL settlement (SettlementViewSet.create).
+    // Frightening the user away from a harmless button is the failure mode this guards.
+    const user = userEvent.setup();
+    server.use(http.post("*/api/settlements/", () => new HttpResponse(null, { status: 502 })));
+
+    renderSettle();
+    await waitFor(() =>
+      expect((screen.getByLabelText("Кто платит") as HTMLSelectElement).value).toBe(
+        String(greek.PERSON_IDS.tolya),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+
+    expect(await screen.findByText(/Отправить ещё раз безопасно/)).toBeInTheDocument();
+    expect(screen.getByText(/вернёт ту же запись/)).toBeInTheDocument();
+    expect(screen.queryByText(/окажутся два\s+перевода|отличить их/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Всё равно/ })).toBeNull();
   });
 });
 
@@ -332,8 +353,7 @@ describe("SettlePage — Idempotency-Key", () => {
 
     await user.click(screen.getByRole("button", { name: "Записать оплату" }));
     await waitFor(() => expect(keys).toHaveLength(1));
-    await user.click(screen.getByRole("button", { name: "Всё равно отправить ещё раз" }));
-    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+    await user.click(screen.getByRole("button", { name: "Отправить ещё раз" }));
     await waitFor(() => expect(keys).toHaveLength(2));
 
     expect(keys[0]).toBeTruthy();
@@ -365,8 +385,7 @@ describe("SettlePage — Idempotency-Key", () => {
     const amount = screen.getByLabelText("Сумма") as HTMLInputElement;
     await user.clear(amount);
     await user.type(amount, "60.00");
-    await user.click(screen.getByRole("button", { name: "Всё равно отправить ещё раз" }));
-    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+    await user.click(screen.getByRole("button", { name: "Отправить ещё раз" }));
     await waitFor(() => expect(keys).toHaveLength(2));
 
     expect(keys[1]).not.toBe(keys[0]);

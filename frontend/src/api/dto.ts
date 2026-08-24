@@ -589,8 +589,12 @@ export const ShoppingList = z.object({
   archived_at: z.string().nullable(),
   expense: z.number().nullable(),
   // ... and whether that expense is still ALIVE. Shopping is the one screen that points at an
-  // expense without knowing its status: delete the bill a checkout minted and the card kept
-  // drawing an arrow at a 404. `null` when the list never became an expense.
+  // expense without knowing its status: delete the bill a checkout minted and the card goes on
+  // drawing an arrow at it. That arrow used to end in a 404 and a red «Расход не найден»; since
+  // `retrieve` joined `ExpenseViewSet._ALL_OBJECTS_ACTIONS` the detail of a soft-deleted expense
+  // answers 200 with the TOMBSTONE card (struck-through head, who deleted it and why,
+  // «Восстановить»). That is a better landing, not a reason to drop the flag: the list still owes
+  // the reader the word «удалён» BEFORE the tap, which is what this field renders.
   // `.nullable().default(null)` rather than a bare nullable, for the usual deploy-skew reason —
   // a server built before apps/shopping/services._expense_status omits the key, and a card that
   // simply cannot prove the bill is gone must render as a live link, not fail the whole parse.

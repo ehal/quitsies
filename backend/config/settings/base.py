@@ -260,6 +260,37 @@ AUTHENTICATION_BACKENDS = [
     "allauth.account.auth_backends.AuthenticationBackend",
 ]
 
+# TWO defaults are deliberately left alone here; both were proposed as one-line improvements and
+# both were measured before being declined. Written down so the next reader does not re-derive it.
+#
+# 1. OAS_VERSION stays at drf-spectacular's default "3.0.3". The case for "3.1.0" is real: 3.0
+#    says a ``requestBody`` on a DELETE *shall be ignored by consumers*, and every audited
+#    soft-delete in this API REQUIRES a ``{reason}`` body (see AuditedDeleteAutoSchema), so on 3.1
+#    those bodies stop being best-effort. It is also free of route changes and the whole schema
+#    generates with zero warnings and zero errors under it — measured, not assumed.
+#    What it is NOT free of: drf-spectacular 0.28 converts ``nullable: true`` into 3.1's
+#    ``type: [..., "null"]`` inside ``plumbing.append_meta``, and the PAGINATED envelope never goes
+#    through it. DRF builds that dict itself (``pagination.get_paginated_response_schema`` hardcodes
+#    ``'nullable': True``) and the generator copies it verbatim, so the bump leaves eight fields —
+#    ``next``/``previous`` on PaginatedTrip/Person/ExpenseRead/SettlementList — carrying a keyword
+#    3.1 does not define. A 3.1 reader ignores it and types them as REQUIRED STRINGS, while the
+#    API answers ``null`` on the last page: the exact "documented non-nullable, live null" defect
+#    this review round already paid to fix on ``booking``, bought back on four components. Trading
+#    a caveat on ten DELETEs for a lie on four list endpoints is not an improvement.
+#    Take the bump together with a POSTPROCESSING_HOOK that carries the envelope across (or a
+#    drf-spectacular that does it upstream); tests/backend/test_schema_shopping_trips.py
+#    ``test_the_page_links_are_documented_nullable_in_the_dialect_the_document_declares`` fails the
+#    moment the version moves without it, and passes once it is handled.
+#
+# 2. COMPONENT_SPLIT_PATCH is not set here and stays unset (the library default, True). It is why
+#    the composite expense edit is documented as an all-optional ``PatchedExpenseEditRequest``
+#    though PATCH there delegates to PUT and validates the full body — a real inaccuracy, already
+#    corrected in prose on that route's ``@extend_schema(description=...)``. Turning the setting off
+#    would fix that ONE component and break SIX: PatchedTrip, PatchedPerson, PatchedCategory,
+#    PatchedUserDetails, PatchedShoppingListPatch and PatchedItemPatch are all genuinely partial
+#    (every field ``required=False``, on purpose — a rename must leave the alcohol default alone),
+#    and they would start demanding every field. The defect is one route's, so the fix belongs on
+#    that route, not on a global switch.
 SPECTACULAR_SETTINGS = {
     "TITLE": "Quitsies API",
     "DESCRIPTION": "Shared-expense tracker for group trips.",

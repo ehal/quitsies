@@ -185,7 +185,18 @@ export function InvitePage() {
                 )}
               </div>
 
-              <p className={styles.foot}>Ссылка одноразовая и перестанет работать после входа.</p>
+              {/* THE SINGLE-USE RULE, STATED THE WAY THE SERVER ACTUALLY ENFORCES IT. What spends an
+                  invitation is ACCEPTING it: `accept_invitation` stamps `accepted_at`, and that is the
+                  only write that makes `resolve_invitation` refuse the token afterwards. Signing in and
+                  registering do not touch the row at all. This line used to say the link "stops working
+                  after you log in" — while both buttons directly above it send the visitor to do exactly
+                  that, with the token in `?next=`. It frightened people away from the one action the
+                  screen offers, over something that never happens. (A link also lapses on its own after
+                  `INVITATION_TTL`; the dead-link banner above already names that case.) */}
+              <p className={styles.foot}>
+                Ссылка одноразовая: она перестанет работать, когда по ней присоединятся к поездке.
+                {user ? null : " Вход и регистрация её не расходуют — вы вернётесь сюда."}
+              </p>
             </>
           ) : null}
         </div>

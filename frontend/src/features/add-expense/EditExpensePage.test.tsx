@@ -34,7 +34,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "../../test/handlers";
 import * as greek from "../../test/fixtures/greek-trip";
-import { queryKeys } from "../../api/queryKeys";
 import { ActiveTripProvider } from "../../app/ActiveTripProvider";
 import { SessionProvider } from "../../app/SessionProvider";
 import { AddExpensePage, EditExpensePage } from "./AddExpensePage";
@@ -46,12 +45,10 @@ const EDIT_PATH = `/trips/${greek.TRIP_ID}/expenses/${greek.EXPENSE_IDS.taverna}
 interface EditOptions {
   /** Appended to the edit URL, e.g. `"?section=alcohol"` — the «правка из карточки» anchor. */
   search?: string;
-  /** A pre-seeded client, for the one case the wire cannot express yet (see the dish test). */
-  client?: QueryClient;
 }
 
-function renderEdit({ search = "", client }: EditOptions = {}) {
-  const queryClient = client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderEdit({ search = "" }: EditOptions = {}) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <SessionProvider>
@@ -279,28 +276,22 @@ describe("EditExpensePage — hydration (UX-04)", () => {
   });
 
   it("hydrates a recorded dish into «Отдельные блюда» and PUTs it straight back", async () => {
-    // ⚠ THE ONE PLACE THIS SUITE SEEDS THE CACHE, and it is a phase-3 boundary, not a shortcut:
-    // `api/dto.ts` declares neither `personal_items` nor `breakdown.personal_component`, and zod
-    // STRIPS what it was not told about (docs/NEXT-STEPS.md §4.1), so a dish sent over MSW is
-    // thrown away at the parse boundary before the page ever sees it. Seeding the query the page
-    // reads exercises the hydration branch as written; the moment phase 3's schema lands, the
-    // ordinary network path starts producing exactly this and the seeding can go.
+    // OVER THE WIRE, not through a seeded cache. This test used to hand the page a pre-filled
+    // query because `api/dto.ts` declared neither `personal_items` nor `breakdown.personal_component`
+    // and zod strips what it was not told about — so a dish sent over MSW died at the parse
+    // boundary. Both keys are declared since the Ф3 merge (docs/NEXT-STEPS.md §4.1), and the
+    // seeding it justified was hiding the very thing worth proving: that the ordinary network
+    // response really does reach the dish rows.
     const user = userEvent.setup();
     let captured: Record<string, unknown> | null = null;
     server.use(
+      http.get("*/api/expenses/:id/", () => HttpResponse.json(greek.tavernaWithDishDetail)),
       http.put("*/api/expenses/:id/", async ({ request }) => {
         captured = (await request.json()) as Record<string, unknown>;
         return HttpResponse.json(greek.tavernaDetail);
       }),
     );
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
-    client.setQueryData(
-      queryKeys.expense(greek.TRIP_ID, greek.EXPENSE_IDS.taverna),
-      greek.tavernaWithDishDetail,
-    );
-    renderEdit({ client });
+    renderEdit();
     await waitForHydrated();
 
     // Юля did not share the table's food, so the dish section is on screen — and OPEN without a
@@ -317,6 +308,41 @@ describe("EditExpensePage — hydration (UX-04)", () => {
     expect((captured as unknown as { personal_items: unknown }).personal_items).toEqual([
       { person: greek.PERSON_IDS.yulya, title: "Отдельно: Юля", amount: "24.40" },
     ]);
+  });
+
+  it("reads a dish owner written the brief's way (`member_id`) instead of losing the row", async () => {
+    // `ExpenseDetail` tolerates BOTH spellings of the owner — the server's `person` and the Ф2
+    // brief's `member_id` — and ExpenseDetailPage reads them as a pair. The hydration here used to
+    // cast the whole array to `{ person: number }[]`, which silently typed away the optionality:
+    // a `member_id` row hydrated with an UNDEFINED owner, giving a dish row with no avatar, no
+    // name and no way back to a person.
+    const wireWithBriefSpelling = {
+      ...greek.tavernaWithDishDetail,
+      personal_items: [
+        { member_id: greek.PERSON_IDS.yulya, title: "Отдельно: Юля", amount: "24.40" },
+      ],
+    };
+    server.use(
+      http.get("*/api/expenses/:id/", () => HttpResponse.json(wireWithBriefSpelling)),
+    );
+    renderEdit();
+    await waitForHydrated();
+
+    expect((screen.getByLabelText("Цена блюда — Юля") as HTMLInputElement).value).toBe("24.40");
+  });
+
+  it("drops a dish row that names no owner at all", async () => {
+    // Neither spelling present: there is nobody to charge and nobody to draw. Hydrating it would
+    // put an ownerless row in the form and send it back on the next untouched save.
+    const ownerless = {
+      ...greek.tavernaWithDishDetail,
+      personal_items: [{ title: "ничьё", amount: "24.40" }],
+    };
+    server.use(http.get("*/api/expenses/:id/", () => HttpResponse.json(ownerless)));
+    renderEdit();
+    await waitForHydrated();
+
+    expect(screen.queryByLabelText(/^Цена блюда/)).toBeNull();
   });
 });
 
