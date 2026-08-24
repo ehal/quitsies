@@ -329,23 +329,27 @@ export function ShoppingListPage() {
               kind="info"
               title="Список в архиве"
               action={
-                // The bill can be deleted after the fact, and the expense screen is active-only —
-                // offering «Открыть расход» then walks the person into a 404. Same rule as the
-                // history feed and the archived card on Л1.
-                list.expense && list.expense_status !== "disabled" ? (
+                // The bill can be deleted after the fact — and the expense screen SERVES that
+                // tombstone (`retrieve` reads through `all_objects`): 200, `status: "disabled"`,
+                // the reason, and «Восстановить». So a deleted bill keeps its control; only the
+                // label changes, so nobody taps expecting a live expense. A list closed by hand
+                // has no expense at all — then there is genuinely nothing to open.
+                list.expense ? (
                   <Button
                     as="button"
                     variant="secondary"
                     size="sm"
                     onClick={() => navigate(`/trips/${tripId}/expenses/${list.expense}`)}
                   >
-                    Открыть расход
+                    {list.expense_status === "disabled"
+                      ? "Открыть удалённый расход"
+                      : "Открыть расход"}
                   </Button>
                 ) : undefined
               }
             >
               {list.expense_status === "disabled"
-                ? "Он записывает состав расхода, который был удалён — расход можно вернуть в истории поездки."
+                ? "Он записывает состав расхода, который был удалён — на карточке расхода видно, кто и почему его удалил, и там же его можно вернуть."
                 : "Он записывает состав уже созданного расхода, поэтому не меняется."}
             </Banner>
           ) : null}

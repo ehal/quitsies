@@ -27,6 +27,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.common.constants import ALLOWED_CURRENCIES
+from apps.common.mixins import AuditReasonSerializer
 from apps.trips.models import Category
 from domain.errors import (
     NEGATIVE_TOTAL,
@@ -994,3 +995,298 @@ class MessagePinSerializer(serializers.Serializer):
 
     message = serializers.IntegerField()
     pin_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+# --------------------------------------------------------------------------- #
+# THE COMPOSITE EXPENSE CONTRACT — schema only (round-2 finding 7).
+#
+# ``ExpenseViewSet.serializer_class`` is the READ serializer, and an un-annotated method inherits
+# it, so ``create`` / ``retrieve`` / ``update`` were documented as taking AND returning the flat
+# history row: a body no client may send (no ``participations``, no ``payments``) and a shape none
+# of them returns (no ``breakdown``, no ``balances`` — the numbers the card exists for). Round 1
+# fixed exactly this for the five ``@action`` routes and left the money path itself. These classes
+# are what the CRUD methods point at instead.
+#
+# EVERY class below is SCHEMA ONLY, in the sense ``BookingSummarySerializer`` established: none is
+# ever instantiated to validate or to render. The write path still validates with
+# ``ExpenseWriteSerializer``; the read path is still built by hand in
+# ``services.serialize_expense_result``, which is where the money is turned into exact decimal
+# strings. Two shapes, one contract — and the conformance test
+# (``TestTheCompositeExpenseRoutesTellTheTruth``) compares the KEYS of a live response against the
+# properties documented here on every run, so the two cannot drift silently the way the
+# hand-written dict and the document did.
+# --------------------------------------------------------------------------- #
+class ExpenseCreateRequestSerializer(ExpenseWriteSerializer):
+    """``POST /api/expenses/`` — the composite payload PLUS the trip it belongs to.
+
+    ``trip`` is not a field of ``ExpenseWriteSerializer`` because the view resolves it through the
+    requesting user's memberships before the serializer runs (``_scoped_trip`` — the CR-02
+    write-hole guard), reading it straight off ``request.data``. It is nevertheless part of the
+    BODY a client must send: omit it and the create is a 404, not a validation error. So it is
+    documented here, where a generated client can see it.
+    """
+
+    trip = serializers.IntegerField(
+        help_text=(
+            "The trip this expense belongs to. Resolved through the requesting user's "
+            "memberships: an unknown or foreign trip is a 404 before anything is written."
+        )
+    )
+
+
+class ExpenseEditRequestSerializer(ExpenseWriteSerializer):
+    """``PUT``/``PATCH /api/expenses/{id}/`` — the composite payload PLUS the audit reason.
+
+    The edit is a FULL REPLACE (the service hard-replaces the child rows), and ``PATCH`` delegates
+    to the same path — so «partial» is a lie the generator tells structurally, not one this
+    serializer can fix: it emits an all-optional ``Patched…`` variant for PATCH no matter what is
+    declared here. The operation description says so in words on both methods.
+
+    ``reason`` is required for the same reason it is on every audited write: the edit rewrites
+    recorded money and the audit entry has a NOT-NULL reason column. A blank one is a 400
+    (``AUDIT_ACTOR_REASON_REQUIRED``).
+    """
+
+    reason = serializers.CharField(
+        max_length=500,
+        help_text=(
+            "Why the expense is being edited. REQUIRED and non-blank — it is stored on the "
+            "append-only audit entry with the actor. A blank reason is a 400."
+        ),
+    )
+
+
+class ExpenseDisableSerializer(AuditReasonSerializer):
+    """``DELETE /api/expenses/{id}/`` — the audited soft-delete body (finding 13).
+
+    The shared ``{reason}`` plus the one flag this delete alone accepts. INHERITED rather than
+    re-declared, and not only to avoid repeating the field: ``AuditedDeleteAutoSchema`` documents a
+    DELETE body only when it IS an audit-reason body, so the inheritance is what makes this one
+    appear in the document at all. SCHEMA ONLY, like its parent — ``destroy`` parses
+    ``request.data`` itself and the audit primitive is what refuses a blank reason.
+    """
+
+    hide_from_feed = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Optional. True drops the row out of the history feed entirely instead of leaving a "
+            "struck-through tombstone — the write toast's «Отменить». Honoured only for the "
+            "AUTHOR's own record inside the undo window; anything else is silently downgraded to "
+            "an ordinary visible soft-delete."
+        ),
+    )
+
+
+class _PersonAmountSerializer(serializers.Serializer):
+    """One ``{person, amount}`` row of a breakdown list. Amount is an exact decimal STRING."""
+
+    person = serializers.IntegerField()
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+
+class _PayerAmountSerializer(serializers.Serializer):
+    """One ``{payer, amount}`` row. ``payer`` is a PAYER NODE — a dependent's share is rolled up."""
+
+    payer = serializers.IntegerField()
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+
+class ExpenseHeadSerializer(serializers.Serializer):
+    """The ``expense`` block: the row itself, as the composite endpoints return it.
+
+    Deliberately NOT ``ExpenseReadSerializer``: this shape is built by hand in
+    ``serialize_expense_result`` and carries seven keys, where the feed row carries eleven
+    (``payers``, ``booking``, ``created_by``, ``created_at`` are the feed's, not the card's).
+    """
+
+    id = serializers.IntegerField()
+    trip = serializers.IntegerField()
+    category = serializers.IntegerField()
+    title = serializers.CharField(
+        allow_blank=True,
+        help_text='The bill’s short label; "" when unnamed, never null.',
+    )
+    date = serializers.DateField()
+    total = serializers.DecimalField(max_digits=12, decimal_places=2)
+    # CharField, not ChoiceField: a ChoiceField mints a named enum component and "status" is
+    # already spoken for several times over — the generator resolves the clash by inventing names
+    # like ``StatusA59Enum``, which is a worse document than a documented string (the reasoning
+    # ``BookingSummarySerializer`` wrote down first).
+    status = serializers.CharField(help_text="active, disabled")
+
+
+class ExpenseBreakdownSerializer(serializers.Serializer):
+    """The ``breakdown`` block — the engine's answer, already rounded and already netted.
+
+    Every amount is an exact decimal STRING (CC-38); the client displays them and never does
+    money arithmetic of its own. ``per_individual`` is keyed by PERSON, the three ``per_payer_*``
+    lists by PAYER NODE (a dependent's share rolled up onto the wallet that settles for them),
+    and they are not interchangeable.
+    """
+
+    per_individual = _PersonAmountSerializer(many=True)
+    per_payer_charge = _PayerAmountSerializer(many=True)
+    per_payer_balance = _PayerAmountSerializer(many=True)
+    per_payer_paid = _PayerAmountSerializer(
+        many=True, help_text="What each WALLET fronted — not the raw payment rows."
+    )
+    food_component = serializers.DecimalField(max_digits=12, decimal_places=2)
+    alcohol_component = serializers.DecimalField(max_digits=12, decimal_places=2)
+    personal_component = serializers.DecimalField(max_digits=12, decimal_places=2)
+    food_per_eater = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        allow_null=True,
+        help_text="Display-only per-head nominal; null when nobody shares the layer.",
+    )
+    alcohol_per_drinker = serializers.DecimalField(
+        max_digits=12, decimal_places=2, allow_null=True
+    )
+
+
+class ExpenseParticipationSerializer(serializers.Serializer):
+    """One stored who-ate-and-who-drank row, echoed back (never inferred from the shares)."""
+
+    person = serializers.IntegerField()
+    ate = serializers.BooleanField()
+    drank = serializers.BooleanField()
+
+
+class ExpensePaymentSerializer(serializers.Serializer):
+    """One stored payment row: who handed money over, how much, and (bookings) on what day."""
+
+    payer = serializers.IntegerField()
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    paid_on = serializers.DateField(
+        allow_null=True, help_text="Null on an ordinary bill — the expense's own date answers it."
+    )
+
+
+class ExpenseAlcoholLineSerializer(serializers.Serializer):
+    """One stored alcohol line, echoed back."""
+
+    kind = serializers.CharField()
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2)
+    qty = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+
+class ExpensePersonalItemSerializer(serializers.Serializer):
+    """One stored personal dish, echoed back."""
+
+    person = serializers.IntegerField()
+    title = serializers.CharField(allow_blank=True)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+
+class _BookingDepositSerializer(serializers.Serializer):
+    """The refundable deposit: how much, who is holding it, and whether it came back."""
+
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    holder = serializers.IntegerField(allow_null=True)
+    returned_at = serializers.DateTimeField(
+        allow_null=True, help_text="Null while the deposit is still out."
+    )
+
+
+class BookingDetailSerializer(serializers.Serializer):
+    """The ``booking`` block (Ф6), or ``null`` on an ordinary bill.
+
+    Every derived reading is computed on the SERVER and travels as a string: the client is
+    forbidden from dividing money. KEEP IN STEP WITH ``services._serialize_booking``.
+    """
+
+    status = serializers.CharField(
+        help_text=", ".join(v for v, _ in Booking.BOOKING_STATUS_CHOICES)
+    )
+    cancel_outcome = serializers.CharField(
+        allow_null=True,
+        help_text=", ".join(v for v, _ in Booking.OUTCOME_CHOICES)
+        + "; null unless the booking was cancelled",
+    )
+    full_price = serializers.DecimalField(max_digits=12, decimal_places=2)
+    paid = serializers.DecimalField(
+        max_digits=12, decimal_places=2, help_text="What has actually been handed over so far."
+    )
+    remaining = serializers.DecimalField(max_digits=12, decimal_places=2)
+    due_date = serializers.DateField(allow_null=True)
+    days_left = serializers.IntegerField(
+        allow_null=True, help_text="Signed, so an overdue deadline reads as overdue."
+    )
+    projected_per_head = serializers.DecimalField(
+        max_digits=12, decimal_places=2, allow_null=True
+    )
+    check_in = serializers.DateField(allow_null=True)
+    check_out = serializers.DateField(allow_null=True)
+    nights = serializers.IntegerField(allow_null=True)
+    per_night = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    address = serializers.CharField(allow_blank=True)
+    listing_url = serializers.CharField(allow_blank=True)
+    deposit = _BookingDepositSerializer(
+        allow_null=True, help_text="The refundable deposit, or null when there is none."
+    )
+
+
+class _ShoppingRowSerializer(serializers.Serializer):
+    """One row that went through the till, as the checkout archived it."""
+
+    id = serializers.IntegerField()
+    title = serializers.CharField()
+    qty_text = serializers.CharField(allow_blank=True)
+    is_alcohol = serializers.BooleanField()
+
+
+class ExpenseShoppingCompositionSerializer(serializers.Serializer):
+    """The ``shopping`` block (Ф5): the archived list this expense came from, or ``null``."""
+
+    list = serializers.IntegerField()
+    list_name = serializers.CharField()
+    state = serializers.CharField(help_text="active, archived")
+    items = _ShoppingRowSerializer(many=True)
+
+
+class _BalanceRowSerializer(serializers.Serializer):
+    """One payer node's signed standing: negative owes, positive is owed."""
+
+    payer = serializers.IntegerField()
+    balance = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+
+class _BalanceEdgeSerializer(serializers.Serializer):
+    """One netted pairwise debt — «кто кому сколько», already minimised."""
+
+    debtor = serializers.IntegerField()
+    creditor = serializers.IntegerField()
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+
+class TripBalancesSerializer(serializers.Serializer):
+    """The ``balances`` block — «кто кому сколько», recomputed over the ACTIVE ledger on EVERY read.
+
+    NOT part of the idempotency guarantee: a replayed create legitimately returns a different
+    ``balances`` than the original if the ledger moved on. Only ``expense`` and ``breakdown`` are
+    byte-stable across a replay.
+    """
+
+    per_payer = _BalanceRowSerializer(many=True)
+    edges = _BalanceEdgeSerializer(many=True)
+
+
+class ExpenseDetailSerializer(serializers.Serializer):
+    """The composite answer of ``create`` / ``retrieve`` / ``update`` and of every booking action.
+
+    Ten top-level keys, built by ``services.serialize_expense_result``. The three the document
+    used to omit entirely are the reason the endpoint exists: ``breakdown`` (who owes what for
+    THIS bill), ``balances`` (who owes whom across the trip) and the echoed input rows.
+    """
+
+    expense = ExpenseHeadSerializer()
+    breakdown = ExpenseBreakdownSerializer()
+    participations = ExpenseParticipationSerializer(many=True)
+    payments = ExpensePaymentSerializer(many=True)
+    alcohol_lines = ExpenseAlcoholLineSerializer(many=True)
+    personal_items = ExpensePersonalItemSerializer(many=True)
+    receipt = ReceiptReadSerializer(allow_null=True)
+    booking = BookingDetailSerializer(allow_null=True)
+    shopping = ExpenseShoppingCompositionSerializer(allow_null=True)
+    balances = TripBalancesSerializer()

@@ -729,6 +729,17 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
     const recordedBooking = detail.booking;
     if (recordedBooking) {
       setRecordedTotal(detail.expense.total);
+      // WHICH SHAPE the recorded booking actually is, from the FACTS it carries rather than from
+      // the category it currently sits under: a row with dates, an address, a listing or a deposit
+      // needs a `stay` category to keep them. Read once, here, off the server's own row — the draft
+      // beside it is editable, and a half-cleared address must not turn a villa into an excursion.
+      const hasRoof =
+        recordedBooking.check_in !== null ||
+        recordedBooking.check_out !== null ||
+        recordedBooking.address !== "" ||
+        recordedBooking.listing_url !== "" ||
+        recordedBooking.deposit !== null;
+      setRecordedBookingShape(hasRoof ? "stay" : "booking");
       setBooking({
         on: recordedBooking.status === "booked",
         paidNow: "",
@@ -806,6 +817,15 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
    * the client adding money up, which this project does not do.
    */
   const [recordedTotal, setRecordedTotal] = useState<string | null>(null);
+  /**
+   * EDIT ONLY — the shape of the booking this expense ALREADY has, or null when it has none.
+   * `"stay"` when the recorded row carries dates / an address / a listing / a deposit, `"booking"`
+   * when it is a bare prepayment. It gates re-filing (see `onCategory`), which is why it is not
+   * derived from the selected category: the category is exactly what the user is trying to change.
+   */
+  const [recordedBookingShape, setRecordedBookingShape] = useState<null | "booking" | "stay">(null);
+  /** Why the last category tap was refused — rendered under the chips. Cleared by the next tap. */
+  const [categoryRefusal, setCategoryRefusal] = useState<string | null>(null);
   const patchBooking = (patch: Partial<BookingDraft>) => setBooking((b) => ({ ...b, ...patch }));
 
   const [stepError, setStepError] = useState<{ step: SurveyStep; message: string } | null>(null);
@@ -1428,6 +1448,37 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
   // ── section handlers ──────────────────────────────────────────────────────
 
   function onCategory(category: CategoryT) {
+    // Ф6 — A RECORDED BOOKING IS NOT RE-FILED IN SILENCE. The sum field of a booking holds the
+    // PRICE while the ledger holds what was actually handed over, and the two are kept apart by
+    // `bookingOverlay`, which exists only while `bookingActive`. Switching to a category that
+    // cannot carry a booking used to end that in one tap: the overlay disappeared, so the PUT sent
+    // the PRICE as the amount spent, `booking` left the body entirely and the server hard-deleted
+    // the row — price, deadline, dates, address, listing and the deposit somebody is personally
+    // owed. The field's own label flipped from «Цена брони» to «Сумма по чеку» with the same number
+    // still in it. Nothing on screen said any of that had happened.
+    //
+    // A stay needs a `stay` category (dates/address/deposit have nowhere else to live); a bare
+    // prepayment needs any booking category. Anything else is refused, not silently applied: this
+    // app has no «turn a booking back into a plain bill» operation at all (cancelling KEEPS the
+    // row — services.cancel_booking only moves its status), so a category tap must not become one.
+    if (recordedBookingShape !== null) {
+      const holdsIt =
+        recordedBookingShape === "stay" ? supportsStay(category) : supportsBooking(category);
+      if (!holdsIt) {
+        setCategoryRefusal(
+          `Бронь нельзя переложить в эту категорию: «${category.name}» не хранит ` +
+            (recordedBookingShape === "stay"
+              ? "даты заезда, адрес и залог"
+              : "цену брони и срок оплаты") +
+            ". Их пришлось бы стереть, а внесённая сумма стала бы суммой по чеку. " +
+            "Если расход правда должен лежать здесь — поменяйте тип этой категории в настройках " +
+            "поездки; если брони на самом деле не было — удалите расход с причиной и заведите " +
+            "заново.",
+        );
+        return;
+      }
+    }
+    setCategoryRefusal(null);
     // One action carries all three halves — the id that goes into the payload, the alcohol flag
     // that reveals «Ели»/блюда/алкоголь, and the NAME the auto-title regenerates from — so they can
     // never disagree about which category is selected.
@@ -2218,6 +2269,11 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
               onChange={onCategory}
               addHref={`/trips/${tripId}/settings`}
             />
+            {categoryRefusal !== null ? (
+              <span className="field-error" role="alert" style={{ marginTop: "var(--sp-2)" }}>
+                {categoryRefusal}
+              </span>
+            ) : null}
 
             {/* ── Участвуют → Ели → Отдельные блюда → Алкоголь → Платил ── */}
             {renderedBlocks}

@@ -312,11 +312,14 @@ function ArchivedRow({ row, tripId }: { row: ShoppingListT; tripId: number }) {
   // goes stale — it stays wrong on the archived line for the rest of the trip.
   const when = row.archived_at ? formatDayCompact(localDayOf(row.archived_at)) : "";
   // The bill this list became can be DELETED after the fact (the receipt was voided at the till,
-  // the charge turned out to be personal). The expense-detail screen is active-only, so a link
-  // that still points there lands on a 404 — the history feed solved this first: a disabled row
-  // is not navigable and says so (HistoryRow.tsx). The same rule, one screen over.
+  // the charge turned out to be personal). That does NOT cost the line its link: `retrieve` reads
+  // through `all_objects` (ExpenseViewSet._ALL_OBJECTS_ACTIONS), so the card answers 200 with
+  // `status: "disabled"` and the detail screen draws the tombstone — reason, who deleted it, and
+  // «Восстановить». This line is the ONLY place the list remembers which bill it became, so
+  // muting it would be cutting the person off from the one door that undoes the deletion. What
+  // the line owes them instead is honesty about where the arrow goes, hence the subtitle below.
   const expenseGone = row.expense_status === "disabled";
-  const opensExpense = row.expense !== null && !expenseGone;
+  const opensExpense = row.expense !== null;
   const body = (
     <>
       <span className="ico" aria-hidden="true">
@@ -328,16 +331,20 @@ function ArchivedRow({ row, tripId }: { row: ShoppingListT; tripId: number }) {
         </span>
         <span className="sb">
           {when ? `куплено ${when}` : "куплено"}
-          {expenseGone ? " · расход удалён" : row.expense ? " · расход создан" : ""}
+          {expenseGone
+            ? " · расход удалён · открыть и вернуть"
+            : row.expense
+              ? " · расход создан"
+              : ""}
         </span>
       </span>
       {opensExpense ? <Icon name="arrow" size={16} /> : null}
     </>
   );
 
-  // An archived list without an expense (closed by hand), or one whose expense has since been
-  // deleted, is not a link — there is nothing to open, and a link that goes nowhere is worse than
-  // a line that does not pretend to.
+  // An archived list without an expense (closed by hand) is not a link — there is nothing to open,
+  // and a link that goes nowhere is worse than a line that does not pretend to. A DELETED expense
+  // is a different case: the row on the other side exists, it just carries a tombstone.
   return opensExpense ? (
     <Link className="shop-archived" to={`/trips/${tripId}/expenses/${row.expense}`}>
       {body}

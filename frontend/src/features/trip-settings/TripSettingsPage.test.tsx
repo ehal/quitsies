@@ -284,6 +284,111 @@ describe("TripSettingsPage — categories (UX-10)", () => {
     });
   });
 
+  // ── Ф6 «тип расходов» (Category.kind) ─────────────────────────────────────
+  //
+  // `kind` is the SECOND semantic choice a category carries, on a different axis from the alcohol
+  // gate: it decides whether the expense form offers a price, a deadline, dates, an address and a
+  // refundable deposit at all (`supportsBooking`/`supportsStay` read this flag and nothing else).
+  // The server has always accepted it on create AND on patch; the app never sent it, so every
+  // category a real trip invented — «Апартаменты Наксос», «Вилла Ханья» — was born `plain` and the
+  // whole booking block was unreachable for it, with no way back from inside the app.
+
+  it("adds a category with the ENTRY SHAPE the user chose, not just a name", async () => {
+    const user = userEvent.setup();
+    let captured: Record<string, unknown> | null = null;
+    server.use(
+      http.post("*/api/categories/", async ({ request }) => {
+        captured = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          { id: 901, name: "Апартаменты Наксос", supports_alcohol: false, kind: "stay", status: "active" },
+          { status: 201 },
+        );
+      }),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    await user.type(
+      screen.getByLabelText("Название", { selector: "#s-new-cat" }),
+      "Апартаменты Наксос",
+    );
+    await user.selectOptions(screen.getByLabelText("Тип расходов", { selector: "#s-new-cat-kind" }), "stay");
+    await user.click(screen.getByRole("button", { name: "Добавить категорию" }));
+
+    await waitFor(() => expect(captured).not.toBeNull());
+    expect(captured).toMatchObject({
+      trip: greek.TRIP_ID,
+      name: "Апартаменты Наксос",
+      supports_alcohol: false,
+      kind: "stay",
+    });
+  });
+
+  it("promotes an existing category to a booking — the only way back once one was created plain", async () => {
+    const user = userEvent.setup();
+    let captured: Record<string, unknown> | null = null;
+    server.use(
+      http.patch("*/api/categories/:id/", async ({ request }) => {
+        captured = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({
+          id: greek.CATEGORY_IDS.ferry,
+          name: "Паром",
+          supports_alcohol: false,
+          kind: "booking",
+          status: "active",
+        });
+      }),
+    );
+    renderSettings();
+    await waitForRoster();
+    await waitForCategories();
+
+    await user.click(within(row("Категории", "Паром")).getByRole("button", { name: "Изменить" }));
+    await user.selectOptions(
+      screen.getByLabelText("Тип расходов", { selector: `#s-cat-kind-${greek.CATEGORY_IDS.ferry}` }),
+      "booking",
+    );
+
+    await waitFor(() => expect(captured).not.toBeNull());
+    expect(captured).toMatchObject({ kind: "booking" });
+  });
+
+  it("names each category's entry shape in the list, so the current one is visible at all", async () => {
+    renderSettings();
+    await waitForRoster();
+    await waitForCategories();
+
+    // «Жильё» is seeded `stay`, «Экскурсии» `booking`, «Паром» plain — and until now the screen
+    // showed the same sub-line for all three.
+    expect(within(row("Категории", "Жильё")).getByText(/бронь, даты и залог/)).toBeInTheDocument();
+    expect(within(row("Категории", "Экскурсии")).getByText(/бронь с предоплатой/)).toBeInTheDocument();
+  });
+
+  it("explains CATEGORY_KIND_LOCKED in Russian — the demotion the server refuses", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.patch("*/api/categories/:id/", () =>
+        HttpResponse.json(
+          { code: "CATEGORY_KIND_LOCKED", detail: "Bookings are already filed under this category" },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderSettings();
+    await waitForRoster();
+    await waitForCategories();
+
+    await user.click(within(row("Категории", "Жильё")).getByRole("button", { name: "Изменить" }));
+    await user.selectOptions(
+      screen.getByLabelText("Тип расходов", { selector: `#s-cat-kind-${greek.CATEGORY_IDS.housing}` }),
+      "plain",
+    );
+
+    expect(
+      await screen.findByText(/уже есть брони.*цена, даты и залог/i),
+    ).toBeInTheDocument();
+  });
+
   it("refuses a duplicate name with the server's reason, in Russian", async () => {
     const user = userEvent.setup();
     server.use(

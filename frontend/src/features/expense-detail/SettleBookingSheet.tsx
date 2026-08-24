@@ -13,12 +13,13 @@
 // payload — status, shares and balances all move together and there is no frame where a settled
 // booking sits over stale shares.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { settleBooking } from "../../api/expenses";
 import { invalidateLedger, queryKeys } from "../../api/queryKeys";
 import { domainMessage, toUiError } from "../../lib/errors";
+import { newIdempotencyKey } from "../../lib/idempotency";
 import { Banner, Button, Field, Input, Select, Sheet } from "../../components";
 import type { BookingT, PersonT } from "../../api/dto";
 
@@ -33,6 +34,9 @@ export interface SettleBookingSheetProps {
   onClose: () => void;
   onSettled?: () => void;
 }
+
+/** The body this sheet POSTs — held verbatim so the retry re-sends it byte for byte. */
+type SettleBody = { amount: string; payer: number; paid_on: string };
 
 /** Today as YYYY-MM-DD (local) — the default payment date, matching the add-expense form. */
 function today(): string {
@@ -59,8 +63,49 @@ export function SettleBookingSheet({
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   // «The answer never arrived» — see the onError branch below. Sticky until the sheet is re-opened:
-  // the whole point is that this attempt cannot be repeated blind.
+  // the whole point is that this attempt cannot be repeated BLIND. It can be repeated under the
+  // attempt's own key, which is a different act — see `attemptKeyRef`.
   const [unknownOutcome, setUnknownOutcome] = useState(false);
+  // Whether the keyed repeat is still on offer. It is NOT the same question as
+  // `unknownOutcome`: the repeat is worth offering only while the outcome is still unknown, and
+  // the moment the server ANSWERS one (a 409 «кто-то уже внёс», a 400 on the amount) the
+  // ambiguity is over — printing «повторять не нужно» above a button that repeats is the same
+  // kind of contradiction this sheet exists to avoid. The fields stay frozen either way: the
+  // key is spent, so the blind «Внести» must not come back.
+  const [repeatable, setRepeatable] = useState(false);
+
+  /**
+   * The `Idempotency-Key` for THIS opening of the sheet, and the body it was spent on.
+   *
+   * The server dedupes `booking/settle` on `(trip, key)` (services.settle_booking): the same key
+   * with the same payload REPLAYS the original expense detail — no second Payment, no moved
+   * total — and a same-key/different-payload resubmit is a 409. Without a key it dedupes
+   * NOTHING, which is the whole reason this ref exists: the sheet used to send none, so every
+   * retry a lost 4G answer invited was a real second instalment.
+   *
+   * ONE key per OPENING, not per submit (lib/idempotency's contract, and the scope this screen
+   * needs):
+   *   - it must SURVIVE a failed attempt — that is exactly what turns the repeat into a replay;
+   *   - it must NOT survive the sheet closing — reopening «Внести остаток» is a person deciding
+   *     to hand over more money, and two €95 instalments are two payments, not one deduped away;
+   *   - a rejected attempt (400 BOOKING_OVERPAID, a corrected amount, resubmit) is safe under
+   *     the same key: the reservation lives INSIDE the write transaction, so a rejection stores
+   *     no row and the corrected payload is simply a first submit.
+   *
+   * In a ref, never in a render body: a key minted while rendering is new on every re-render,
+   * which is the one thing that turns a retry back into a duplicate (idempotency.ts, Pitfall 3).
+   */
+  const attemptKeyRef = useRef<string | null>(null);
+  const attemptBodyRef = useRef<SettleBody | null>(null);
+
+  // Minted on OPEN and on open ALONE — deliberately NOT folded into the re-seed effect below,
+  // whose deps include the `persons` array: a new array identity from a background refetch would
+  // re-mint the key mid-attempt, and the pending retry would quietly stop being a replay.
+  useEffect(() => {
+    if (!open) return;
+    attemptKeyRef.current = newIdempotencyKey();
+    attemptBodyRef.current = null;
+  }, [open]);
 
   // Re-seed on every open. Without this, closing after a failed attempt and re-opening would show
   // the previous attempt's edited amount — and after a PARTIAL settlement the pre-filled remainder
@@ -73,11 +118,12 @@ export function SettleBookingSheet({
     setFieldError(null);
     setBannerError(null);
     setUnknownOutcome(false);
+    setRepeatable(false);
   }, [open, booking.remaining, viewerPersonId, persons]);
 
   const mutation = useMutation({
-    mutationFn: (body: { amount: string; payer: number; paid_on: string }) =>
-      settleBooking(expenseId, body),
+    mutationFn: (body: SettleBody) =>
+      settleBooking(expenseId, body, attemptKeyRef.current ?? undefined),
     onSuccess: async () => {
       // Everything the settlement moved is server-owned: the split, the balances, the feed row's
       // total, the reports, and the reminders banner that was chasing this very remainder. Those
@@ -87,11 +133,18 @@ export function SettleBookingSheet({
         invalidateLedger(queryClient, tripId),
         queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
       ]);
+      // The attempt is spent. The next opening mints its own key (the effect above); clearing
+      // it here too means a stray re-render between the close and the next open cannot re-use it.
+      attemptKeyRef.current = null;
+      attemptBodyRef.current = null;
+      setRepeatable(false);
       onSettled?.();
       onClose();
     },
     onError: (e) => {
       const ui = toUiError(e);
+      // Any answer at all closes the ambiguity a previous attempt may have left open.
+      if (ui.kind !== "retry") setRepeatable(false);
       if (ui.kind === "conflict") {
         setBannerError(
           "Кто-то уже внёс остаток по этой брони — обновите карточку, повторять не нужно.",
@@ -112,17 +165,22 @@ export function SettleBookingSheet({
         setFieldError("Проверьте сумму и кто внёс.");
         return;
       }
-      // A 5xx or a lost response. THIS IS NOT A SAFE RETRY: booking/settle carries no
-      // Idempotency-Key and the server does not dedupe it, so a second identical POST writes a
-      // SECOND Payment — money nobody handed over, split across everyone, with every invariant
-      // still satisfied (Σpayments == total, and no overpay while 2×amount ≤ remaining). The user
-      // cannot tell a rolled-back 500 from a committed write whose answer was lost, so the sheet
-      // stops guessing for them: it says the money may already be in, and sends them back to the
-      // card to read the remainder instead of offering the tap again.
+      // A 5xx or a lost response — indistinguishable, from here, from a write that committed and
+      // whose answer never arrived. What must NOT happen next is a BLIND repeat: a keyless
+      // second POST is a second Payment, money nobody handed over, split across everyone, with
+      // every invariant still satisfied (Σpayments == total, no overpay while 2×amount ≤
+      // remaining).
+      //
+      // The repeat offered below is not blind: it re-sends the SAME body under the SAME
+      // `Idempotency-Key`, so a committed-but-unanswered write replays (200, the same detail, no
+      // second Payment) and a rolled-back one is simply done for the first time. That is why the
+      // fields freeze at this point — what is on screen is exactly what the repeat will send, and
+      // an edited amount under a spent key would be a 409 rather than either.
       setUnknownOutcome(true);
+      setRepeatable(true);
       setBannerError(
-        "Сервер не ответил, и взнос мог всё-таки записаться. Откройте карточку и посмотрите " +
-          "остаток — если он не изменился, внесите сумму заново.",
+        "Сервер не ответил, и взнос мог всё-таки записаться. Повторить безопасно: если он " +
+          "записался, сумма не удвоится. Или откройте карточку и посмотрите остаток.",
       );
     },
   });
@@ -149,7 +207,27 @@ export function SettleBookingSheet({
       setFieldError("Выберите, кто внёс.");
       return;
     }
-    mutation.mutate({ amount: amount.trim().replace(",", "."), payer, paid_on: paidOn });
+    const body: SettleBody = {
+      amount: amount.trim().replace(",", "."),
+      payer,
+      paid_on: paidOn,
+    };
+    attemptBodyRef.current = body;
+    mutation.mutate(body);
+  }
+
+  /**
+   * Re-send the recorded attempt under the recorded key.
+   *
+   * VERBATIM, from the ref rather than from the fields: the key was spent on THAT payload, and
+   * the server answers a same-key/different-payload resubmit with a 409, not a replay. The
+   * fields are frozen while this branch is on screen, so the two can never drift apart.
+   */
+  function repeatAttempt() {
+    const body = attemptBodyRef.current;
+    if (!body) return;
+    setBannerError(null);
+    mutation.mutate(body);
   }
 
   if (!open) return null;
@@ -175,6 +253,7 @@ export function SettleBookingSheet({
             autoComplete="off"
             value={amount}
             invalid={fieldError != null}
+            disabled={unknownOutcome}
             onChange={(e) => setAmount(e.target.value)}
           />
         </Field>
@@ -183,6 +262,7 @@ export function SettleBookingSheet({
           <Select
             id="settle-payer"
             value={payer === "" ? "" : String(payer)}
+            disabled={unknownOutcome}
             onChange={(e) => setPayer(e.target.value === "" ? "" : Number(e.target.value))}
           >
             {persons.map((p) => (
@@ -199,6 +279,7 @@ export function SettleBookingSheet({
             type="date"
             className="input"
             value={paidOn}
+            disabled={unknownOutcome}
             onChange={(e) => setPaidOn(e.target.value)}
           />
         </Field>
@@ -211,11 +292,32 @@ export function SettleBookingSheet({
 
         <div style={{ display: "flex", gap: "var(--sp-2)" }}>
           {unknownOutcome ? (
-            // One way out, and it is a re-read — «Внести» is deliberately not on this screen any
-            // more, because the one thing that must not happen next is a duplicate payment.
-            <Button type="button" variant="primary" block onClick={() => void refreshCard()}>
-              Обновить карточку
-            </Button>
+            // Neither way out is the blind «Внести»: the repeat is the KEYED one (same key, same
+            // body — a replay if the money is already in), and the re-read is for whoever would
+            // rather look first. The plain «Внести» stays off this screen for good: it would
+            // rebuild the body from the fields, which is precisely the tap that used to pay twice.
+            <>
+              <Button
+                type="button"
+                variant={repeatable ? "ghost" : "primary"}
+                block
+                onClick={() => void refreshCard()}
+                disabled={mutation.isPending}
+              >
+                Обновить карточку
+              </Button>
+              {repeatable ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  block
+                  onClick={repeatAttempt}
+                  disabled={mutation.isPending}
+                >
+                  {mutation.isPending ? "Вносим…" : "Повторить взнос"}
+                </Button>
+              ) : null}
+            </>
           ) : (
             <>
               <Button

@@ -414,6 +414,70 @@ function renderEditVilla() {
   );
 }
 
+// ── The category chips, in EDIT mode, on an expense that already IS a booking ──────────────────
+//
+// The sum field of a booking means the PRICE (€720), and the €500 actually recorded is held aside
+// so the edit can send it back untouched. That holding is conditional on the booking still being
+// active — and `bookingActive` is false the moment the selected category cannot carry a booking.
+// So one tap on «Магазин», taken for tidiness while fixing a title, used to:
+//
+//   * delete the Booking row server-side (a body with no `booking` key is read as «убрать бронь»),
+//     taking the price, the deadline, the dates, the address and the €200 deposit with it;
+//   * and re-mean the number still sitting in the field — «Цена брони 720.00» silently becomes
+//     «Сумма по чеку 720.00», i.e. a claim that €720 left someone's hands when €500 did.
+//
+// Neither said a word on screen. The refusal below is the cheaper half of the brief's own choice
+// («либо запрещать, либо спрашивать явно») — the block is a money fact, and losing it must not be
+// a side effect of re-filing.
+describe("re-filing a RECORDED booking under another category", () => {
+  beforeEach(() => {
+    server.use(http.get("*/api/expenses/:id/", () => HttpResponse.json(partPaidVilla)));
+  });
+
+  it("refuses a category that cannot hold the booking, and says why", async () => {
+    const user = userEvent.setup();
+    renderEditVilla();
+    await waitFor(() => expect(screen.getByLabelText("Цена брони")).toHaveValue("720.00"));
+
+    await user.click(await screen.findByRole("radio", { name: /Магазин/ }));
+
+    // The chip did NOT take: «Жильё» is still the category, and the field still means the price.
+    expect(screen.getByRole("radio", { name: /Жильё/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: /Магазин/ })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByLabelText("Цена брони")).toHaveValue("720.00");
+    // …and the screen says so, instead of quietly relabelling the field.
+    expect(await screen.findByText(/Бронь нельзя переложить в эту категорию/i)).toBeInTheDocument();
+  });
+
+  it("refuses a booking-only category too — a stay carries dates, an address and a deposit", async () => {
+    const user = userEvent.setup();
+    renderEditVilla();
+    await waitFor(() => expect(screen.getByLabelText("Цена брони")).toHaveValue("720.00"));
+
+    // «Экскурсии» IS a booking category, but not a stay: it would drop exactly the four fields
+    // the villa is made of, and the €200 deposit is somebody's real money.
+    await user.click(await screen.findByRole("radio", { name: /Экскурсии/ }));
+
+    expect(screen.getByRole("radio", { name: /Жильё/ })).toHaveAttribute("aria-checked", "true");
+    expect(await screen.findByText(/Бронь нельзя переложить в эту категорию/i)).toBeInTheDocument();
+  });
+
+  it("still allows re-filing an ORDINARY expense freely", async () => {
+    const user = userEvent.setup();
+    server.use(http.get("*/api/expenses/:id/", () => HttpResponse.json(greek.tavernaDetail)));
+    renderEditVilla();
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: /Еда/ })).toHaveAttribute("aria-checked", "true"),
+    );
+
+    await user.click(screen.getByRole("radio", { name: /Магазин/ }));
+
+    // No booking, nothing to lose — the guard must not spread to the ordinary path.
+    expect(screen.getByRole("radio", { name: /Магазин/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText(/Бронь нельзя переложить в эту категорию/i)).toBeNull();
+  });
+});
+
 describe("an untouched save of a part-paid booking rewrites NOTHING", () => {
   beforeEach(() => {
     server.use(http.get("*/api/expenses/:id/", () => HttpResponse.json(partPaidVilla)));

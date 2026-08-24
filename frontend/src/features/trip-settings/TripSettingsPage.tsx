@@ -11,7 +11,7 @@
 //   1. ПОЕЗДКА — rename. Currency is deliberately NOT offered: it is the scale every stored amount
 //      was split on, so changing it after the fact would silently reinterpret the whole ledger.
 //   2. УЧАСТНИКИ — add / rename / re-point the payer overlay / remove.
-//   3. КАТЕГОРИИ — add / rename / flip the alcohol gate / remove.
+//   3. КАТЕГОРИИ — add / rename / flip the alcohol gate / set the ENTRY SHAPE (Ф6 `kind`) / remove.
 //
 // WHY EDITING THE ROSTER MID-TRIP IS SAFE, and worth saying out loud on the screen itself: every
 // expense froze its own payer overlay at write time (CC-23), so re-pointing «кто за кого платит»
@@ -19,7 +19,9 @@
 // ledger keys on the person id, so every past expense follows the new name). The two edits that
 // are NOT safe after the fact are refused by the server, and each gets its own plain-Russian
 // message here: removing a payer who still has dependents (PAYER_HAS_DEPENDENTS) and turning a
-// category's alcohol gate off once bills are filed under it (CATEGORY_ALCOHOL_LOCKED).
+// category's alcohol gate off once bills are filed under it (CATEGORY_ALCOHOL_LOCKED). Ф6 adds a
+// third: DEMOTING a category that already carries bookings (CATEGORY_KIND_LOCKED) — promoting one
+// is always free.
 //
 // Every removal is the project's audited soft-delete and therefore needs a reason. The screen
 // supplies a descriptive constant rather than interrogating the user — the accountability the rule
@@ -41,7 +43,7 @@ import {
   updatePerson,
 } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
-import type { CategoryT, PersonT } from "../../api/dto";
+import type { CategoryKindT, CategoryT, PersonT } from "../../api/dto";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { tripHrefFor } from "../../lib/tripNav";
 import { useShoppingBadge } from "../shopping/useShoppingBadge";
@@ -104,11 +106,35 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   CATEGORY_NAME_TAKEN: "Категория с таким названием в поездке уже есть.",
   CATEGORY_LAST_ACTIVE:
     "Это последняя категория — без неё расход будет некуда записать. Сначала добавьте другую.",
+  CATEGORY_KIND_LOCKED:
+    "По этой категории уже есть брони — понизить её тип нельзя: цена, даты и залог перестали бы " +
+    "показываться и стали бы нередактируемыми. Заведите новую категорию.",
   CATEGORY_ALCOHOL_LOCKED:
     "По этой категории уже есть расходы, поэтому отключить алкоголь нельзя — иначе доли в " +
     "прошлых счетах пересчитались бы задним числом. Заведите новую категорию.",
   REASON_REQUIRED: "Не удалось записать причину изменения — обновите страницу и повторите.",
 };
+
+// Ф6 — «тип расходов» (Category.kind). The SECOND semantic choice a category carries, on a
+// different axis from the alcohol gate: it decides which ENTRY SHAPE the expense form offers.
+// Until this screen sent it, every category a trip invented was born `plain`, so a group that
+// filed its two apartments under «Апартаменты Наксос» / «Вилла Ханья» got no price, no deadline,
+// no check-in/out, no address and no refundable deposit for either of them — and no way back,
+// because the patch did not carry `kind` either. The server has always accepted it on both.
+//
+// PROMOTING is always safe (an expense simply gains fields it does not use). DEMOTING a category
+// that already carries bookings is refused server-side (CATEGORY_KIND_LOCKED) — see the map above.
+const CATEGORY_KINDS: { value: CategoryKindT; label: string }[] = [
+  { value: "plain", label: "обычный расход" },
+  { value: "booking", label: "бронь с предоплатой" },
+  { value: "stay", label: "жильё: бронь, даты и залог" },
+];
+
+/** The entry shape as a row reads it — `null` for a plain category, which needs no explaining. */
+function kindLabel(kind: CategoryKindT): string | null {
+  if (kind === "plain") return null;
+  return CATEGORY_KINDS.find((k) => k.value === kind)?.label ?? null;
+}
 
 /** «Сам за себя» or the payer's name — the overlay as a person reads it. */
 function settlesLabel(person: PersonT, persons: PersonT[]): string {
@@ -139,6 +165,7 @@ export function TripSettingsPage() {
   const [newPersonPayer, setNewPersonPayer] = useState<string>(SELF_SETTLED);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryAlcohol, setNewCategoryAlcohol] = useState(false);
+  const [newCategoryKind, setNewCategoryKind] = useState<CategoryKindT>("plain");
   const [editingPersonId, setEditingPersonId] = useState<number | null>(null);
   const [editingPersonName, setEditingPersonName] = useState("");
   const [editingCategoryId, setEditingCategoryId] = useState<number | null>(null);
@@ -298,12 +325,17 @@ export function TripSettingsPage() {
         trip: tripId,
         name: newCategoryName.trim(),
         supports_alcohol: newCategoryAlcohol,
+        // Ф6 — WITHOUT THIS KEY THE ROW IS BORN `plain` AND STAYS THAT WAY. DRF ignores what the
+        // body does not carry, so an omitted `kind` is not "leave it to the user later": it is the
+        // booking block being unreachable for every category this screen ever created.
+        kind: newCategoryKind,
       }),
     onSuccess: async () => {
       await invalidateCategories();
       setError(null);
       setNewCategoryName("");
       setNewCategoryAlcohol(false);
+      setNewCategoryKind("plain");
       setToast("Категория добавлена");
     },
     onError: handleError,
@@ -314,9 +346,15 @@ export function TripSettingsPage() {
       id: number;
       name?: string;
       supports_alcohol?: boolean;
+      kind?: CategoryKindT;
       /** Close the inline editor afterwards — only the explicit "save the name" action does. */
       closeEditor?: boolean;
-    }) => updateCategory(patch.id, { name: patch.name, supports_alcohol: patch.supports_alcohol }),
+    }) =>
+      updateCategory(patch.id, {
+        name: patch.name,
+        supports_alcohol: patch.supports_alcohol,
+        kind: patch.kind,
+      }),
     onSuccess: async (_data, variables) => {
       await invalidateCategories();
       setError(null);
@@ -626,7 +664,8 @@ export function TripSettingsPage() {
             <div className="card-pad t-caption">
               «Со счёта можно пить» решает, спросит ли форма «кто ел» и «кто пил» — алкоголь делится
               отдельно, только между пившими. Включить можно когда угодно; выключить — только пока
-              по категории нет расходов.
+              по категории нет расходов. «Тип расходов» решает другое: появятся ли в форме расхода
+              цена брони, срок оплаты, даты заезда, адрес и возвратный залог.
             </div>
             {activeCategories.map((c) => (
               <Row key={c.id}>
@@ -661,6 +700,29 @@ export function TripSettingsPage() {
                       />
                       Со счёта можно пить
                     </label>
+                    {/* Ф6 — saves on change, like the alcohol gate beside it: it is a single
+                        choice, and a separate «сохранить тип» button would be a second way to
+                        lose it. Promoting is free; demoting a category that already carries
+                        bookings comes back as CATEGORY_KIND_LOCKED with its own sentence. */}
+                    <Field htmlFor={`s-cat-kind-${c.id}`} label="Тип расходов">
+                      <Select
+                        id={`s-cat-kind-${c.id}`}
+                        value={c.kind}
+                        disabled={busy}
+                        onChange={(e) =>
+                          editCategory.mutate({
+                            id: c.id,
+                            kind: e.target.value as CategoryKindT,
+                          })
+                        }
+                      >
+                        {CATEGORY_KINDS.map((k) => (
+                          <option key={k.value} value={k.value}>
+                            {k.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
                     <div className={styles.actions}>
                       <Button
                         size="sm"
@@ -689,7 +751,9 @@ export function TripSettingsPage() {
                     <div className="row-main">
                       <div className="row-title">{c.name}</div>
                       <div className="row-sub">
-                        {c.supports_alcohol ? "со счёта можно пить" : "без алкоголя"}
+                        {[c.supports_alcohol ? "со счёта можно пить" : "без алкоголя", kindLabel(c.kind)]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </div>
                     </div>
                     <Button
@@ -753,6 +817,24 @@ export function TripSettingsPage() {
               />
               Со счёта можно пить
             </label>
+            <Field htmlFor="s-new-cat-kind" label="Тип расходов">
+              <Select
+                id="s-new-cat-kind"
+                value={newCategoryKind}
+                onChange={(e) => setNewCategoryKind(e.target.value as CategoryKindT)}
+              >
+                {CATEGORY_KINDS.map((k) => (
+                  <option key={k.value} value={k.value}>
+                    {k.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className="t-caption">
+              «Бронь с предоплатой» добавляет в форму расхода цену, срок и «внести остаток»;
+              «жильё» — ещё и даты заезда, адрес и возвратный залог. Тип можно поменять потом —
+              пока по категории нет броней.
+            </div>
             <div className={styles.actions}>
               <Button
                 size="sm"

@@ -9,6 +9,14 @@
 //                split across the people who were going, and the person who fronted it is owed
 //                their shares through the normal balances.
 //
+// The two are NOT equally undoable, and that is the sharper half of the same problem. «Вернули» is
+// reversible — the refund IS the soft-delete, and `restore_expense` un-cancels the booking with it
+// (`_reopen_refunded_booking`). «Сгорела» is a ONE-WAY DOOR: the expense stays ACTIVE so there is
+// no delete to undo, an edit cannot clear the CANCELLED status (`_apply_booking`), and «Внести
+// остаток» answers 409 BOOKING_CLOSED from then on. The segment defaults to «Вернули», so a
+// mis-tap lands in the irreversible half — which is why the burnt block says so BEFORE the confirm
+// instead of leaving it to be discovered the day the operator moves the trip to the 28th.
+//
 // So the sheet SPELLS OUT the consequence of whichever segment is active rather than trusting two
 // one-word labels to carry it — that explanatory block is the reason this is a sheet and not a
 // confirm dialog. The reason is mandatory (server-enforced too): a cancellation moves other
@@ -155,6 +163,16 @@ export function CancelBookingSheet({
               <span>
                 Потеря останется поделённой на участников: расход не исчезает, внесший получает
                 свои доли обратно через балансы. В ленте бронь останется помеченной как отменённая.
+              </span>
+              {/* The asymmetry that made this sheet dangerous: «Вернули» promises the restore two
+                  lines up, «Сгорела» promised nothing — and it is the half that cannot be taken
+                  back. Naming WHAT stops working (the remainder, the restore) instead of just
+                  «необратимо» is what lets someone check the sentence against their own plan
+                  before they commit — a postponed excursion is exactly the case that needs it. */}
+              <span>
+                <b>Это необратимо.</b> Вернуть бронь в «забронировано» уже нельзя: «Внести остаток»
+                по ней закроется, а «Восстановить» отменяет только «Вернули». Если выход могут
+                перенести — дождитесь ответа, а не отменяйте.
               </span>
             </>
           )}

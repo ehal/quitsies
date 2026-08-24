@@ -1,6 +1,12 @@
 // ReceiptPanel.tsx — the receipt attachment sub-panel for the expense detail. Switches on the
 // receipt state per the spec: NONE (an "attach" affordance) → UPLOADING (progress placeholder) →
-// ATTACHED (a thumbnail that opens a keyboard-dismissable lightbox) — or ERROR (a retry banner).
+// ATTACHED (a thumbnail that opens a keyboard-dismissable lightbox, and a «Заменить» that goes
+// back to the picker) — or ERROR (a retry banner).
+//
+// EVERY state has a move. ATTACHED used to be a leaf: thumbnail, lightbox, nothing else — so a
+// mis-tap in the gallery pinned the wrong photo to the bill until somebody deleted the expense
+// and re-entered the split. See the «Заменить» comment in the ATTACHED branch for why a plain
+// re-upload is the right repair, and what it still does NOT cover (detaching entirely).
 //
 // SECURITY (T-05-29 / ASVS V12): a receipt image is rendered ONLY from the auth-gated serve URL
 // `receiptUrl(receipt.id)` = `GET /api/receipts/:id/` (api/receipts.ts). This component NEVER builds
@@ -137,6 +143,26 @@ export function ReceiptPanel({ expenseId, tripId, receipt }: ReceiptPanelProps) 
               Открыть на весь экран
             </div>
           </div>
+          {/* THE WAY OUT OF THIS STATE. Without it ATTACHED was the one leaf of the state machine
+              with no move: a mis-tap in the gallery — the neighbouring table, another shop's
+              receipt, a selfie — was pinned to the bill for good, and the only way to take it off
+              a €186.40 dinner was to delete the expense and re-enter the whole split. The section
+              calls itself «вложение для доверия», so that was precisely where trust had no repair.
+
+              It is an ordinary re-upload, not a special endpoint: `POST /expenses/:id/receipts/`
+              takes 0..N photos (RCPT-01 — multi-page bills) and the detail serialises the NEWEST
+              ACTIVE one (`expense.receipts.order_by("-id").first()`), so attaching the right photo
+              is what puts it on the card. The superseded row is kept, like every other record in
+              this ledger — nothing here destroys evidence.
+
+              What this does NOT do is take the receipt OFF the bill entirely (the selfie with no
+              right photo to replace it). That is `DELETE /api/receipts/{pk}/` — written, audited
+              and tested server-side (views.ReceiptDetailView.delete → services.detach_receipt,
+              reason required) — and it has no client wrapper yet: api/receipts.ts knows only
+              `uploadReceipt` and `receiptUrl`. Wiring it needs that module and a reason prompt. */}
+          <Button as="button" variant="secondary" size="sm" onClick={pickFile}>
+            Заменить
+          </Button>
         </div>
       ) : (
         // NONE — the attach affordance.

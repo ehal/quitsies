@@ -312,6 +312,29 @@ describe("CancelBookingSheet — «Отменить бронь?»", () => {
     expect(screen.getByText(/Потеря останется поделённой/)).toBeInTheDocument();
   });
 
+  // «Вернули» is undoable and says so («бронь можно будет восстановить» — restore_expense calls
+  // `_reopen_refunded_booking`). «Сгорела» is a ONE-WAY DOOR and used to say nothing: the expense
+  // stays ACTIVE so there is no delete to undo, `_apply_booking` keeps the CANCELLED status through
+  // every edit, and «Внести остаток» answers 409 BOOKING_CLOSED for the rest of the trip. The
+  // segment's default is «Вернули», so a mis-tap lands in exactly the half that cannot be taken
+  // back — which is why the warning has to be on screen BEFORE the confirm, not discovered after.
+  it("warns that «Сгорела» cannot be undone — and does not put that warning on «Вернули»", async () => {
+    const user = userEvent.setup();
+    renderCard(greek.catamaranBookingDetail);
+    await user.click(await screen.findByRole("button", { name: "Отменить бронь" }));
+
+    // The reversible outcome promises the restore, and must NOT carry the irreversibility warning.
+    expect(screen.getByText(/бронь можно будет восстановить/)).toBeInTheDocument();
+    expect(screen.queryByText(/[Нн]еобратимо/)).toBeNull();
+
+    await user.click(screen.getByRole("radio", { name: "Сгорела" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/[Нн]еобратимо/)).toBeInTheDocument();
+    // And it names the two things that stop working, so the sentence is checkable, not a mood.
+    expect(dialog.textContent).toMatch(/Внести остаток/);
+    expect(dialog.textContent).toMatch(/[Вв]осстановить/);
+  });
+
   it("refuses to send without a reason", async () => {
     const user = userEvent.setup();
     let posted = false;
@@ -500,10 +523,11 @@ describe("SettleBookingSheet — a domain rejection speaks Russian", () => {
 });
 
 describe("SettleBookingSheet — a lost response is not an invitation to pay twice", () => {
-  // booking/settle carries no Idempotency-Key and the server does not dedupe, so a SECOND identical
-  // POST is a second Payment — €50 nobody handed over, split across everyone, with every invariant
-  // still satisfied (Σpayments == total, no overpay). A 5xx/lost response is indistinguishable from
-  // a committed write whose answer never arrived, so the sheet must not invite the blind repeat.
+  // A 5xx / lost answer is indistinguishable from a committed write whose response never arrived,
+  // so the sheet must never offer the BLIND repeat: without an Idempotency-Key a second identical
+  // POST is a second Payment — €190 nobody handed over, split across everyone, with every
+  // invariant still satisfied (Σpayments == total, no overpay). The repeat it DOES offer is the
+  // keyed one (see the next describe): same key, same body, so the server replays instead.
   it("blocks the repeat after a 5xx and sends the user back to the card instead", async () => {
     const user = userEvent.setup();
     let posts = 0;
@@ -526,5 +550,108 @@ describe("SettleBookingSheet — a lost response is not an invitation to pay twi
     expect(within(dialog).queryByRole("button", { name: "Внести" })).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: /Обновить карточку/ }));
     expect(posts).toBe(1);
+  });
+});
+
+describe("SettleBookingSheet — the Idempotency-Key the server has been waiting for", () => {
+  // The server learned to dedupe `booking/settle` on an `Idempotency-Key` (services.settle_booking
+  // + tests/backend/test_bookings_api.py::…SettleIdempotency…), and `settleBooking` learned to send
+  // one — but the ONLY caller never passed it, so the header was never on the wire and the whole
+  // server half ran idle. These two tests are the wire between the halves: the key exists, it
+  // SURVIVES a failed attempt (that is what makes the repeat a replay), and it does NOT survive the
+  // sheet closing (two deliberate instalments are two payments, not one deduped away).
+  //
+  // The detail a replay hands back — the same one the lost answer carried.
+  const settled = {
+    ...greek.catamaranBookingDetail,
+    expense: { ...greek.catamaranBookingDetail.expense, total: "240.00" },
+    booking: {
+      ...greek.catamaranBookingDetail.booking!,
+      status: "paid" as const,
+      paid: "240.00",
+      remaining: "0.00",
+    },
+  };
+
+  it("repeats a lost attempt under the SAME key, so the server replays instead of booking €190 twice", async () => {
+    const user = userEvent.setup();
+    const keys: (string | null)[] = [];
+    const bodies: unknown[] = [];
+    server.use(
+      http.post("*/api/expenses/:id/booking/settle/", async ({ request }) => {
+        keys.push(request.headers.get("Idempotency-Key"));
+        bodies.push(await request.json());
+        // The first attempt commits server-side and the answer is lost; the second is the replay.
+        if (keys.length === 1) return new HttpResponse(null, { status: 500 });
+        return HttpResponse.json(settled);
+      }),
+    );
+    renderCard(greek.catamaranBookingDetail);
+    await user.click(await screen.findByRole("button", { name: /Внести остаток/ }));
+    await user.click(screen.getByRole("button", { name: "Внести" }));
+
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: /Повторить взнос/ }));
+    await waitFor(() => expect(keys.length).toBe(2));
+
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    // Same key REQUIRES the same payload — a different one is a 409 payload mismatch, not a replay.
+    expect(bodies[1]).toEqual(bodies[0]);
+  });
+
+  it("mints a fresh key per opening — two deliberate instalments are two payments, not one", async () => {
+    const user = userEvent.setup();
+    const keys: (string | null)[] = [];
+    server.use(
+      http.post("*/api/expenses/:id/booking/settle/", ({ request }) => {
+        keys.push(request.headers.get("Idempotency-Key"));
+        return HttpResponse.json(settled);
+      }),
+    );
+    renderCard(greek.catamaranBookingDetail);
+
+    await user.click(await screen.findByRole("button", { name: /Внести остаток/ }));
+    await user.click(screen.getByRole("button", { name: "Внести" }));
+    await waitFor(() => expect(keys.length).toBe(1));
+    // The sheet closed on success; open it again for a second, genuinely separate instalment.
+    await user.click(await screen.findByRole("button", { name: /Внести остаток/ }));
+    await user.click(await screen.findByRole("button", { name: "Внести" }));
+    await waitFor(() => expect(keys.length).toBe(2));
+
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBeTruthy();
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it("withdraws the repeat once the server has ANSWERED — «повторять не нужно» never sits next to a repeat button", async () => {
+    const user = userEvent.setup();
+    let posts = 0;
+    server.use(
+      http.post("*/api/expenses/:id/booking/settle/", () => {
+        posts += 1;
+        // The answer to the first attempt is lost; by the time the repeat lands, someone else has
+        // settled the booking from their own phone.
+        if (posts === 1) return new HttpResponse(null, { status: 500 });
+        return HttpResponse.json({ code: "BOOKING_CLOSED", detail: "closed" }, { status: 409 });
+      }),
+    );
+    renderCard(greek.catamaranBookingDetail);
+    await user.click(await screen.findByRole("button", { name: /Внести остаток/ }));
+    await user.click(screen.getByRole("button", { name: "Внести" }));
+
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: /Повторить взнос/ }));
+
+    // The ambiguity is over — the server answered. The sheet must stop offering the repeat rather
+    // than printing «повторять не нужно» above a button that repeats.
+    expect(await within(dialog).findByText(/Кто-то уже внёс остаток/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(dialog).queryByRole("button", { name: /Повторить взнос/ })).toBeNull(),
+    );
+    // And «Внести» does not come back either: the fields are still frozen on a spent key.
+    expect(within(dialog).queryByRole("button", { name: "Внести" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: /Обновить карточку/ })).toBeInTheDocument();
+    expect(posts).toBe(2);
   });
 });

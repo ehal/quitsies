@@ -261,6 +261,47 @@ def _capture_overlay_snapshot(trip) -> list:
     return [[p.id, p.settled_by_id] for p in trip.persons.all() if p.settled_by_id is not None]
 
 
+def _extend_overlay_snapshot(expense, person_ids) -> list:
+    """The expense's FROZEN snapshot, EXTENDED with people it has never named before (CC-23).
+
+    THE SNAPSHOT IS NEVER REWRITTEN. ``edit_expense`` used to re-run ``_capture_overlay_snapshot``
+    on every edit, which meant any edit — a title fix — re-resolved the whole bill through TODAY's
+    «кто за кого платит» graph. Re-pointing a DEPENDENT from one wallet to another is deliberately
+    unguarded (``assert_person_may_stop_being_a_payer_node`` guards only NULL -> payer, and its own
+    reasoning rests on this snapshot being permanent), so the sequence «перевели Галю с Жени на
+    Толю» + «поправили опечатку» silently moved €30 between two people's wallets, with "typo" as
+    the audited reason and no line on any screen saying money had moved. A pair already in the
+    snapshot is therefore final: it is what the ledger recorded, and only an explicit money action
+    may change what the ledger recorded.
+
+    AN EDIT MAY ONLY ADD. A person the snapshot has never named has no earlier answer to preserve —
+    typically someone who joined the trip AFTER the bill and is being added to it by this very
+    edit. Freezing the snapshot outright would leave them unmapped, and an unmapped person
+    self-settles: a dependent silently promoted to a payer node by nothing but the order of events,
+    holding a balance no transfer can ever pay off (``SettlementSerializer`` refuses a dependent).
+    So the mapping for a NEW name is taken as-of now, and from then on it too is frozen.
+
+    THE ONE CASE THIS CANNOT DISTINGUISH: someone who was self-settling when the bill was written
+    is absent from the snapshot exactly like someone who did not exist then (the stored format
+    holds only non-null pairs). If such a person later becomes a dependent AND is added to this
+    bill by an edit, they arrive as a dependent. That flip is itself refused while the ACTIVE
+    ledger names them (``assert_person_may_stop_being_a_payer_node``), which is precisely the case
+    where money is already recorded against their own wallet, so the gap costs no recorded money.
+
+    ``person_ids`` is who the NEW payload names (participants, payers, dish owners) — nobody else
+    is added, so an unrelated roster change never touches this bill's snapshot.
+    """
+    frozen = [[pid, payer] for pid, payer in expense.overlay_snapshot]
+    already_named = {pid for pid, _ in frozen}
+    missing = sorted({pid for pid in person_ids if pid not in already_named})
+    if not missing:
+        return frozen
+    for person in expense.trip.persons.filter(pk__in=missing).order_by("id"):
+        if person.settled_by_id is not None:
+            frozen.append([person.id, person.settled_by_id])
+    return frozen
+
+
 def _overlay_from_snapshot(snapshot) -> PayerOverlay:
     """Reconstruct a ``PayerOverlay`` from the FROZEN snapshot — never from live settled_by.
 
@@ -629,7 +670,9 @@ def _apply_booking(expense, booking_data, exponent):
     ``booking_data is None`` REMOVES the booking (the user collapsed «Предоплата» on a bill that no
     longer needs it). That is a hard row delete, matching how ``edit_expense`` treats every other
     child row, and it is recoverable for the same reason: ``_serialize_children`` puts the whole
-    booking into the edit audit's ``before`` snapshot before this runs.
+    booking into the edit audit's ``before`` snapshot before this runs. THE ONE EXCEPTION IS A
+    RETURNED DEPOSIT — see below: a frozen fact cannot be erased by the door next to the one it is
+    frozen against.
 
     THE DEPOSIT IS THE ONE EDITABLE FIELD WITH A LIFECYCLE ATTACHED, and that is why it gets its
     own guard. ``deposit_returned_at``/``deposit_returned_by`` belong to «вернули залог», exactly
@@ -644,11 +687,17 @@ def _apply_booking(expense, booking_data, exponent):
       money — «Толе вернули €200» silently becoming «Тимофею вернули €150».
 
     So once a deposit is returned it is FROZEN: an edit may carry it unchanged (that is the
-    ordinary «поправил название» path and it must keep working), and anything else is
-    ``DEPOSIT_ALREADY_RETURNED`` — the same code, and the same 409, the double-tap on «Вернули»
-    already gets. An UNRETURNED deposit stays freely editable, including removable: that is the
-    correction path, it moves no settled money, and the audit's ``before`` snapshot holds the old
-    pair.
+    ordinary «поправил название» path and it must keep working), and anything else — moving it,
+    resizing it, dropping the deposit, OR DROPPING THE WHOLE BOOKING THAT CARRIES IT — is
+    ``DEPOSIT_ALREADY_RETURNED``, the same code and the same 409 the double-tap on «Вернули» gets.
+    The last of those four was the hole: the guard sat under the ``booking_data is None`` branch,
+    so the cheapest way past it was to erase more, not less. An UNRETURNED deposit stays freely
+    editable, including removable: that is the correction path, it moves no settled money, and the
+    audit's ``before`` snapshot holds the old pair.
+
+    A returned deposit therefore names its holder FOREVER, which is why
+    ``assert_person_not_in_ledger`` keeps holding that name in the roster for as long as the
+    expense is active — the two rules are one rule read from either end.
 
     Raises:
         DomainValidationError: ``BOOKING_OVERPAID`` when the payments already recorded exceed the
@@ -656,8 +705,21 @@ def _apply_booking(expense, booking_data, exponent):
             ``DEPOSIT_ALREADY_RETURNED`` when the edit would rewrite a deposit already returned.
     """
     existing = Booking.objects.filter(expense=expense).first()
+    deposit_is_frozen = existing is not None and existing.deposit_returned_at is not None
 
     if booking_data is None:
+        # THE FREEZE COMES FIRST, ABOVE THIS BRANCH. It used to sit below it, so the SMALLER act
+        # (€200 -> €150 on a returned deposit) was a 409 while the LARGER one (erase the whole
+        # booking, deposit and return date with it) was a 200 — and the larger one is the body the
+        # form actually builds: tapping a category chip that carries no booking drops the
+        # ``booking`` key from the PUT entirely. «Залог €200 · у Толи · вернули» vanished, and
+        # «кому и сколько мы вернули» stopped having an answer on any screen.
+        if deposit_is_frozen:
+            raise DomainValidationError(
+                DEPOSIT_ALREADY_RETURNED,
+                "this deposit is already marked as returned; the booking that records it can no "
+                "longer be removed by an edit.",
+            )
         if existing is not None:
             existing.delete()
             forget_cached_children(expense)
@@ -671,7 +733,7 @@ def _apply_booking(expense, booking_data, exponent):
 
     new_deposit_amount = booking_data.get("deposit_amount")
     new_deposit_holder = booking_data.get("deposit_holder")
-    if existing is not None and existing.deposit_returned_at is not None:
+    if deposit_is_frozen:
         # Compare in MINOR UNITS, never as Decimals: "200.00" and "200.0" are the same money and
         # must not read as an edit (CLAUDE.md — integer minor units are the comparison currency).
         unchanged = (
@@ -1219,8 +1281,9 @@ def edit_expense(
     The audit log IS the version history (CC-26 — no append-only expense versioning):
 
     1. capture ``before`` snapshot;
-    2. update parent fields + RE-CAPTURE the overlay snapshot (the edit reflects the overlay
-       as-of the edit — CONTEXT);
+    2. update parent fields + EXTEND (never re-capture) the overlay snapshot — every pair the
+       bill already recorded is permanent, and only a person it has never named is resolved
+       as-of now (CC-23; see ``_extend_overlay_snapshot`` for the failure that taught us);
     3. delete-and-recreate the child rows (children are detail rows, not independently audited —
        the parent before/after IS the version record). ``personal_items`` (Ф2) is a FULL replace
        like every sibling: the composite edit is a whole-payload replace, so an omitted key means
@@ -1243,12 +1306,19 @@ def edit_expense(
     # so the append-only audit can reconstruct a split-only edit that left the parent unchanged.
     before["_children"] = _serialize_children(expense)
 
-    # 2. Update parent + re-capture the overlay AS-OF the edit.
+    # 2. Update parent. The overlay snapshot is EXTENDED, never re-captured — see
+    #    ``_extend_overlay_snapshot``: an edit may name someone the bill never named before, but
+    #    it may not re-resolve the people it already recorded through today's graph (CC-23).
     expense.category = category
     expense.date = date
     expense.total = total
     expense.title = title
-    expense.overlay_snapshot = _capture_overlay_snapshot(expense.trip)
+    expense.overlay_snapshot = _extend_overlay_snapshot(
+        expense,
+        {pay["payer"] for pay in payments}
+        | {part["person"] for part in participations}
+        | {item["person"] for item in personal_items},
+    )
     expense.save(update_fields=["category", "date", "total", "title", "overlay_snapshot"])
 
     # 3. Hard-replace child rows (the parent audit before/after is the version history).
@@ -1431,6 +1501,15 @@ def restore_expense(*, expense, actor, reason):
     can question. An expense that was never hidden is untouched (the field is not even in
     ``update_fields``).
 
+    A RESTORE BRINGS BACK THE PEOPLE IT CHARGES. ``assert_person_not_in_ledger`` counts ACTIVE
+    expenses only, so a participant of a DELETED expense may be pruned from the roster — which is
+    what keeps the roster fixable after a mistaken entry. Restoring that expense makes its shares
+    real again, and a share charged to a pruned person is unpayable: the balances name a bare id,
+    ``SettlementSerializer`` rejects it, and the edit form silently drops it. So every name the
+    restored expense still uses is re-activated in THIS transaction, each with its own ``enable``
+    audit row — see ``_revive_named_persons`` for who exactly, and why revival rather than refusing
+    the restore.
+
     A RESTORE UN-CANCELS A REFUNDED BOOKING (Ф6), and it is the ONLY thing that can. «Отменить
     бронь · Вернули» does not write a reversing row — it takes the money out of the balances by
     SOFT-DELETING the expense (see ``cancel_booking``), so the soft-delete IS the refund. Undo the
@@ -1473,6 +1552,11 @@ def restore_expense(*, expense, actor, reason):
         locked.hidden_from_feed = False
         update_fields.append("hidden_from_feed")
     locked.save(update_fields=update_fields)
+    # A RESTORE BRINGS BACK THE NAMES IT CHARGES (see ``_revive_named_persons``). The roster guard
+    # lets a name be pruned while only a tombstone uses it; this is the other half of that bargain,
+    # and without it the restored expense charges an id no roster resolves, no transfer can pay and
+    # no edit can keep.
+    _revive_named_persons(locked, actor=actor)
     _reopen_refunded_booking(locked)
     after = serialize_snapshot(locked)
     after["_children"] = _serialize_children(locked)
@@ -1486,6 +1570,92 @@ def restore_expense(*, expense, actor, reason):
         reason=reason,
     )
     return locked
+
+
+#: The audit reason recorded for a participant brought back by a restore. The user is not asked for
+#: one — they asked to restore the EXPENSE, and this is what restoring it entails.
+_PERSON_REVIVED_REASON = "Участник возвращён вместе с восстановленным расходом"
+
+
+def _person_ids_named_by(expense) -> set:
+    """Every person id the expense's own rows refer to: participants, payers, dish owners, holder.
+
+    ``all_objects`` on the children: ``disable_expense`` never cascades to them, so they are all
+    'active' anyway — but this function's whole job is to be exhaustive about names, and it must
+    not depend on that.
+    """
+    named = set(
+        Participation.all_objects.filter(expense=expense).values_list("person_id", flat=True)
+    )
+    named |= set(Payment.all_objects.filter(expense=expense).values_list("payer_id", flat=True))
+    named |= set(
+        PersonalItem.all_objects.filter(expense=expense).values_list("person_id", flat=True)
+    )
+    booking = Booking.objects.filter(expense=expense).first()
+    if booking is not None and booking.deposit_holder_id is not None:
+        named.add(booking.deposit_holder_id)
+    return named
+
+
+def _revive_named_persons(expense, *, actor):
+    """Bring back into the roster every pruned person the expense being restored still names.
+
+    THE INVARIANT: no ACTIVE row may name a person the roster does not have. ``assert_person_not_
+    in_ledger`` enforces it from the removal end — it refuses to prune a name any ACTIVE expense
+    uses — and deliberately allows pruning a name only a TOMBSTONE uses, because otherwise one
+    mistaken expense, corrected by deleting it, would pin its people in the roster for good. A
+    restore is the exact moment a tombstone stops being one, so it is where the other half of the
+    invariant lives: the names come back with the money.
+
+    Why revival rather than refusing the restore. Both close the hole; only this one leaves the
+    group able to undo a mistake. Refusing would strand the expense forever (person ids are not
+    re-creatable — a re-added participant is a NEW id that no frozen snapshot names), and it would
+    punish the user for a deletion order they had no reason to think mattered. Restoring already
+    un-hides a feed-hidden row for exactly this shape of reason: an ACTIVE row that moves money and
+    cannot be seen (or cannot be named) is unauditable by the group.
+
+    WHO COMES BACK: the people the rows name, PLUS the payer each of them rolls up onto in this
+    expense's FROZEN overlay snapshot — the balance rows are keyed by the resolved PAYER, so a
+    pruned payer is a phantom in the balances even when every participant is present — PLUS the
+    live ``settled_by`` of anyone revived, so a revived dependent never points at a name the roster
+    lacks (the overlay is single-level, so one expansion is exhaustive). Nobody else: a person
+    pruned for unrelated reasons stays pruned.
+
+    Each revival is its own append-only ``enable`` audit row with the acting user, mirroring the
+    ``disable`` row that pruned them, so the trail reads «убрали Олю» / «вернули Олю» in one voice.
+    Runs inside ``restore_expense``'s transaction — a failure anywhere rolls the whole restore back.
+    """
+    named = _person_ids_named_by(expense)
+    overlay = {pid: payer for pid, payer in expense.overlay_snapshot}
+    named |= {overlay[pid] for pid in named if pid in overlay}
+    # ``trip=`` on every lookup: the ids come from this expense's own rows, so they are this trip's
+    # by construction — the filter is the belt to that braces, and trip isolation is not a place to
+    # rely on construction.
+    pruned = list(
+        Person.all_objects.filter(
+            trip=expense.trip, pk__in=named, status=Person.Status.DISABLED
+        ).order_by("id")
+    )
+    named |= {p.settled_by_id for p in pruned if p.settled_by_id is not None}
+
+    revived = []
+    for person in Person.all_objects.filter(
+        trip=expense.trip, pk__in=named, status=Person.Status.DISABLED
+    ).order_by("id"):
+        before = serialize_snapshot(person)
+        person.status = Person.Status.ACTIVE
+        person.save(update_fields=["status"])
+        write_audit(
+            trip=expense.trip,
+            actor=actor,
+            action="enable",
+            target=person,
+            before=before,
+            after=serialize_snapshot(person),
+            reason=_PERSON_REVIVED_REASON,
+        )
+        revived.append(person)
+    return revived
 
 
 def _reopen_refunded_booking(expense):
@@ -2136,10 +2306,16 @@ def _idempotency_payload_hash(
         # Ф6 — the booking block is persisted, so it is part of the logical request for exactly the
         # reason the title is (see the note above): a retry that corrects only the full price, the
         # deadline or the address would otherwise match the stored hash, replay the ORIGINAL
-        # booking and report success over unchanged data. Every value is stringified so
-        # ``Decimal("240")`` and ``Decimal("240.00")`` hash alike, and the keys are fixed rather
-        # than taken from the dict so a serializer default that starts being sent (or stops)
-        # cannot change the hash of an unchanged request.
+        # booking and report success over unchanged data. Every value is stringified so the blob is
+        # json-serializable at all (a ``Decimal`` is not) — the stringify NORMALISES NOTHING:
+        # ``str(Decimal("240")) == "240"`` and ``str(Decimal("240.00")) == "240.00"`` are two
+        # different strings and two different hashes. What makes «240» and «240.00» hash alike is
+        # the DRF ``DecimalField``, which quantizes every incoming amount to the field's
+        # ``decimal_places`` before the service ever sees it. A caller that reaches this module
+        # around DRF (``seed_qa_trip``, the shopping checkout, a future bot) must quantize its own
+        # amounts, or the same money sent twice can hash to two different requests. The keys are
+        # fixed rather than taken from the dict so a serializer default that starts being sent (or
+        # stops) cannot change the hash of an unchanged request.
         "booking": None
         if not booking
         else {
@@ -2171,7 +2347,16 @@ def _settle_booking_payload_hash(*, expense, amount, payer, paid_on):
 
     The expense id is part of the payload because the key is scoped to the TRIP, not to the route:
     the same key aimed at a different booking is a different request, and must not replay the
-    first one. Amounts are stringified so ``Decimal("50")`` and ``Decimal("50.00")`` hash alike.
+    first one.
+
+    AMOUNTS ARE STRINGIFIED TO BE JSON-SERIALIZABLE, NOT TO BE NORMALISED — this docstring used to
+    claim the latter, and it is simply false: ``str(Decimal("50"))`` is ``"50"`` and
+    ``str(Decimal("50.00"))`` is ``"50.00"``, two strings and two hashes. «50» and «50.00» hash
+    alike only because the DRF ``DecimalField`` quantizes the input to the field's
+    ``decimal_places`` before this function is reached. The service layer is called from outside
+    DRF as well (``seed_qa_trip``, the shopping checkout, a future bot), and such a caller passing
+    an unquantized ``Decimal`` gets a hash that does not match the same money sent again — a retry
+    that writes a second payment instead of replaying the first. Quantize at the boundary.
     """
     canonical = {
         "kind": "booking.settle",
@@ -2185,8 +2370,8 @@ def _settle_booking_payload_hash(*, expense, amount, payer, paid_on):
 
 
 def _settlement_payload_hash(*, from_payer, to_payer, amount, date):
-    """Stable sha256 of the logical ``POST /api/settlements/`` request (see the note on ``kind``
-    in :func:`_settle_booking_payload_hash`).
+    """Stable sha256 of the logical ``POST /api/settlements/`` request (see the notes on ``kind``
+    AND on stringified amounts in :func:`_settle_booking_payload_hash` — both apply here verbatim).
     """
     canonical = {
         "kind": "settlement.create",
@@ -2316,6 +2501,48 @@ def assert_alcohol_flag_removable(category):
         )
 
 
+def _is_an_overlay_payer_of_an_active_expense(person) -> bool:
+    """Is ``person`` the WALLET some active bill rolls a dependent's share onto?
+
+    THE FIFTH NAME, and the only one the balances are literally keyed by. A payer node can carry a
+    bill it never ate and never paid for: the frozen overlay resolves a dependent's share onto them
+    (that is the whole point of «Оплата через»). ``PAYER_HAS_DEPENDENTS`` in ``trips.views``
+    protects only the LIVE graph, so the sequence «перевели Галю с Жени на Толю» leaves Женя with
+    no dependents, no participations and no payments — and a €30 balance named by nothing but a
+    snapshot that is now permanent by design (``_extend_overlay_snapshot``). Pruning him printed a
+    bare id in the balances and made that debt unpayable, which is the exact harm the rest of this
+    guard exists to prevent, reached through a fifth door.
+
+    THE SNAPSHOT NAMING THEM IS NOT ENOUGH — the DEPENDENT MUST BE ON THE BILL. ``_capture_overlay_
+    snapshot`` freezes the whole trip's overlay onto every expense, not just the part that expense
+    uses, so «this snapshot mentions you» would pin the payer of any dependent as soon as the trip
+    had a single bill, even one neither of them touched. The balance only exists if the dependent
+    ate, paid or had a dish on THAT bill, so that is what is asked.
+
+    Read in PYTHON rather than as a jsonb query: the column is a list of 2-int arrays and the
+    project's two backends (sqlite-fast for tests, Postgres for the target) disagree about how to
+    index into it, so a portable SQL predicate would be a per-backend branch here. A trip's active
+    expenses are tens of rows, and this runs once per roster removal.
+    """
+    for expense_id, snapshot in Expense.objects.filter(trip=person.trip).values_list(
+        "id", "overlay_snapshot"
+    ):
+        dependents = {pid for pid, payer_id in snapshot if payer_id == person.id}
+        if not dependents:
+            continue
+        if (
+            Participation.objects.filter(
+                expense_id=expense_id, person_id__in=dependents
+            ).exists()
+            or Payment.objects.filter(expense_id=expense_id, payer_id__in=dependents).exists()
+            or PersonalItem.objects.filter(
+                expense_id=expense_id, person_id__in=dependents
+            ).exists()
+        ):
+            return True
+    return False
+
+
 def assert_person_not_in_ledger(person):
     """Raise ``PERSON_IN_LEDGER`` if ``person`` still appears in any ACTIVE expense or settlement.
 
@@ -2323,12 +2550,21 @@ def assert_person_not_in_ledger(person):
     silently rewrite recorded money. Removing someone who is only in the roster is free and stays
     free — this only blocks removing someone the ledger still refers to.
 
-    Counts participations, payments, settlements (either direction) and UNRETURNED DEPOSITS. ACTIVE
-    only, deliberately: a soft-deleted expense contributes nothing to any balance, and refusing on
-    its account would make the roster permanently unpruneable after any correction. Restoring such
-    an expense later would reference a tombstoned person — the same class of tradeoff the alcohol
-    guard resolves the other way, and the difference is that a tombstoned PERSON still renders (the
-    read paths resolve names via the id), whereas a flipped alcohol flag silently re-splits.
+    Counts overlay wallets (see the helper above), participations, payments, settlements (either
+    direction) and DEPOSITS. ACTIVE only,
+    deliberately: a soft-deleted expense contributes nothing to any balance, and refusing on its
+    account would make the roster permanently unpruneable after any correction — the same class of
+    tradeoff the alcohol guard resolves the other way, and the difference is that restoring the
+    expense is an explicit act with a place to put the repair, whereas a flipped alcohol flag
+    silently re-splits.
+
+    THAT REPAIR IS ``_revive_named_persons``, and without it this narrowing was a hole rather than
+    a tradeoff. A restore re-activates an expense that still charges whoever was pruned meanwhile,
+    and a pruned person is NOT a harmless tombstone: the read paths ship bare ids, so the balances
+    print «#2 должен Жене €15.00»; ``SettlementSerializer`` validates against the ACTIVE roster, so
+    the transfer that would clear that debt is a 400; and the edit form rebuilds participants from
+    the ACTIVE roster, so the only reachable "fix" silently drops the share and €15 evaporate. So
+    the restore brings the name back — see ``restore_expense``.
 
     "ACTIVE" IS THE EXPENSE'S STATUS, NOT THE CHILD ROW'S — and getting that wrong is what this
     docstring used to describe while the code did the opposite. ``Participation`` and ``Payment``
@@ -2344,12 +2580,25 @@ def assert_person_not_in_ledger(person):
     ``expense.total``, not split, and not a payment — it is €200 of one named person's own cash that
     the group owes them back. Removing that person left the villa card pointing at an id the roster
     no longer resolves, and the card drops the «· у Толи» suffix ENTIRELY when the lookup fails, so
-    the question «кому возвращать двести евро» simply stopped having an answer on screen. A RETURNED
-    deposit releases its holder — the money is back in their pocket and the ledger is done with the
-    name.
+    the question «кому возвращать двести евро» simply stopped having an answer on screen.
+
+    A RETURNED DEPOSIT HOLDS ITS HOLDER TOO, and the first version of this branch said the opposite
+    («the money is back in their pocket and the ledger is done with the name»). The ledger is not
+    done with it: the returned pair is FROZEN on the booking row (``_apply_booking``), so it names
+    that person for as long as the expense lives — and once the name left the roster BOTH doors out
+    shut. ``ExpenseWriteSerializer`` refuses an edit that carries a holder outside the active roster
+    (400 «deposit holder N does not belong to this trip»), and the freeze refuses an edit that drops
+    the deposit or the booking (409). The villa — usually the largest expense of the trip — could
+    never be saved again: not its title, not its dates, not its price.
+
+    THE ESCAPE HATCH IS THE SAME ONE THE OTHER THREE BRANCHES USE, and it is why this guard can
+    afford to be strict: every branch is scoped to an ACTIVE expense. Delete the expense and the
+    name is free; restore it and ``_revive_named_persons`` brings the name back with the money. One
+    rule, stated once: NO ACTIVE ROW MAY NAME A PERSON THE ROSTER DOES NOT HAVE.
     """
     in_ledger = (
-        Participation.objects.filter(
+        _is_an_overlay_payer_of_an_active_expense(person)
+        or Participation.objects.filter(
             person=person, expense__status=Expense.Status.ACTIVE
         ).exists()
         or Payment.objects.filter(
@@ -2359,7 +2608,6 @@ def assert_person_not_in_ledger(person):
         or Settlement.objects.filter(to_payer=person).exists()
         or Booking.objects.filter(
             deposit_holder=person,
-            deposit_returned_at__isnull=True,
             expense__status=Expense.Status.ACTIVE,
         ).exists()
     )

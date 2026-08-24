@@ -7,8 +7,8 @@
 //                                    -> 201 {trip, persons, categories}  (TripSetupResult)
 //   GET  /api/persons/?trip=:id      -> {next,previous,results:Person[]}
 //   GET  /api/categories/?trip=:id   -> Category[]   (Plan 06-03 — EXP-01/EXP-03; incl. tombstones)
-//   POST /api/categories/            {trip,name,supports_alcohol}   -> 201 Category      (UX-10)
-//   PATCH /api/categories/:id/       {name?,supports_alcohol?}      -> 200 Category      (UX-10)
+//   POST /api/categories/            {trip,name,supports_alcohol,kind?}   -> 201 Category (UX-10/Ф6)
+//   PATCH /api/categories/:id/       {name?,supports_alcohol?,kind?}      -> 200 Category (UX-10/Ф6)
 //   DELETE /api/categories/:id/      body {reason}                  -> 204 soft-delete   (UX-10)
 //   POST /api/persons/               {trip,display_name,settled_by?} -> 201 Person       (UX-05)
 //   PATCH /api/persons/:id/          {display_name?,settled_by?}     -> 200 Person       (UX-05)
@@ -39,6 +39,7 @@ import {
 } from "./dto";
 import type {
   BalancesT,
+  CategoryKindT,
   CategoryT,
   PersonT,
   RemindersT,
@@ -128,23 +129,37 @@ export function selectableCategories(categories: CategoryT[] | undefined): Categ
  * splitting engine reads (it becomes `is_food`), and it decides whether a bill in this category may
  * carry an alcohol sub-split at all. It can be turned ON at any time but NOT off once expenses
  * exist (the server answers CATEGORY_ALCOHOL_LOCKED).
+ *
+ * `kind` (Ф6) is the second such choice, on the OTHER axis: it decides which entry shape the form
+ * offers — a plain bill, a booking with a prepayment, or a stay that adds dates, an address and a
+ * refundable deposit. It travels here for the same reason the server accepts it on create: a trip
+ * that files its villa under «Апартаменты Наксос» must be able to say that it is a stay. Omitting
+ * it is NOT harmless — DRF ignores what the body does not carry, so the row takes the model default
+ * `plain` and the whole booking block becomes unreachable for that category. Optional only so the
+ * common «просто ещё одна категория» call stays a two-field call.
  */
 export async function createCategory(payload: {
   trip: number;
   name: string;
   supports_alcohol: boolean;
+  kind?: CategoryKindT;
 }): Promise<CategoryT> {
   const res = await api.post("/categories/", payload);
   return Category.parse(res.data);
 }
 
 /**
- * PATCH /api/categories/:id/ — rename a category and/or flip its alcohol gate (UX-10).
- * Omitted fields are left alone. A duplicate name answers CATEGORY_NAME_TAKEN.
+ * PATCH /api/categories/:id/ — rename a category, flip its alcohol gate, or change its entry
+ * shape (UX-10 + Ф6). Omitted fields are left alone. A duplicate name answers CATEGORY_NAME_TAKEN.
+ *
+ * `kind` is the one route back for a category that was created plain — without it a trip that
+ * invented «Вилла Ханья» before Ф6 could never turn it into a stay. PROMOTING is always safe;
+ * DEMOTING one that already carries bookings is refused by the server (CATEGORY_KIND_LOCKED),
+ * because their price, dates and deposit would stop being offered by the form.
  */
 export async function updateCategory(
   categoryId: number,
-  patch: { name?: string; supports_alcohol?: boolean },
+  patch: { name?: string; supports_alcohol?: boolean; kind?: CategoryKindT },
 ): Promise<CategoryT> {
   const res = await api.patch(`/categories/${categoryId}/`, patch);
   return Category.parse(res.data);

@@ -252,9 +252,11 @@ describe("the archived line's «куплено …» day", () => {
 });
 
 // --------------------------------------------------------------------------- //
-// The bill an archived list became can be DELETED afterwards (voided receipt, personal charge).
-// The expense screen is active-only, so the arrow the card draws would land on a 404 — which is
-// why the server now ships `expense_status` next to `expense`, and why the card has to read it.
+// The bill an archived list became can be DELETED afterwards (voided receipt, personal charge) —
+// which is why the server ships `expense_status` next to `expense`, and why the card reads it.
+// The card must SAY the bill is gone, and must still LEAD there: `retrieve` serves a soft-deleted
+// expense (200, `status: "disabled"`), the detail screen draws the tombstone, and its «Восстановить»
+// is the only way back. Killing the link here cut the person off from that one door.
 // --------------------------------------------------------------------------- //
 describe("an archived list whose expense was deleted", () => {
   function withDeletedExpense() {
@@ -267,19 +269,37 @@ describe("an archived list whose expense was deleted", () => {
     );
   }
 
-  it("stops being a link — there is nothing on the other side of it", async () => {
+  it("still leads to the expense — the tombstone card is where it is restored", async () => {
     withDeletedExpense();
     renderLists();
-    // The line is still there (it is the record of what was bought); it just does not pretend.
-    expect(await screen.findByText(/куплено/)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Рынок/ })).toBeNull();
+    const row = (await screen.findByRole("link", { name: /Рынок/ })) as HTMLAnchorElement;
+    expect(row.getAttribute("href")).toBe(
+      `/trips/${greek.TRIP_ID}/expenses/${greek.EXPENSE_IDS.market}`,
+    );
   });
 
-  it("says the expense is gone instead of «расход создан»", async () => {
+  it("says where the link goes instead of «расход создан»", async () => {
     withDeletedExpense();
     renderLists();
-    expect(await screen.findByText(/расход удалён/)).toBeInTheDocument();
+    expect(await screen.findByText(/расход удалён · открыть и вернуть/)).toBeInTheDocument();
     expect(screen.queryByText(/расход создан/)).toBeNull();
+  });
+
+  it("is not a link when the list was closed by hand — there is no expense at all", async () => {
+    server.use(
+      http.get("*/api/shopping/lists/", () =>
+        HttpResponse.json([
+          {
+            ...greek.shoppingListCards[2],
+            expense: null,
+            expense_status: null,
+          },
+        ]),
+      ),
+    );
+    renderLists();
+    expect(await screen.findByText(/куплено/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Рынок/ })).toBeNull();
   });
 
   it("still links while the expense is alive", async () => {

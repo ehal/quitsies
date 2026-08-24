@@ -900,8 +900,9 @@ describe("ShoppingListPage — an archived list", () => {
 });
 
 // --------------------------------------------------------------------------- //
-// Л2, the same rule as the card on Л1: the bill an archived list became can be deleted, and the
-// expense screen is active-only. «Открыть расход» would then be a button straight into a 404.
+// Л2, the same rule as the card on Л1: the bill an archived list became can be deleted — and the
+// expense screen serves that tombstone (200 + `status: "disabled"` + «Восстановить»). So the
+// banner keeps its control, and the sentence under it says what is on the other side.
 // --------------------------------------------------------------------------- //
 describe("ShoppingListPage — an archived list whose expense was deleted", () => {
   function archivedWith(expenseStatus: string | null) {
@@ -918,13 +919,15 @@ describe("ShoppingListPage — an archived list whose expense was deleted", () =
     );
   }
 
-  it("does not offer «Открыть расход» when the expense is gone", async () => {
+  it("leads to the deleted expense's card — that is where «Восстановить» lives", async () => {
+    const user = userEvent.setup();
     archivedWith("disabled");
     renderList();
     expect(await screen.findByText("Список в архиве")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Открыть расход" })).toBeNull();
-    // And says why, rather than leaving a banner that has quietly lost its only control.
     expect(screen.getByText(/расхода, который был удалён/)).toBeInTheDocument();
+    // The control names the tombstone rather than promising a live bill — and it navigates.
+    await user.click(screen.getByRole("button", { name: "Открыть удалённый расход" }));
+    expect(await screen.findByText("карточка расхода")).toBeInTheDocument();
   });
 
   it("still offers it while the expense is alive", async () => {
@@ -932,5 +935,22 @@ describe("ShoppingListPage — an archived list whose expense was deleted", () =
     renderList();
     expect(await screen.findByRole("button", { name: "Открыть расход" })).toBeInTheDocument();
     expect(screen.queryByText(/который был удалён/)).toBeNull();
+  });
+
+  it("offers nothing when the list was closed without an expense", async () => {
+    server.use(
+      http.get("*/api/shopping/lists/:id/", () =>
+        HttpResponse.json({
+          ...greek.supermarketDetail,
+          state: "archived",
+          archived_at: "2026-08-21T11:00:00.000Z",
+          expense: null,
+          expense_status: null,
+        }),
+      ),
+    );
+    renderList();
+    expect(await screen.findByText("Список в архиве")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Открыть/ })).toBeNull();
   });
 });

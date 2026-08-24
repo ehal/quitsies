@@ -237,6 +237,35 @@ def test_checkout_matches_the_documented_result(schema, authenticated_client, us
     assert isinstance(body["expense"], dict)
 
 
+def test_the_expense_a_checkout_creates_documents_its_shopping_block(
+    schema, authenticated_client, user
+):
+    """«Что купили» is the receipt's trust anchor without OCR — and it travels inside the EXPENSE
+    detail, whose shape the document described as ``ExpenseRead`` (a flat row with no such key)
+    until round-2 finding 7. It is a component now, so the block a checkout produces can be
+    compared against it here, where the checkout that produces it already lives."""
+    trip, people = _trip_with_roster(user)
+    shopping_list, rows = _stocked_list(trip, user)
+
+    checkout = authenticated_client.post(
+        f"{LISTS}{shopping_list.id}/checkout/",
+        {"total": "64.30", "payer": people["zhenya"].id, "item_ids": [rows[0].id]},
+        format="json",
+    )
+    assert checkout.status_code == 201, checkout.content
+    expense_id = checkout.json()["expense"]["expense"]["id"]
+
+    detail = authenticated_client.get(f"/api/expenses/{expense_id}/")
+    _assert_body_matches(schema, "/api/expenses/{id}/", "get", detail)
+
+    block = detail.json()["shopping"]
+    assert block is not None, "an expense born of a checkout must name the list it came from"
+    documented = schema["components"]["schemas"]["ExpenseShoppingComposition"]["properties"]
+    assert set(block) == set(documented)
+    row_props = set(_deref(schema, documented["items"]["items"])["properties"])
+    assert set(block["items"][0]) == row_props
+
+
 def test_soft_deletes_answer_the_documented_204(schema, authenticated_client, user):
     trip, _people = _trip_with_roster(user)
     shopping_list, rows = _stocked_list(trip, user)

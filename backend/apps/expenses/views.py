@@ -45,7 +45,12 @@ from rest_framework.settings import api_settings
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
-from apps.common.mixins import SoftDeleteDestroyMixin, TripScopedQuerysetMixin
+from apps.common.mixins import (
+    AuditedDeleteAutoSchema,
+    AuditReasonSerializer,
+    SoftDeleteDestroyMixin,
+    TripScopedQuerysetMixin,
+)
 from apps.common.permissions import IsTripMember
 from apps.common.queryparams import coerce_trip_pk_or_404, parse_optional_trip_filter
 from apps.trips.models import Category, Trip
@@ -62,6 +67,10 @@ from .serializers import (
     BookingCancelSerializer,
     BookingSettleSerializer,
     CategorySerializer,
+    ExpenseCreateRequestSerializer,
+    ExpenseDetailSerializer,
+    ExpenseDisableSerializer,
+    ExpenseEditRequestSerializer,
     ExpenseMessageSerializer,
     ExpenseMessageWriteSerializer,
     ExpenseReadSerializer,
@@ -205,12 +214,21 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     ``trip_lookup`` is the mixin default (``trip__memberships__user``) — Expense has a ``trip``
     FK, so the default scopes the LIST by membership (the IDOR fix). The READ serializer drives
     list/detail; the composite WRITE serializer validates create/edit payloads.
+
+    ``serializer_class`` is the LIST serializer and nothing more. Every other operation on this
+    viewset names its own request and response through ``@extend_schema``, because an un-annotated
+    method INHERITS this one — which is how the composite money path came to be documented as
+    taking and returning the flat history row in both directions (round-2 finding 7). If you add
+    an operation here, annotate it.
     """
 
     queryset = Expense.objects.all()
     serializer_class = ExpenseReadSerializer
     permission_classes = [IsAuthenticated, IsTripMember]
     pagination_class = LedgerCursorPagination
+    #: So ``destroy`` can document the ``{reason}`` body it REQUIRES — the generator drops a
+    #: request body on DELETE unless the schema class says otherwise (see the class's docstring).
+    schema = AuditedDeleteAutoSchema()
 
     # ----------------------------------------------------------------------- #
     # Trip resolution + queryset scoping (the IDOR spine).
@@ -329,7 +347,16 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # ----------------------------------------------------------------------- #
     # Composite create (EXP-01 / PAY-01,02 / FOOD-01..04 / AUDIT-01).
     # ----------------------------------------------------------------------- #
-    @extend_schema(parameters=[_IDEMPOTENCY_KEY_PARAMETER])
+    # The document is what the Telegram bot and the iOS client get BUILT from, and this is the
+    # route that records money. Request and response are named SEPARATELY because they are not the
+    # same shape and never were: the body is the guided composite payload plus ``trip``, the answer
+    # is the ten-key detail ``serialize_expense_result`` builds. Both statuses are listed — a
+    # replay answers 200, which the inherited documentation never mentioned.
+    @extend_schema(
+        request=ExpenseCreateRequestSerializer,
+        responses={201: ExpenseDetailSerializer, 200: ExpenseDetailSerializer},
+        parameters=[_IDEMPOTENCY_KEY_PARAMETER],
+    )
     def create(self, request, *args, **kwargs):
         """Validate the composite payload + call ``create_expense`` -> 201 fresh / 200 replay.
 
@@ -362,6 +389,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # ----------------------------------------------------------------------- #
     # Breakdown detail.
     # ----------------------------------------------------------------------- #
+    @extend_schema(responses={200: ExpenseDetailSerializer})
     def retrieve(self, request, *args, **kwargs):
         """Return the scoped expense's read fields + the full per-payer breakdown + balances.
 
@@ -381,6 +409,15 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # ----------------------------------------------------------------------- #
     # Edit (audited = version history) — full composite replace + a required reason.
     # ----------------------------------------------------------------------- #
+    @extend_schema(
+        request=ExpenseEditRequestSerializer,
+        responses={200: ExpenseDetailSerializer},
+        description=(
+            "Edit an expense: a FULL composite replace plus a required, non-blank ``reason`` "
+            "(stored on the append-only audit entry with the actor). The answer is the same "
+            "ten-key detail a create returns, recomputed."
+        ),
+    )
     def update(self, request, *args, **kwargs):
         """Edit an expense via ``edit_expense`` (full composite + reason). PUT and PATCH alike.
 
@@ -408,6 +445,18 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             return _conflict_or_reraise(exc)
         return Response(result, status=http_status.HTTP_200_OK)
 
+    @extend_schema(
+        request=ExpenseEditRequestSerializer,
+        responses={200: ExpenseDetailSerializer},
+        description=(
+            "PATCH IS NOT A PARTIAL UPDATE. The composite edit is a full replace and this route "
+            "delegates to PUT, so every field the PUT body requires is required here too, "
+            "``reason`` included — an omitted list is read as «this bill has none», not as «leave "
+            "it alone». The generator splits PATCH bodies into an all-optional ``Patched…`` "
+            "component regardless of what the route declares; this sentence is the correction, "
+            "and PUT is the shape to build against."
+        ),
+    )
     def partial_update(self, request, *args, **kwargs):
         # The composite edit is a full replace; PATCH delegates to the same full-validate path.
         return self.update(request, *args, **kwargs)
@@ -415,6 +464,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # ----------------------------------------------------------------------- #
     # Soft-delete (DELETE with reason) — re-disable -> 409.
     # ----------------------------------------------------------------------- #
+    @extend_schema(request=ExpenseDisableSerializer, responses={204: None})
     def destroy(self, request, *args, **kwargs):
         """Soft-delete via ``disable_expense`` (reason + actor, append-only audit) -> 204.
 
@@ -453,6 +503,11 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # ----------------------------------------------------------------------- #
     # Restore (POST /{id}/restore/) — restore of an active expense -> 409.
     # ----------------------------------------------------------------------- #
+    # ``request=AuditReasonSerializer``: a restore takes ``{reason}`` and nothing else. Inheriting
+    # the viewset's serializer documented the whole expense row as the body — an invitation to send
+    # back the object the client is trying to restore, and no mention of the one field that is
+    # actually required (finding 13).
+    @extend_schema(request=AuditReasonSerializer, responses={200: ExpenseReadSerializer})
     @action(detail=True, methods=["post"])
     def restore(self, request, pk=None):
         """Re-enable a disabled expense via ``restore_expense`` (action="enable" audit).
@@ -488,9 +543,13 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # every one of these routes as taking AND returning ``ExpenseRead`` — a body no client should
     # ever send and a shape none of them returns. The document is what the Telegram bot and the iOS
     # client get built from, so each action names its own request and its own response here.
+    #
+    # The three booking actions all answer ``serialize_expense_result`` — the SAME ten-key detail
+    # create/retrieve/update answer — so they name ``ExpenseDetailSerializer`` rather than the
+    # placeholder «an object» they carried while no component described that shape.
     @extend_schema(
         request=BookingSettleSerializer,
-        responses=OpenApiTypes.OBJECT,
+        responses={200: ExpenseDetailSerializer},
         parameters=[_IDEMPOTENCY_KEY_PARAMETER],
     )
     @action(detail=True, methods=["post"], url_path="booking/settle")
@@ -527,7 +586,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             return _conflict_or_reraise(exc)
         return Response(result, status=http_status.HTTP_200_OK)
 
-    @extend_schema(request=BookingCancelSerializer, responses=OpenApiTypes.OBJECT)
+    @extend_schema(request=BookingCancelSerializer, responses={200: ExpenseDetailSerializer})
     @action(detail=True, methods=["post"], url_path="booking/cancel")
     def booking_cancel(self, request, pk=None):
         """Cancel the booking as refunded or burned (both audited, both with a required reason)."""
@@ -547,7 +606,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
 
     # ``request=None``: a one-tap fact takes no body at all. Documenting one invited clients to
     # invent a payload for it.
-    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
+    @extend_schema(request=None, responses={200: ExpenseDetailSerializer})
     @action(detail=True, methods=["post"], url_path="booking/deposit-return")
     def booking_deposit_return(self, request, pk=None):
         """Mark the refundable deposit as returned — a fact, not a money movement (see the service)."""
@@ -702,6 +761,9 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     serializer_class = SettlementSerializer
     permission_classes = [IsAuthenticated, IsTripMember]
     pagination_class = LedgerCursorPagination
+    #: Same reason as on ``ExpenseViewSet``: the DELETE here REQUIRES a ``{reason}`` body, and the
+    #: generator will not document one for a DELETE unless the schema class allows it.
+    schema = AuditedDeleteAutoSchema()
     # A settlement is create + soft-delete + restore only — there is NO edit path (no
     # edit_settlement service; mirrors the create+disable+restore lifecycle). update()/
     # partial_update() are NOT overridden, so DRF's default would run SettlementSerializer WITHOUT
@@ -763,7 +825,14 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # NOTE (EXPENSES-API-3): no get_serializer_context override — create() builds the serializer
     # explicitly with context={"trip": trip}, so a create-branch here would be dead code.
 
-    @extend_schema(parameters=[_IDEMPOTENCY_KEY_PARAMETER])
+    # 201 AND 200: an idempotent replay answers 200 with the ORIGINAL settlement, which the
+    # default (201-only) documentation never mentioned — a strict generated client treats the
+    # replay as an unexpected status and can conclude the transfer failed. Same fix as on the
+    # composite create next door.
+    @extend_schema(
+        parameters=[_IDEMPOTENCY_KEY_PARAMETER],
+        responses={201: SettlementSerializer, 200: SettlementSerializer},
+    )
     def create(self, request, *args, **kwargs):
         """Validate the settlement payload + call ``create_settlement`` -> 201 fresh / 200 replay.
 
@@ -795,6 +864,7 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         )
         return Response(SettlementSerializer(settlement).data, status=status_code)
 
+    @extend_schema(request=AuditReasonSerializer, responses={204: None})
     def destroy(self, request, *args, **kwargs):
         """Soft-delete via ``disable_settlement`` (reason + actor, append-only audit) -> 204.
 
@@ -810,6 +880,7 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             return _conflict_or_reraise(exc)
         return Response(status=http_status.HTTP_204_NO_CONTENT)
 
+    @extend_schema(request=AuditReasonSerializer, responses={200: SettlementSerializer})
     @action(detail=True, methods=["post"])
     def restore(self, request, pk=None):
         """Re-enable a disabled settlement via ``restore_settlement`` (action="enable" audit).
@@ -1199,6 +1270,9 @@ class ReceiptDetailView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
+    #: The DELETE here is the audited soft-delete like every other, so it too must be able to
+    #: document the ``{reason}`` it requires (see ``AuditedDeleteAutoSchema``).
+    schema = AuditedDeleteAutoSchema()
 
     #: Map the SERVER-generated stored extension (set by ``attach_receipt`` from the SNIFFED
     #: ``Image.format`` — never the client filename) to the served ``Content-Type`` (WR-02). We do
@@ -1242,7 +1316,9 @@ class ReceiptDetailView(APIView):
         resp["X-Content-Type-Options"] = "nosniff"
         return resp
 
-    @extend_schema(request=None, responses={204: None})
+    # ``request=None`` was a positive claim that this DELETE takes no body — and it takes a
+    # REQUIRED one, the same ``{reason}`` every audited delete takes (finding 13).
+    @extend_schema(request=AuditReasonSerializer, responses={204: None})
     def delete(self, request, pk):
         """Soft-delete via ``detach_receipt`` (reason + actor, append-only disable audit) -> 204.
 

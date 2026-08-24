@@ -74,17 +74,36 @@ export const handlers = [
           currency: greek.trip.currency,
           status: greek.trip.status,
         },
+        // EXACTLY the four keys `setup_trip` returns per person — no `photo_url`: the setup body
+        // is built by hand in the service, not by PersonSerializer, and a mock that invents a key
+        // teaches the next reader a shape the server does not have.
         persons: greek.persons.map((p) => ({
           id: p.id,
           display_name: p.display_name,
           user: p.user,
           settled_by: p.settled_by,
-          photo_url: p.photo_url,
         })),
+        // FOUR categories, each with its Ф6 `kind` — mirroring `_DEFAULT_CATEGORIES` («Еда» and
+        // «Магазин» plain, «Экскурсия» booking, «Жильё» stay). This is NOT decoration: CreateTripPage
+        // seeds this very array into `queryKeys.tripCategories(tripId)`, and the add-expense form
+        // reads that cache as its fallback source. Three rows with no `kind` (zod then defaults them
+        // to "plain") made the path «создали поездку → сразу завели бронь» prove the OPPOSITE of
+        // production — a green test showing no booking block where the real server offers one.
         categories: [
-          { id: greek.CATEGORY_IDS.food, name: "Food", supports_alcohol: true },
-          { id: greek.CATEGORY_IDS.store, name: "Store", supports_alcohol: false },
-          { id: greek.CATEGORY_IDS.excursion, name: "Excursion", supports_alcohol: false },
+          { id: greek.CATEGORY_IDS.food, name: "Food", supports_alcohol: true, kind: "plain" },
+          { id: greek.CATEGORY_IDS.store, name: "Store", supports_alcohol: false, kind: "plain" },
+          {
+            id: greek.CATEGORY_IDS.excursion,
+            name: "Excursion",
+            supports_alcohol: false,
+            kind: "booking",
+          },
+          {
+            id: greek.CATEGORY_IDS.housing,
+            name: "Housing",
+            supports_alcohol: false,
+            kind: "stay",
+          },
         ],
       },
       { status: 201 },

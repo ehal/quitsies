@@ -7,8 +7,9 @@ are :class:`IdempotencyKey` and :class:`Booking`, and each says in its own docst
 plain ``Model``:
 
 * :class:`Expense` — one bill: category, the user's ``date``, the ``total``, and the
-  per-expense ``overlay_snapshot`` frozen at creation (CC-23 — a later live ``settled_by``
-  change never rewrites historical balances).
+  per-expense ``overlay_snapshot`` frozen at creation and never rewritten afterwards, only
+  extended with names it did not have (CC-23 — a later live ``settled_by`` change never rewrites
+  historical balances, and neither does an edit).
 * :class:`Payment` / :class:`Participation` / :class:`AlcoholLine` / :class:`PersonalItem` —
   the child rows the Wave-2 service mapper iterates as ``expense.payments.all()`` /
   ``expense.participations.all()`` / ``expense.alcohol_lines.all()`` /
@@ -78,7 +79,10 @@ class Expense(SoftDeleteModel):
     # The user's bill date (A7 — distinct from the server ``created_at`` audit timestamp).
     date = models.DateField()
     total = models.DecimalField(max_digits=12, decimal_places=2)  # EUR major units (never float)
-    # [[person_id, payer_id], ...] frozen AS-OF creation/edit (CC-23 snapshot, Pattern 2).
+    # [[person_id, payer_id], ...] frozen AS-OF CREATION (CC-23 snapshot, Pattern 2). An edit may
+    # only APPEND a person the bill has never named — every pair already here is permanent, or a
+    # title fix would re-resolve recorded money through today's «кто за кого платит» graph (it did;
+    # see ``services._extend_overlay_snapshot``).
     # A JSON array of 2-int arrays avoids the jsonb int-vs-str-key trap (Pitfall 6).
     overlay_snapshot = models.JSONField(default=list)
     created_by = models.ForeignKey(
