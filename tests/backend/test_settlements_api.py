@@ -404,3 +404,111 @@ def test_settlement_list_trip_filter_isolates_to_requested_trip(api_client):
     ids = {row["id"] for row in resp.json()["results"]}
     assert s_a.id in ids
     assert s_b.id not in ids
+
+
+# --------------------------------------------------------------------------- #
+# Idempotency on POST /api/settlements/ (review finding 41)
+#
+# A settlement is the most literal money row in the app — «А отдал Б €20» — and it had NO dedupe
+# whatsoever: a double tap or one retried request after a timeout recorded the transfer twice and
+# quietly wiped a debt that was only half paid. Unlike every other deduped write, its replayable
+# target is not an Expense, which is why ``IdempotencyKey`` grew a nullable ``settlement`` FK
+# (migration 0009) instead of the transfer being wedged into the expense column.
+# --------------------------------------------------------------------------- #
+def _post_settlement(client, trip, a, b, *, amount="20.00", key=None, date=TODAY):
+    return client.post(
+        "/api/settlements/",
+        {"trip": trip.id, "from_payer": a.id, "to_payer": b.id, "amount": amount, "date": date},
+        format="json",
+        **({"HTTP_IDEMPOTENCY_KEY": key} if key else {}),
+    )
+
+
+def test_repeated_settlement_under_one_key_records_the_transfer_once(api_client):
+    """A owes B €20; the same POST arrives twice under one key -> ONE row, and B is not overpaid."""
+    owner = UserFactory()
+    trip, _cat, a, b, _expense = _trip_a_owes_b(owner, total="40.00")
+    api_client.force_authenticate(user=owner)
+
+    first = _post_settlement(api_client, trip, a, b, key="tap-1")
+    assert first.status_code == 201, first.content
+    second = _post_settlement(api_client, trip, a, b, key="tap-1")
+    # 200, not 201: the transfer was not created a second time (the same reading the composite
+    # expense create has always had).
+    assert second.status_code == 200, second.content
+    assert second.json()["id"] == first.json()["id"]
+
+    assert Settlement.objects.filter(trip=trip).count() == 1
+    # THE MONEY: the €20 debt is cleared, NOT flipped to «B owes A €20» by a phantom second €20.
+    after = api_client.get(f"/api/trips/{trip.id}/balances/").json()
+    assert _edge_between(after, a, b) is None
+
+
+def test_settlement_without_a_key_still_records_both_transfers(api_client):
+    """Dedupe is the header, and two keyless €20 transfers are two real transfers.
+
+    Pinned deliberately: a future change that starts collapsing keyless duplicates would be
+    erasing money someone actually handed over in two instalments.
+    """
+    owner = UserFactory()
+    trip, _cat, a, b, _expense = _trip_a_owes_b(owner, total="40.00")
+    api_client.force_authenticate(user=owner)
+
+    assert _post_settlement(api_client, trip, a, b, amount="10.00").status_code == 201
+    assert _post_settlement(api_client, trip, a, b, amount="10.00").status_code == 201
+    assert Settlement.objects.filter(trip=trip).count() == 2
+
+
+def test_the_same_settlement_key_over_a_different_amount_is_a_conflict(api_client):
+    """«Fix the amount and tap again» must not replay the original — it is a different transfer."""
+    owner = UserFactory()
+    trip, _cat, a, b, _expense = _trip_a_owes_b(owner, total="40.00")
+    api_client.force_authenticate(user=owner)
+
+    assert _post_settlement(api_client, trip, a, b, amount="20.00", key="tap-2").status_code == 201
+    clash = _post_settlement(api_client, trip, a, b, amount="25.00", key="tap-2")
+    assert clash.status_code == 409
+    assert clash.json()["code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+    assert Settlement.objects.filter(trip=trip).count() == 1
+
+
+def test_a_settlement_key_pointing_at_a_deleted_transfer_is_a_conflict(api_client):
+    """Replaying a tombstone would answer «paid» over a transfer that no longer counts.
+
+    Same rule the expense replay already keeps: the row is loaded through ``select_related`` (so
+    the ACTIVE-only manager does not hide it), the deletion is noticed, and the caller is told to
+    rotate the key rather than handed a 200 about money that is back on the books.
+    """
+    owner = UserFactory()
+    trip, _cat, a, b, _expense = _trip_a_owes_b(owner, total="40.00")
+    api_client.force_authenticate(user=owner)
+
+    created = _post_settlement(api_client, trip, a, b, key="tap-3")
+    assert created.status_code == 201
+    settlement_id = created.json()["id"]
+    assert api_client.delete(
+        f"/api/settlements/{settlement_id}/", {"reason": "записали дважды"}, format="json"
+    ).status_code == 204
+
+    replay = _post_settlement(api_client, trip, a, b, key="tap-3")
+    assert replay.status_code == 409
+    assert replay.json()["code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+    # The debt is genuinely back, and the rejected replay did not re-create the transfer.
+    assert Settlement.objects.filter(trip=trip).count() == 0
+    assert _edge_between(api_client.get(f"/api/trips/{trip.id}/balances/").json(), a, b) is not None
+
+
+def test_a_settlement_key_does_not_replay_across_trips(api_client):
+    """The key is scoped to the trip (T-03-08), so the same string in trip 2 is a fresh request."""
+    owner = UserFactory()
+    trip_one, _c1, a1, b1, _e1 = _trip_a_owes_b(owner, total="40.00")
+    trip_two, _c2, a2, b2, _e2 = _trip_a_owes_b(owner, total="40.00")
+    api_client.force_authenticate(user=owner)
+
+    assert _post_settlement(api_client, trip_one, a1, b1, key="shared").status_code == 201
+    # Same key, other trip: a NEW transfer, not a cross-trip replay of the first trip's row.
+    other = _post_settlement(api_client, trip_two, a2, b2, key="shared")
+    assert other.status_code == 201
+    assert other.json()["trip"] == trip_two.id
+    assert Settlement.objects.filter(trip=trip_one).count() == 1
+    assert Settlement.objects.filter(trip=trip_two).count() == 1

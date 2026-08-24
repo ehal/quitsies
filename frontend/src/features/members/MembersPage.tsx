@@ -25,7 +25,7 @@ import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { tripHrefFor } from "../../lib/tripNav";
 import { useShoppingBadge } from "../shopping/useShoppingBadge";
 import { useSession } from "../../app/SessionProvider";
-import { toUiError } from "../../lib/errors";
+import { domainMessage, toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
 import { useLogout } from "../../lib/useLogout";
 import { AppShell, Avatar, Banner, Button, Card, Row, Skeleton, Tag, Toast } from "../../components";
@@ -39,6 +39,16 @@ const NETWORK_ERROR = "Сервер не ответил. Попробуйте е
 const CLAIM_TAKEN = "Этого участника уже занял другой аккаунт.";
 const ALREADY_LINKED = "Вы уже отмечены как другой участник в этой поездке.";
 const COPY_FAILED = "Не удалось скопировать — выделите ссылку и скопируйте вручную.";
+/**
+ * What an UNMAPPED domain rejection says here.
+ *
+ * Never `ui.detail`: that is the server's own sentence — English, and for the money codes with the
+ * amounts printed in raw minor units. This screen's three writes (claim / invite / revoke) are all
+ * audited state changes on the roster, so a refusal that has no entry in `DOMAIN_MESSAGES` yet is
+ * best described by what the user should DO, in their own language. An unmapped code is a line to
+ * add to that map, not a licence to print the raw text.
+ */
+const ACTION_REFUSED = "Действие не выполнено — обновите страницу и попробуйте ещё раз.";
 
 
 /** Absolute link for sharing — the invite path is a FRONTEND route on this same origin. */
@@ -73,7 +83,7 @@ export function MembersPage() {
     const ui = toUiError(e);
     if (ui.kind === "domain" && ui.code === "PERSON_ALREADY_CLAIMED") return setError(CLAIM_TAKEN);
     if (ui.kind === "domain" && ui.code === "USER_ALREADY_LINKED") return setError(ALREADY_LINKED);
-    if (ui.kind === "domain") return setError(ui.detail);
+    if (ui.kind === "domain") return setError(domainMessage(ui.code, ACTION_REFUSED));
     setError(NETWORK_ERROR);
   }
 

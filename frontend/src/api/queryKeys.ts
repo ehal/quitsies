@@ -19,6 +19,8 @@
 // `as const` on each tuple keeps the literal element types (so a key is a readonly tuple, not
 // `string[]`), which TanStack Query matches structurally for partial invalidation.
 
+import type { QueryClient } from "@tanstack/react-query";
+
 export const queryKeys = {
   trips: () => ["trips"] as const,
   trip: (id: number) => ["trip", id] as const,
@@ -59,3 +61,35 @@ export const queryKeys = {
   shoppingLists: (tripId: number) => ["shopping-lists", tripId] as const,
   shoppingList: (listId: number) => ["shopping-list", listId] as const,
 } as const;
+
+/**
+ * The trip-wide caches that any write to the LEDGER makes stale, named ONCE.
+ *
+ * Every money write — a created expense, an edited one, a soft-delete, a restore, a booking
+ * payment, a cancel, a checkout, a recorded transfer — moves the same four server-computed views:
+ * the netted balances, the history feed, the report roll-up, and the reminder pins. Before this
+ * list existed each of those callers spelled the set out itself, and the sets had drifted: three
+ * sites knew about `reminders` and three did not, one settle path invalidated three of the four,
+ * and the difference was invisible until a screen showed a number the server no longer agreed
+ * with. A fifth key would have had to be remembered in every one of them.
+ *
+ * NOT in the set: `expense(tripId, id)` (per-row, and only the row's own writer knows the id),
+ * `settlements(tripId)` (its own list, invalidated by the transfer paths that touch it),
+ * `persons`/`categories`/`trip` (roster and config, not the ledger). Callers add those alongside.
+ */
+export const LEDGER_KEYS = ["balances", "history", "reports", "reminders"] as const;
+
+/**
+ * Invalidate every ledger-wide cache for one trip, in one call.
+ *
+ * Returns the settled promise so a mutation's `onSuccess` can await the refetch before it
+ * navigates (which is what the callers do — a screen that closes onto stale balances is the bug
+ * this whole set exists to prevent). Invalidation is idempotent and cheap, so a caller that only
+ * disturbed three of the four loses nothing by asking for all four; a caller that forgot the
+ * fourth showed a wrong number.
+ */
+export function invalidateLedger(queryClient: QueryClient, tripId: number): Promise<void> {
+  return Promise.all(
+    LEDGER_KEYS.map((key) => queryClient.invalidateQueries({ queryKey: queryKeys[key](tripId) })),
+  ).then(() => undefined);
+}

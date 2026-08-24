@@ -159,3 +159,44 @@ describe("persistence", () => {
     expect(loadQueue(7)).toEqual([tick(1, true, T0)]);
   });
 });
+
+// --------------------------------------------------------------------------- //
+// WHOSE ticks these are. localStorage is per DEVICE, not per account. Signing out sweeps the
+// queue and so does signing in — but neither runs if the tab dies in the gap between the tap and
+// the sign-out, and the taps that survive on that disk then belong to the previous person. Sending
+// them under the next session would file one person's tick under another's name, on a screen whose
+// avatars are the record of who bought what.
+// --------------------------------------------------------------------------- //
+describe("persistence — the queue belongs to an account, not to the device", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  const ZHENYA = 42;
+  const TOLYA = 77;
+
+  function owned(itemId: number, owner: number): QueuedTick {
+    return { ...tick(itemId, true, T0), owner };
+  }
+
+  it("hands back only the reader's own entries", () => {
+    saveQueue(7, [owned(1, ZHENYA), owned(2, TOLYA)]);
+    expect(loadQueue(7, ZHENYA)).toEqual([owned(1, ZHENYA)]);
+    expect(loadQueue(7, TOLYA)).toEqual([owned(2, TOLYA)]);
+  });
+
+  it("drops a queue left behind entirely by somebody else", () => {
+    saveQueue(7, [owned(1, TOLYA), owned(2, TOLYA)]);
+    expect(loadQueue(7, ZHENYA)).toEqual([]);
+  });
+
+  it("keeps an UNSTAMPED entry — it cannot be proved to be anyone else's", () => {
+    // Written by a build from before the field existed. Dropping a stranded tap on a guess is the
+    // one harm this guard must not do; the sign-out/sign-in sweep is what clears these.
+    saveQueue(7, [tick(1, true, T0)]);
+    expect(loadQueue(7, ZHENYA)).toEqual([tick(1, true, T0)]);
+  });
+
+  it("filters nothing when the reader has no account id yet", () => {
+    saveQueue(7, [owned(1, TOLYA)]);
+    expect(loadQueue(7)).toEqual([owned(1, TOLYA)]);
+  });
+});

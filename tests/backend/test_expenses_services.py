@@ -36,6 +36,7 @@ from apps.expenses.models import (
     Payment,
     PersonalItem,
     ReceiptPhoto,
+    Settlement,
 )
 from apps.trips.models import Category, Person
 from apps.trips.services import create_trip
@@ -1032,3 +1033,107 @@ def test_balances_fold_prefetches_dishes_instead_of_n_plus_one():
     reports_three = _reports_count()
     _add_bill()
     assert _reports_count() == reports_three
+
+
+# --------------------------------------------------------------------------- #
+# Review findings 21/41 — the two money writes that had NO dedupe, under the RACE.
+#
+# The single-caller behaviour is proved end to end at the API layer (test_bookings_api.py ::
+# TestSettleIdempotency and test_settlements_api.py). What has to be proved HERE, at the service
+# layer, is the property the API cannot show on sqlite-fast: when a concurrent identical submit
+# reserved the (trip, key) row first, the losing transaction rolls back WHOLE — no orphan second
+# Payment, no orphan second Settlement — and the winner is replayed. That is the entire reason the
+# reservation is the last statement inside the atomic block rather than a step before it.
+# --------------------------------------------------------------------------- #
+def _lookup_missing_once(monkeypatch):
+    """Make the FIRST ``_idempotency_lookup`` miss, as if the winner had not committed yet.
+
+    The same deterministic stand-in for real concurrency the composite-create race test uses:
+    sqlite-fast runs one connection, so the interleaving is simulated rather than raced.
+    """
+    real_lookup = services._idempotency_lookup
+    calls = {"n": 0}
+
+    def flaky_lookup(t, key):
+        calls["n"] += 1
+        return None if calls["n"] == 1 else real_lookup(t, key)
+
+    monkeypatch.setattr(services, "_idempotency_lookup", flaky_lookup)
+
+
+def test_settle_booking_race_rolls_back_the_duplicate_payment_and_replays_the_winner(monkeypatch):
+    """The loser of a settle race commits NO second Payment and the total does not move twice."""
+    owner, trip, category, people = _trip_with_people(n_people=2)
+    a, b = people
+    category.kind = Category.KIND_BOOKING
+    category.save(update_fields=["kind"])
+
+    created, _ = services.create_expense(
+        trip=trip,
+        actor=owner,
+        category=category,
+        date="2026-05-31",
+        total=Decimal("50.00"),
+        participations=[_participation(a), _participation(b)],
+        alcohol=[],
+        payments=[_payment(a, "50.00")],
+        booking={"full_price": Decimal("240.00")},
+    )
+    expense = Expense.objects.get(id=created["expense"]["id"])
+
+    # The WINNER's settle: committed, and its (trip, key) row reserved.
+    services.settle_booking(
+        expense=expense, actor=owner, amount=Decimal("50.00"), payer=b, idempotency_key="race"
+    )
+    expense.refresh_from_db()
+    assert expense.total == Decimal("100.00")
+    assert Payment.objects.filter(expense=expense).count() == 2
+
+    # The LOSER: same key, same payload, but the fast-path replay misses (winner "not yet
+    # visible"), so it does the whole write and only then hits unique(trip, key).
+    _lookup_missing_once(monkeypatch)
+    result = services.settle_booking(
+        expense=expense, actor=owner, amount=Decimal("50.00"), payer=b, idempotency_key="race"
+    )
+
+    expense.refresh_from_db()
+    # THE MONEY: still ONE instalment. A rolled-back-but-committed duplicate would read 150.00.
+    assert expense.total == Decimal("100.00")
+    assert Payment.objects.filter(expense=expense).count() == 2
+    assert result["expense"]["total"] == "100.00"
+    # And no second audit row claiming the money moved again.
+    assert AuditLogEntry.objects.filter(
+        target_type="expenses.expense", target_id=expense.id, action="edit"
+    ).count() == 1
+
+
+def test_create_settlement_race_rolls_back_the_duplicate_transfer_and_replays_the_winner(monkeypatch):
+    """The loser of a settlement race commits NO second Settlement, and replays the winner's row."""
+    owner, trip, _category, people = _trip_with_people(n_people=2)
+    a, b = people
+
+    winner, created = services.create_settlement(
+        trip=trip,
+        actor=owner,
+        from_payer=a,
+        to_payer=b,
+        amount=Decimal("20.00"),
+        date="2026-05-31",
+        idempotency_key="race",
+    )
+    assert created is True
+
+    _lookup_missing_once(monkeypatch)
+    replayed, created_again = services.create_settlement(
+        trip=trip,
+        actor=owner,
+        from_payer=a,
+        to_payer=b,
+        amount=Decimal("20.00"),
+        date="2026-05-31",
+        idempotency_key="race",
+    )
+
+    assert created_again is False
+    assert replayed.pk == winner.pk
+    assert Settlement.all_objects.filter(trip=trip).count() == 1

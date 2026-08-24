@@ -37,6 +37,7 @@ from tests.backend.factories import (
     ExpenseFactory,
     PersonalItemFactory,
     PersonFactory,
+    SettlementFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -243,3 +244,72 @@ def test_migration_0008_is_additive_for_existing_expenses():
     # And a new expense on the same trip carrying a dish does not disturb it.
     PersonalItemFactory(amount=Decimal("24.40"))
     assert list(Expense.objects.get(pk=legacy.pk).personal_items.all()) == []
+
+
+# --------------------------------------------------------------------------- #
+# Migration 0009 — IdempotencyKey grows a second target (review findings 21/41)
+#
+# The dedupe table was built when the composite expense POST was the only money write that had a
+# key. Two other money writes shipped without one, and one of them (the payer→payer transfer)
+# has no expense to point at — so the FK had to stop being mandatory. These gates hold the two
+# properties that make that safe: the row must name EXACTLY one target, and every row written
+# before 0009 must still be valid without a data migration.
+# --------------------------------------------------------------------------- #
+def test_idempotency_key_requires_exactly_one_target(user):
+    """A key with no target, or with both, is refused by the DB — not merely by the service.
+
+    Nullable columns invite both mistakes. A targetless row would be reserved against nothing and
+    would blow up on replay; a double-targeted one has no answer to «which object do I hand back?».
+    sqlite enforces CHECK constraints, so this runs unmarked on the default suite.
+    """
+    from apps.expenses.models import IdempotencyKey
+
+    expense = ExpenseFactory(total=Decimal("50.00"))
+    settlement = SettlementFactory(trip=expense.trip)
+
+    with pytest.raises(IntegrityError):
+        with transaction.atomic():
+            IdempotencyKey.objects.create(
+                trip=expense.trip, key="no-target", expense=None, payload_hash="x" * 64
+            )
+
+    with pytest.raises(IntegrityError):
+        with transaction.atomic():
+            IdempotencyKey.objects.create(
+                trip=expense.trip,
+                key="both-targets",
+                expense=expense,
+                settlement=settlement,
+                payload_hash="x" * 64,
+            )
+
+    # And each single target on its own is accepted.
+    a = IdempotencyKey.objects.create(
+        trip=expense.trip, key="expense-only", expense=expense, payload_hash="a" * 64
+    )
+    b = IdempotencyKey.objects.create(
+        trip=expense.trip, key="settlement-only", settlement=settlement, payload_hash="b" * 64
+    )
+    assert a.settlement_id is None
+    assert b.expense_id is None
+
+
+def test_migration_0009_is_additive_for_existing_idempotency_rows():
+    """A key written before 0009 (expense set, no settlement column) is still valid after it.
+
+    That is the whole reason the CHECK is «exactly one» rather than a new mandatory shape: every
+    stored row already satisfies the left arm of it, so the constraint validated against the live
+    table without a RunPython, and an in-flight retry still replays instead of 409-ing (the
+    expense payload hash function was deliberately left untouched).
+    """
+    from apps.expenses.models import IdempotencyKey
+
+    expense = ExpenseFactory(total=Decimal("186.40"))
+    legacy = IdempotencyKey.objects.create(
+        trip=expense.trip, key="written-before-0009", expense=expense, payload_hash="c" * 64
+    )
+
+    reloaded = IdempotencyKey.objects.get(pk=legacy.pk)
+    assert reloaded.expense_id == expense.pk
+    assert reloaded.settlement_id is None
+    assert "expense #" in str(reloaded)

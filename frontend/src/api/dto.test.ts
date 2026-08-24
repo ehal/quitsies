@@ -24,6 +24,8 @@ import {
   ReceiptRead,
   Reports,
   Settlement,
+  ShoppingList,
+  ShoppingListDetail,
   Trip,
 } from "./dto";
 import * as greek from "../test/fixtures/greek-trip";
@@ -537,5 +539,45 @@ describe("dto — the shopping composition survives the parse boundary under the
   it("is null for a bill entered by hand, and absent from a pre-Ф5 server", () => {
     expect(ExpenseDetail.parse({ ...greek.tavernaDetail, shopping: null }).shopping).toBeNull();
     expect(ExpenseDetail.parse(greek.tavernaDetail).shopping).toBeUndefined();
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// Ф5 × the wire — `expense_status` survives the parse boundary.
+//
+// The card and the Л2 banner both point at the expense a checkout minted, and the expense detail
+// endpoint is ACTIVE-only: delete that bill and the arrow leads to a 404. The server answers the
+// question (apps/shopping/services.py::_expense_status), but zod SILENTLY STRIPS unknown keys —
+// the same way `personal_items` vs `personal_line_items` killed the Ф2/Ф3 dish list with both
+// halves green. So the name itself is the thing under test.
+// --------------------------------------------------------------------------- //
+describe("dto — the shopping card's `expense_status` survives the parse boundary (Ф5)", () => {
+  const archived = {
+    ...greek.shoppingListCards[2],
+    expense: greek.EXPENSE_IDS.market,
+    expense_status: "disabled",
+  };
+
+  it("keeps the status of the expense the list became, under the SERVER's key", () => {
+    expect(ShoppingList.parse(archived).expense_status).toBe("disabled");
+    expect(
+      ShoppingList.parse({ ...archived, expense_status: "active" }).expense_status,
+    ).toBe("active");
+  });
+
+  it("carries it onto the Л2 screen shape too — the banner asks the same question", () => {
+    const detail = { ...greek.supermarketDetail, expense_status: "disabled" };
+    expect(ShoppingListDetail.parse(detail).expense_status).toBe("disabled");
+  });
+
+  it("is null for a list that never became an expense, and for a pre-Ф7 server", () => {
+    expect(ShoppingList.parse({ ...archived, expense_status: null }).expense_status).toBeNull();
+    // The key absent entirely (older build): a card that cannot prove the bill is gone stays a
+    // live link rather than taking the whole list screen down with a parse error.
+    expect(ShoppingList.parse(greek.shoppingListCards[0]).expense_status).toBeNull();
+  });
+
+  it("rejects a status the ledger does not have, instead of passing it through", () => {
+    expect(() => ShoppingList.parse({ ...archived, expense_status: "deleted" })).toThrow();
   });
 });

@@ -311,6 +311,12 @@ function ArchivedRow({ row, tripId }: { row: ShoppingListT; tripId: number }) {
   // at 00:30 in Athens is still yesterday in UTC, and unlike the freshness label this date never
   // goes stale — it stays wrong on the archived line for the rest of the trip.
   const when = row.archived_at ? formatDayCompact(localDayOf(row.archived_at)) : "";
+  // The bill this list became can be DELETED after the fact (the receipt was voided at the till,
+  // the charge turned out to be personal). The expense-detail screen is active-only, so a link
+  // that still points there lands on a 404 — the history feed solved this first: a disabled row
+  // is not navigable and says so (HistoryRow.tsx). The same rule, one screen over.
+  const expenseGone = row.expense_status === "disabled";
+  const opensExpense = row.expense !== null && !expenseGone;
   const body = (
     <>
       <span className="ico" aria-hidden="true">
@@ -322,16 +328,17 @@ function ArchivedRow({ row, tripId }: { row: ShoppingListT; tripId: number }) {
         </span>
         <span className="sb">
           {when ? `куплено ${when}` : "куплено"}
-          {row.expense ? " · расход создан" : ""}
+          {expenseGone ? " · расход удалён" : row.expense ? " · расход создан" : ""}
         </span>
       </span>
-      {row.expense ? <Icon name="arrow" size={16} /> : null}
+      {opensExpense ? <Icon name="arrow" size={16} /> : null}
     </>
   );
 
-  // An archived list without an expense (closed by hand) is not a link — there is nothing to open,
-  // and a link that goes nowhere is worse than a line that does not pretend to.
-  return row.expense ? (
+  // An archived list without an expense (closed by hand), or one whose expense has since been
+  // deleted, is not a link — there is nothing to open, and a link that goes nowhere is worse than
+  // a line that does not pretend to.
+  return opensExpense ? (
     <Link className="shop-archived" to={`/trips/${tripId}/expenses/${row.expense}`}>
       {body}
     </Link>

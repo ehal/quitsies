@@ -111,7 +111,9 @@ export function ShoppingListPage() {
   // `dataUpdatedAt`, not the payload: a quiet poll returns the SAME items object (the 304 path in
   // api/shopping.readList), and the queue's retry needs to know the network answered, not that
   // somebody else edited a row.
-  const ticks = useTickQueue(listId, serverItems, refresh, detail.dataUpdatedAt);
+  // `user?.id` — the queue is persisted per DEVICE, and a tab that dies between a tap and the
+  // sign-out leaves it for whoever signs in next (see queue.ts::QueuedTick.owner).
+  const ticks = useTickQueue(listId, serverItems, refresh, detail.dataUpdatedAt, user?.id);
 
   // ── presence heartbeat ────────────────────────────────────────────────────
   useEffect(() => {
@@ -327,7 +329,10 @@ export function ShoppingListPage() {
               kind="info"
               title="Список в архиве"
               action={
-                list.expense ? (
+                // The bill can be deleted after the fact, and the expense screen is active-only —
+                // offering «Открыть расход» then walks the person into a 404. Same rule as the
+                // history feed and the archived card on Л1.
+                list.expense && list.expense_status !== "disabled" ? (
                   <Button
                     as="button"
                     variant="secondary"
@@ -339,7 +344,9 @@ export function ShoppingListPage() {
                 ) : undefined
               }
             >
-              Он записывает состав уже созданного расхода, поэтому не меняется.
+              {list.expense_status === "disabled"
+                ? "Он записывает состав расхода, который был удалён — расход можно вернуть в истории поездки."
+                : "Он записывает состав уже созданного расхода, поэтому не меняется."}
             </Banner>
           ) : null}
 

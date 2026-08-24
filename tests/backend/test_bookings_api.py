@@ -945,3 +945,127 @@ class TestFeedRow:
         )
         rows = authenticated_client.get(f"/api/expenses/?trip={trip.id}").json()["results"]
         assert next(r for r in rows if r["title"] == "Рынок")["booking"] is None
+
+
+# =========================================================================== #
+# Idempotency on «Внести остаток» (review finding 21)
+#
+# THE DEFECT THIS CLASS EXISTS TO PIN: this route writes real money — a Payment row and a moved
+# ``expense.total`` — and it had NO dedupe at all. A double tap, or one retried request after a
+# timeout, booked the SAME €50 twice, and the ledger then reported a payment nobody made. The
+# only reason the suite did not already show it is that the tests all settle the FULL remainder,
+# where the second call happens to be caught by BOOKING_CLOSED; a PARTIAL settle — the normal
+# case for a group paying an excursion down in instalments — went through twice unopposed.
+# =========================================================================== #
+class TestSettleIdempotency:
+    def _settle(self, client, expense_id, people, *, amount="50.00", key=None, payer="tolya"):
+        return client.post(
+            f"/api/expenses/{expense_id}/booking/settle/",
+            {"amount": amount, "payer": people[payer].id},
+            format="json",
+            **({"HTTP_IDEMPOTENCY_KEY": key} if key else {}),
+        )
+
+    def test_a_repeated_partial_settle_under_one_key_books_the_money_once(
+        self, authenticated_client, trip, people, excursion
+    ):
+        """Two identical POSTs, one Idempotency-Key: one Payment, one moved total, same body back."""
+        created = book_catamaran(authenticated_client, trip, people, excursion).json()
+        expense_id = created["expense"]["id"]
+
+        first = self._settle(authenticated_client, expense_id, people, key="tap-1")
+        assert first.status_code == 200, first.json()
+        second = self._settle(authenticated_client, expense_id, people, key="tap-1")
+        # A replay is not a different outcome to the caller — the settle has always answered 200.
+        assert second.status_code == 200, second.json()
+
+        # THE MONEY: €50 deposit + ONE €50 instalment. Not €150.
+        assert first.json()["expense"]["total"] == "100.00"
+        assert second.json()["expense"]["total"] == "100.00"
+        assert Expense.objects.get(pk=expense_id).total == Decimal("100.00")
+        assert Payment.objects.filter(expense_id=expense_id).count() == 2
+        assert second.json()["booking"]["paid"] == "100.00"
+        assert second.json()["booking"]["remaining"] == "140.00"
+
+        # And the replay wrote no second audit row: the trail says the money moved once.
+        settle_edits = AuditLogEntry.objects.filter(
+            target_type="expenses.expense", target_id=expense_id, action="edit"
+        )
+        assert settle_edits.count() == 1
+
+    def test_without_a_key_the_duplicate_still_writes_twice(
+        self, authenticated_client, trip, people, excursion
+    ):
+        """The contract is OPT-IN, and this pins that reading rather than leaving it implied.
+
+        Dedupe is a header the client sends, exactly as it is on the composite create; a caller
+        that sends no key is asking for two instalments and gets two. Written down so that a
+        future change which starts deduping keyless requests has to argue with a test — silently
+        collapsing two deliberate €50 instalments into one is its own money bug.
+        """
+        created = book_catamaran(authenticated_client, trip, people, excursion).json()
+        expense_id = created["expense"]["id"]
+
+        assert self._settle(authenticated_client, expense_id, people).status_code == 200
+        assert self._settle(authenticated_client, expense_id, people).status_code == 200
+        assert Expense.objects.get(pk=expense_id).total == Decimal("150.00")
+        assert Payment.objects.filter(expense_id=expense_id).count() == 3
+
+    def test_the_same_key_over_a_different_amount_is_a_conflict(
+        self, authenticated_client, trip, people, excursion
+    ):
+        """Retry-after-correction must NOT replay the original — it is a different request.
+
+        The sheet keeps the key alive across a failed attempt, so «fix the amount and tap again»
+        is the normal path. Replaying the original would answer «готово» over the €50 the user
+        just corrected to €60.
+        """
+        created = book_catamaran(authenticated_client, trip, people, excursion).json()
+        expense_id = created["expense"]["id"]
+
+        assert self._settle(
+            authenticated_client, expense_id, people, amount="50.00", key="tap-2"
+        ).status_code == 200
+        clash = self._settle(
+            authenticated_client, expense_id, people, amount="60.00", key="tap-2"
+        )
+        assert clash.status_code == 409
+        assert clash.json()["code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+        # Nothing moved on the rejected retry.
+        assert Expense.objects.get(pk=expense_id).total == Decimal("100.00")
+        assert Payment.objects.filter(expense_id=expense_id).count() == 2
+
+    def test_the_same_key_over_a_different_payer_is_a_conflict(
+        self, authenticated_client, trip, people, excursion
+    ):
+        """The payer is the field most likely to be corrected on a retry, and getting it wrong
+        moves real money onto the wrong wallet — so it is in the hash like every other field."""
+        created = book_catamaran(authenticated_client, trip, people, excursion).json()
+        expense_id = created["expense"]["id"]
+
+        assert self._settle(
+            authenticated_client, expense_id, people, key="tap-3", payer="tolya"
+        ).status_code == 200
+        clash = self._settle(
+            authenticated_client, expense_id, people, key="tap-3", payer="timofey"
+        )
+        assert clash.status_code == 409
+        assert clash.json()["code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+
+    def test_the_key_does_not_leak_across_bookings_in_the_same_trip(
+        self, authenticated_client, trip, people, excursion
+    ):
+        """The key is scoped to the TRIP, not the route, so the expense id is part of the payload.
+
+        Without it, a client reusing one key for two different bookings would get the FIRST
+        booking's detail back and believe the second was settled.
+        """
+        first_id = book_catamaran(authenticated_client, trip, people, excursion).json()["expense"]["id"]
+        second_id = book_catamaran(authenticated_client, trip, people, excursion).json()["expense"]["id"]
+
+        assert self._settle(authenticated_client, first_id, people, key="shared").status_code == 200
+        clash = self._settle(authenticated_client, second_id, people, key="shared")
+        assert clash.status_code == 409
+        assert clash.json()["code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+        # The second booking is untouched — still the bare deposit.
+        assert Expense.objects.get(pk=second_id).total == Decimal("50.00")

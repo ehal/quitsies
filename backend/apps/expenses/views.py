@@ -11,7 +11,7 @@ handler cannot do).
 This module does NOT import the ``domain/`` engine (the ``single-engine-importer`` import-linter
 contract forbids it — only ``services.py`` may); it calls ``services.create_expense`` /
 ``edit_expense`` / ``disable_expense`` / ``restore_expense`` and the module-level
-``_serialize_expense_result`` (which lives in ``services.py`` and owns the engine call).
+``serialize_expense_result`` (which lives in ``services.py`` and owns the engine call).
 
 The IDOR spine is copied VERBATIM from the Phase-2 trips viewset:
 
@@ -80,7 +80,6 @@ from .services import (
     assert_category_kind_demotable,
     IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
     NOT_DISABLED,
-    _serialize_expense_result,
     attach_receipt,
     cancel_booking,
     compute_trip_balances,
@@ -97,6 +96,7 @@ from .services import (
     restore_expense,
     restore_settlement,
     return_deposit,
+    serialize_expense_result,
     settle_booking,
     setup_trip,
     unpin_message,
@@ -117,6 +117,25 @@ _CONFLICT_CODES = frozenset(
         BOOKING_CLOSED,
         DEPOSIT_ALREADY_RETURNED,
     }
+)
+
+
+#: The ``Idempotency-Key`` header, documented ONCE and reused by all three money-writing POSTs
+#: (composite create, ``booking/settle``, ``POST /api/settlements/``). The document is what the
+#: Telegram bot and the iOS client get built from, and the two newer routes were shipped without
+#: dedupe at all — so the header now has to be visible on every route that takes it, in the same
+#: words, or a generated client will keep sending duplicates on retry.
+_IDEMPOTENCY_KEY_PARAMETER = OpenApiParameter(
+    name="Idempotency-Key",
+    type=str,
+    location=OpenApiParameter.HEADER,
+    required=False,
+    description=(
+        "Optional per-trip dedupe key (G3). Resubmitting with the SAME key and the SAME payload "
+        "replays the original object and returns HTTP 200 with the identical body — nothing is "
+        "written twice. Reusing the key with a DIFFERENT payload returns HTTP 409 "
+        "(IDEMPOTENCY_KEY_PAYLOAD_MISMATCH)."
+    ),
 )
 
 
@@ -310,22 +329,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # ----------------------------------------------------------------------- #
     # Composite create (EXP-01 / PAY-01,02 / FOOD-01..04 / AUDIT-01).
     # ----------------------------------------------------------------------- #
-    @extend_schema(
-        parameters=[
-            OpenApiParameter(
-                name="Idempotency-Key",
-                type=str,
-                location=OpenApiParameter.HEADER,
-                required=False,
-                description=(
-                    "Optional per-trip dedupe key (G3). Resubmitting with the SAME key and the "
-                    "SAME payload replays the original expense and returns HTTP 200 (instead of "
-                    "201) with the identical body — no duplicate is created. Reusing the key with "
-                    "a DIFFERENT payload returns HTTP 409 (IDEMPOTENCY_KEY_PAYLOAD_MISMATCH)."
-                ),
-            )
-        ]
-    )
+    @extend_schema(parameters=[_IDEMPOTENCY_KEY_PARAMETER])
     def create(self, request, *args, **kwargs):
         """Validate the composite payload + call ``create_expense`` -> 201 fresh / 200 replay.
 
@@ -361,7 +365,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     def retrieve(self, request, *args, **kwargs):
         """Return the scoped expense's read fields + the full per-payer breakdown + balances.
 
-        ``_serialize_expense_result`` (in services.py — the sole engine importer) builds the
+        ``serialize_expense_result`` (in services.py — the sole engine importer) builds the
         ``{expense, breakdown, balances}`` shape; money is serialized as decimal strings (CC-38).
         ``get_object`` 404s a NON-MEMBER via the scoped queryset.
 
@@ -372,7 +376,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         of showing a member an access error over their own deleted bill.
         """
         expense = self.get_object()
-        return Response(_serialize_expense_result(expense))
+        return Response(serialize_expense_result(expense))
 
     # ----------------------------------------------------------------------- #
     # Edit (audited = version history) — full composite replace + a required reason.
@@ -484,13 +488,23 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # every one of these routes as taking AND returning ``ExpenseRead`` — a body no client should
     # ever send and a shape none of them returns. The document is what the Telegram bot and the iOS
     # client get built from, so each action names its own request and its own response here.
-    @extend_schema(request=BookingSettleSerializer, responses=OpenApiTypes.OBJECT)
+    @extend_schema(
+        request=BookingSettleSerializer,
+        responses=OpenApiTypes.OBJECT,
+        parameters=[_IDEMPOTENCY_KEY_PARAMETER],
+    )
     @action(detail=True, methods=["post"], url_path="booking/settle")
     def booking_settle(self, request, pk=None):
         """Record one more payment against the booking; returns the recomputed expense detail.
 
         ANY trip member may do this — the brief is explicit («внести остаток» доступен любому) —
         and the payer is asked rather than assumed, so the money lands on the right wallet.
+
+        This route writes real money, so it honours ``Idempotency-Key`` exactly as the composite
+        create does (finding 21): an identical resubmit replays the same expense detail with NO
+        second Payment, and the same key over a different body is a 409. The status code stays
+        200 either way — a settle has always answered 200, and a replay is not a different
+        outcome to the caller.
         """
         expense = self.get_object()
         s = BookingSettleSerializer(data=request.data, context={"trip": expense.trip})
@@ -499,6 +513,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             result = settle_booking(
                 expense=expense,
                 actor=request.user,
+                idempotency_key=request.headers.get("Idempotency-Key"),
                 amount=s.validated_data["amount"],
                 # `get_object_or_404`, not `.get()`: the serializer proved the id is one of the
                 # trip's ACTIVE people, but a removal between that check and this line would
@@ -748,26 +763,37 @@ class SettlementViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # NOTE (EXPENSES-API-3): no get_serializer_context override — create() builds the serializer
     # explicitly with context={"trip": trip}, so a create-branch here would be dead code.
 
+    @extend_schema(parameters=[_IDEMPOTENCY_KEY_PARAMETER])
     def create(self, request, *args, **kwargs):
-        """Validate the settlement payload + call ``create_settlement`` -> 201.
+        """Validate the settlement payload + call ``create_settlement`` -> 201 fresh / 200 replay.
 
         The serializer checks the same-trip payer references (CR-01) + ``from_payer != to_payer``;
         the service persists + audits atomically. Returns the created settlement's representation.
+
+        ``Idempotency-Key`` dedupes the transfer (finding 41): the same key with the same body
+        replays the ORIGINAL settlement as a 200 and records nothing new; the same key with a
+        different body is a 409 (``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH``, routed through
+        ``_conflict_or_reraise`` like every other conflict on this viewset).
         """
         trip = self._scoped_trip()
         s = SettlementSerializer(data=request.data, context={"trip": trip})
         s.is_valid(raise_exception=True)
-        settlement = create_settlement(
-            trip=trip,
-            actor=request.user,
-            from_payer=s.validated_data["from_payer"],
-            to_payer=s.validated_data["to_payer"],
-            amount=s.validated_data["amount"],
-            date=s.validated_data["date"],
+        try:
+            settlement, created = create_settlement(
+                trip=trip,
+                actor=request.user,
+                idempotency_key=request.headers.get("Idempotency-Key"),
+                from_payer=s.validated_data["from_payer"],
+                to_payer=s.validated_data["to_payer"],
+                amount=s.validated_data["amount"],
+                date=s.validated_data["date"],
+            )
+        except DomainValidationError as exc:
+            return _conflict_or_reraise(exc)
+        status_code = (
+            http_status.HTTP_201_CREATED if created else http_status.HTTP_200_OK
         )
-        return Response(
-            SettlementSerializer(settlement).data, status=http_status.HTTP_201_CREATED
-        )
+        return Response(SettlementSerializer(settlement).data, status=status_code)
 
     def destroy(self, request, *args, **kwargs):
         """Soft-delete via ``disable_settlement`` (reason + actor, append-only audit) -> 204.
@@ -847,7 +873,7 @@ class RemindersView(APIView):
     still waiting for their remainder, and pinned messages whose day has come.
 
     A SEPARATE endpoint rather than two more keys on ``/balances/`` — deliberately. That payload is
-    embedded verbatim in EVERY create/edit/settle response (``_serialize_expense_result``), so a
+    embedded verbatim in EVERY create/edit/settle response (``serialize_expense_result``), so a
     reminders list bolted onto it would be recomputed and shipped on every single write, and a
     banner that is stale for one render costs nothing while a heavier write path costs every user
     every time. It is also the honest separation: balances are the ledger's answer, reminders are

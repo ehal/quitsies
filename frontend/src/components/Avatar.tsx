@@ -24,7 +24,16 @@
 // The explicit `photoUrl` prop stays for the ONE case the map cannot serve: the signed-in ACCOUNT
 // (the profile screen, the shell's account chip), which is not a trip participant and has no
 // person id.
+//
+// WHEN THE PHOTO DOES NOT ARRIVE, THE AVATAR SAYS SO. The `<img>` carries an `onError` that drops
+// the failed url and falls back to the duet+initials underneath. That is not a nicety: `.has-photo`
+// (design-system.css) only clears the border, so a blocked or broken image used to leave a
+// TRANSPARENT square lying over the initials — and «initials with a slightly different border» is
+// indistinguishable from «this person has no photo». A production CSP shipped for six weeks
+// blocking every `blob:` preview and nothing on any screen looked wrong. A failure that renders as
+// the success state is a failure nobody reports, so the fallback has to be visible in the DOM.
 
+import { useState } from "react";
 import type { HTMLAttributes, ReactNode } from "react";
 import { duetClass } from "../lib/avatarDuet";
 import { useAvatarPhoto } from "./AvatarPhotos";
@@ -88,7 +97,14 @@ export function Avatar({
   // An explicit prop (including an explicit null) always beats the roster lookup; see the prop's
   // doc comment for why "not passed" and "passed as null" have to differ.
   const fromRoster = useAvatarPhoto(personId);
-  const photo = photoUrl !== undefined ? photoUrl : fromRoster;
+  const candidate = photoUrl !== undefined ? photoUrl : fromRoster;
+
+  // The url that failed to load, NOT a boolean. A boolean would latch: the profile screen hands
+  // this same component a new url after every upload (the server cache-busts with `?v=`), and a
+  // latched flag would keep suppressing the NEW photo because the OLD one 404-ed. Comparing urls
+  // gives each one its own attempt with no effect and no reset to remember to write.
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
+  const photo = candidate && candidate !== failedPhoto ? candidate : null;
 
   const classes = [
     "avatar",
@@ -97,7 +113,9 @@ export function Avatar({
     // `duet` is the marker (drops the neutral hairline), `duet-N` carries the colours. Kept even
     // when a photo is showing: the photo can 404 (a revoked link, a member removed from the trip
     // between render and fetch), and when it does the initials underneath are the right thing to
-    // fall back to rather than an empty disc.
+    // fall back to rather than an empty disc. `has-photo` comes OFF in that case — the `onError`
+    // below clears `photo` — so the disc gets its border back and the fallback is visible, not
+    // merely present under a transparent square.
     personId != null ? "duet" : null,
     personId != null ? duetClass(personId) : null,
     photo ? "has-photo" : null,
@@ -116,7 +134,14 @@ export function Avatar({
         // Decorative: the accessible name is already on the wrapper (the person's name), and a
         // second one here would make every avatar announce twice. `loading="lazy"` because a
         // history screen can hold dozens of these below the fold.
-        <img className="avatar-photo" src={photo} alt="" aria-hidden="true" loading="lazy" />
+        <img
+          className="avatar-photo"
+          src={photo}
+          alt=""
+          aria-hidden="true"
+          loading="lazy"
+          onError={() => setFailedPhoto(photo)}
+        />
       ) : null}
     </span>
   );

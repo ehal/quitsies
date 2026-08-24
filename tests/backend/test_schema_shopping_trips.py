@@ -1,0 +1,303 @@
+"""The OpenAPI document tells the truth about /api/shopping/ and the invitation endpoints.
+
+Round-3 of the 2026-08 review, finding 2. CLAUDE.md calls the generated schema «the contract three
+surfaces read» — the telegram bot and the iOS client are to be BUILT from it — and on this half of
+the surface it was fiction:
+
+  * every one of the eight shopping operations inherited ``ShoppingListWriteSerializer`` from the
+    viewset, so the document said a checkout takes and returns ``{name, is_alcohol}`` when it
+    actually takes a receipt and answers ``{expense, list, new_list}``; three operations that
+    answer 201 were documented as 200 only;
+  * the four invitation ``APIView``s could not be guessed at all («unable to guess serializer …
+    Ignoring view for now») — 19 of the generator's remaining errors — so MEMBER-02, the whole
+    join flow, was ABSENT from the document a client would be generated from.
+
+Two kinds of assertion here, and the second is the one that keeps working:
+
+  1. a GENERATION gate — zero warnings and zero errors attributable to ``apps/shopping`` or
+     ``apps/trips``. Scoped to those two apps on purpose: the neighbouring gate in
+     tests/backend/test_expenses_review_fixes.py covers ``apps/expenses`` the same way, and a
+     global assertion in either file would fail on the other's account and get muted, which is how
+     the error count reached 42 in the first place. Widen both once nothing else can regress.
+  2. a CONFORMANCE gate — for each documented operation, call the real endpoint and compare the
+     KEYS of the live JSON against the properties of the schema component it points at, plus the
+     status code against the documented ones. A schema can be error-free and still lie; this is
+     what catches a service dict growing a field (``expense_status`` did, days ago) while the
+     documented shape stays behind.
+
+All UNMARKED (sqlite-fast) per CLAUDE.md.
+"""
+
+import pytest
+from apps.shopping.services import add_items, create_list, set_item_checked
+from apps.trips.models import Person
+from apps.trips.services import create_invitation, create_trip
+
+from tests.backend.factories import UserFactory
+
+pytestmark = pytest.mark.django_db
+
+LISTS = "/api/shopping/lists/"
+ITEMS = "/api/shopping/items/"
+
+
+# --------------------------------------------------------------------------- #
+# Schema helpers — resolve a documented operation down to its property names.
+# --------------------------------------------------------------------------- #
+@pytest.fixture(scope="module")
+def schema():
+    from drf_spectacular.generators import SchemaGenerator
+
+    return SchemaGenerator().get_schema(request=None, public=True)
+
+
+def _deref(schema, node):
+    """Follow ``$ref`` / a single-branch ``allOf`` until a real object is in hand."""
+    hops = 0
+    while isinstance(node, dict) and ("$ref" in node or "allOf" in node):
+        hops += 1
+        assert hops < 10, f"cyclic $ref while resolving {node}"
+        if "$ref" in node:
+            name = node["$ref"].rsplit("/", 1)[-1]
+            node = schema["components"]["schemas"][name]
+        else:
+            (node,) = node["allOf"]
+    return node
+
+
+def _documented_properties(schema, path, method, status):
+    """The property NAMES the document promises for one operation's response body."""
+    body = schema["paths"][path][method]["responses"][str(status)]
+    node = _deref(schema, body["content"]["application/json"]["schema"])
+    if node.get("type") == "array":
+        node = _deref(schema, node["items"])
+    return set(node["properties"])
+
+
+def _documented_statuses(schema, path, method):
+    return set(schema["paths"][path][method]["responses"])
+
+
+def _assert_body_matches(schema, path, method, resp):
+    """The live body carries EXACTLY the documented keys, and its status is documented."""
+    assert str(resp.status_code) in _documented_statuses(schema, path, method), (
+        f"{method.upper()} {path} answered {resp.status_code}, "
+        f"documented: {sorted(_documented_statuses(schema, path, method))}"
+    )
+    documented = _documented_properties(schema, path, method, resp.status_code)
+    body = resp.json()
+    rows = body if isinstance(body, list) else [body]
+    assert rows, f"{method.upper()} {path} returned nothing to compare"
+    for row in rows:
+        assert set(row) == documented, (
+            f"{method.upper()} {path} {resp.status_code}: live keys {sorted(set(row))} != "
+            f"documented {sorted(documented)}"
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Builders (mirroring test_shopping_checkout.py's roster).
+# --------------------------------------------------------------------------- #
+def _trip_with_roster(owner):
+    trip = create_trip(name="Греция", created_by=owner)
+    zhenya = Person.objects.create(trip=trip, display_name="Женя", user=owner)
+    galya = Person.objects.create(trip=trip, display_name="Галя", settled_by=zhenya)
+    return trip, {"zhenya": zhenya, "galya": galya}
+
+
+def _stocked_list(trip, owner):
+    shopping_list = create_list(trip=trip, actor=owner, name="Супермаркет")
+    rows = add_items(
+        shopping_list=shopping_list,
+        actor=owner,
+        items=[{"title": t, "is_alcohol": False} for t in ("Хлеб", "Фета", "Кофе")],
+    )
+    set_item_checked(item=rows[0], actor=owner, is_checked=True)
+    return shopping_list, rows
+
+
+# --------------------------------------------------------------------------- #
+# 1. The generation gate.
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("app", ["shopping", "trips"])
+def test_the_app_generates_without_a_warning_or_an_error(app):
+    """Every line the generator collects is a lie in the published document."""
+    from drf_spectacular.drainage import GENERATOR_STATS
+    from drf_spectacular.generators import SchemaGenerator
+
+    GENERATOR_STATS.reset()
+    with GENERATOR_STATS.silence():
+        SchemaGenerator().get_schema(request=None, public=True)
+    marker_posix = "apps/" + app
+    marker_win = "apps" + chr(92) + app
+    ours = sorted(
+        line
+        for line in list(GENERATOR_STATS._warn_cache) + list(GENERATOR_STATS._error_cache)
+        if marker_posix in line or marker_win in line
+    )
+    GENERATOR_STATS.reset()
+    assert ours == [], "\n".join(ours)
+
+
+# --------------------------------------------------------------------------- #
+# 2. Conformance — shopping.
+# --------------------------------------------------------------------------- #
+def test_create_and_browse_lists_match_the_documented_card(schema, authenticated_client, user):
+    trip, _people = _trip_with_roster(user)
+
+    created = authenticated_client.post(
+        LISTS, {"trip": trip.id, "name": "Супермаркет", "is_alcohol": False}, format="json"
+    )
+    assert created.status_code == 201, created.content
+    _assert_body_matches(schema, LISTS, "post", created)
+
+    browsed = authenticated_client.get(LISTS, {"trip": trip.id})
+    _assert_body_matches(schema, LISTS, "get", browsed)
+
+
+def test_the_card_documents_expense_status(schema):
+    """Ф5/Ф6 added ``expense_status`` to the card days before this gate existed; a shape declared
+    once and never revisited is exactly how the document drifts back into fiction."""
+    card = schema["components"]["schemas"]["ShoppingListCard"]["properties"]
+    assert "expense_status" in card
+    assert "expense_status" in schema["components"]["schemas"]["ShoppingListDetail"]["properties"]
+
+
+def test_list_detail_and_patch_match_the_documented_detail(schema, authenticated_client, user):
+    trip, _people = _trip_with_roster(user)
+    shopping_list, _rows = _stocked_list(trip, user)
+    detail_path = "/api/shopping/lists/{id}/"
+
+    got = authenticated_client.get(f"{LISTS}{shopping_list.id}/")
+    _assert_body_matches(schema, detail_path, "get", got)
+    # ... and the rows inside it are the documented row shape, not a second dialect.
+    item_props = set(schema["components"]["schemas"]["ShoppingListItem"]["properties"])
+    assert set(got.json()["items"][0]) == item_props
+
+    patched = authenticated_client.patch(
+        f"{LISTS}{shopping_list.id}/", {"name": "Рынок"}, format="json"
+    )
+    _assert_body_matches(schema, detail_path, "patch", patched)
+
+
+def test_add_items_and_presence_match_their_documented_shapes(
+    schema, authenticated_client, user
+):
+    trip, _people = _trip_with_roster(user)
+    shopping_list = create_list(trip=trip, actor=user, name="Супермаркет")
+
+    added = authenticated_client.post(
+        f"{LISTS}{shopping_list.id}/items/",
+        {"items": [{"title": "Оливки"}, {"title": "Вода"}]},
+        format="json",
+    )
+    assert added.status_code == 201, added.content
+    _assert_body_matches(schema, "/api/shopping/lists/{id}/items/", "post", added)
+
+    beat = authenticated_client.post(f"{LISTS}{shopping_list.id}/presence/", {}, format="json")
+    _assert_body_matches(schema, "/api/shopping/lists/{id}/presence/", "post", beat)
+
+
+def test_patching_a_row_matches_the_documented_row(schema, authenticated_client, user):
+    trip, _people = _trip_with_roster(user)
+    _shopping_list, rows = _stocked_list(trip, user)
+
+    resp = authenticated_client.patch(
+        f"{ITEMS}{rows[1].id}/", {"is_checked": True}, format="json"
+    )
+    _assert_body_matches(schema, "/api/shopping/items/{id}/", "patch", resp)
+
+
+def test_checkout_matches_the_documented_result(schema, authenticated_client, user):
+    """The operation the old document lied about hardest: ``ShoppingListWrite`` in both directions
+    for a call that takes a receipt and answers with three objects."""
+    trip, people = _trip_with_roster(user)
+    shopping_list, rows = _stocked_list(trip, user)
+    path = "/api/shopping/lists/{id}/checkout/"
+
+    resp = authenticated_client.post(
+        f"{LISTS}{shopping_list.id}/checkout/",
+        {"total": "64.30", "payer": people["zhenya"].id, "item_ids": [rows[0].id]},
+        format="json",
+    )
+    assert resp.status_code == 201, resp.content
+    _assert_body_matches(schema, path, "post", resp)
+
+    body = resp.json()
+    detail_props = set(schema["components"]["schemas"]["ShoppingListDetail"]["properties"])
+    assert set(body["list"]) == detail_props
+    assert set(body["new_list"]) == detail_props, "the carry-over list is the same shape"
+    # The nested expense body is documented as a free object (the expenses surface owns its shape);
+    # this pins that it IS an object, so the declaration is not quietly wrong.
+    assert isinstance(body["expense"], dict)
+
+
+def test_soft_deletes_answer_the_documented_204(schema, authenticated_client, user):
+    trip, _people = _trip_with_roster(user)
+    shopping_list, rows = _stocked_list(trip, user)
+
+    dropped_row = authenticated_client.delete(
+        f"{ITEMS}{rows[2].id}/", {"reason": "не понадобилось"}, format="json"
+    )
+    assert str(dropped_row.status_code) in _documented_statuses(
+        schema, "/api/shopping/items/{id}/", "delete"
+    )
+    dropped_list = authenticated_client.delete(
+        f"{LISTS}{shopping_list.id}/", {"reason": "дубль"}, format="json"
+    )
+    assert str(dropped_list.status_code) in _documented_statuses(
+        schema, "/api/shopping/lists/{id}/", "delete"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# 3. Conformance — the invitation flow (MEMBER-02), absent from the document entirely.
+# --------------------------------------------------------------------------- #
+def test_minting_and_listing_invites_match_the_documented_shapes(
+    schema, authenticated_client, user
+):
+    trip, people = _trip_with_roster(user)
+    path = "/api/trips/{trip_id}/invitations/"
+    url = f"/api/trips/{trip.id}/invitations/"
+
+    minted = authenticated_client.post(url, {"person": people["galya"].id}, format="json")
+    assert minted.status_code == 201, minted.content
+    _assert_body_matches(schema, path, "post", minted)
+    # The two fields that exist ONLY in this response, and nowhere else on the surface.
+    assert minted.json()["token"]
+    assert minted.json()["invite_path"] == f"/invite/{minted.json()['token']}"
+
+    listed = authenticated_client.get(url)
+    _assert_body_matches(schema, path, "get", listed)
+    # The listing deliberately does NOT carry the token — the document must not promise one.
+    assert "token" not in _documented_properties(schema, path, "get", 200)
+
+
+def test_revoking_an_invite_answers_the_documented_204(schema, authenticated_client, user):
+    trip, _people = _trip_with_roster(user)
+    invitation, _raw = create_invitation(trip=trip, created_by=user, person=None)
+
+    resp = authenticated_client.delete(
+        f"/api/trips/{trip.id}/invitations/{invitation.id}/",
+        {"reason": "передумали"},
+        format="json",
+    )
+    assert str(resp.status_code) in _documented_statuses(
+        schema, "/api/trips/{trip_id}/invitations/{id}/", "delete"
+    )
+
+
+def test_preview_and_accept_match_the_documented_shapes(schema, api_client, user):
+    trip, people = _trip_with_roster(user)
+    _invitation, raw = create_invitation(trip=trip, created_by=user, person=people["galya"])
+
+    # Preview is the one PUBLIC endpoint — unauthenticated on purpose.
+    previewed = api_client.post("/api/invitations/preview/", {"token": raw}, format="json")
+    assert previewed.status_code == 200, previewed.content
+    _assert_body_matches(schema, "/api/invitations/preview/", "post", previewed)
+
+    joiner = UserFactory(email="joiner@example.com")
+    api_client.force_authenticate(user=joiner)
+    accepted = api_client.post("/api/invitations/accept/", {"token": raw}, format="json")
+    assert accepted.status_code == 200, accepted.content
+    _assert_body_matches(schema, "/api/invitations/accept/", "post", accepted)

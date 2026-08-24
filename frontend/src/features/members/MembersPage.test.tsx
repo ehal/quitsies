@@ -104,6 +104,51 @@ describe("MembersPage", () => {
     expect(await screen.findByText(/уже занял другой аккаунт/)).toBeInTheDocument();
   });
 
+  it("never prints the server's own English sentence for an unmapped rejection", async () => {
+    // `ui.detail` is the ENGINE's text: English, and for the money codes with the amounts in raw
+    // minor units. It used to reach the banner verbatim here. A code with no entry in
+    // DOMAIN_MESSAGES yet must degrade to a true Russian sentence, not to an untranslated one —
+    // an unmapped code is a line to add to that map, not a licence to leak the raw text.
+    server.use(
+      http.post("*/api/trips/:id/invitations/", () =>
+        HttpResponse.json(
+          { code: "SOME_FUTURE_CODE", detail: "invitations are closed for this trip" },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderMembers();
+
+    const [invite] = await screen.findAllByRole("button", { name: "Пригласить" });
+    await user.click(invite);
+
+    expect(
+      await screen.findByText("Действие не выполнено — обновите страницу и попробуйте ещё раз."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/invitations are closed/)).toBeNull();
+  });
+
+  it("uses the shared Russian text for a code the map DOES know", async () => {
+    // Why the fallback is not the whole answer: a mapped code must speak its own sentence, and
+    // that sentence lives once in lib/errors.ts rather than once per screen.
+    server.use(
+      http.post("*/api/trips/:id/invitations/", () =>
+        HttpResponse.json(
+          { code: "AUDIT_ACTOR_REASON_REQUIRED", detail: "actor and reason are required" },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderMembers();
+
+    const [invite] = await screen.findAllByRole("button", { name: "Пригласить" });
+    await user.click(invite);
+
+    expect(await screen.findByText(/Не удалось записать причину/)).toBeInTheDocument();
+  });
+
   it("mints an invite and shows the FULL share link, once", async () => {
     const user = userEvent.setup();
     renderMembers();

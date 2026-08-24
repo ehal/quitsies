@@ -5,7 +5,7 @@
 // all. They are deliberately about the SOURCE, not the pixels: which branch renders, whether the
 // duet stays underneath it, and where the URL is allowed to come from.
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { Avatar } from "./Avatar";
@@ -64,6 +64,51 @@ describe("Avatar — source priority", () => {
       const { container } = render(<Avatar size={size} name="Женя" personId={11} />);
       expect(container.querySelector(".avatar")).toHaveClass(size);
     }
+  });
+});
+
+describe("Avatar — when the photo does not load", () => {
+  // THE CLASS OF BUG THIS CLOSES. A production CSP blocked every `blob:` preview for six weeks and
+  // no screen looked broken: `.has-photo` only clears the border, so the failed <img> sat as a
+  // TRANSPARENT square over the initials and the whole thing read as «this person has no photo».
+  // A failure that renders as the success state is a failure nobody reports.
+
+  it("falls back to the initials and the duet when the image errors", () => {
+    const { container } = render(<Avatar name="Женя" personId={11} photoUrl={PHOTO} />);
+    fireEvent.error(photoOf(container)!);
+
+    expect(photoOf(container)).toBeNull();
+    const disc = container.querySelector(".avatar")!;
+    // `has-photo` must come OFF too, or the disc keeps the transparent border that made the
+    // failure invisible in the first place.
+    expect(disc).not.toHaveClass("has-photo");
+    expect(disc).toHaveTextContent("Же");
+    expect(disc).toHaveClass("duet", duetClass(11));
+  });
+
+  it("falls back for a roster photo as well as an explicit one", () => {
+    const { container } = render(
+      <AvatarPhotoProvider photos={{ "11": PHOTO }}>
+        <Avatar name="Женя" personId={11} />
+      </AvatarPhotoProvider>,
+    );
+    fireEvent.error(photoOf(container)!);
+    expect(photoOf(container)).toBeNull();
+    expect(container.querySelector(".avatar")).not.toHaveClass("has-photo");
+  });
+
+  it("gives a NEW url its own attempt after the previous one failed", () => {
+    // The failure is remembered by URL, not as a latched boolean: the profile screen hands this
+    // same component a fresh `?v=` url after every upload, and a latch would suppress the new
+    // photo because the old one 404-ed.
+    const { container, rerender } = render(
+      <Avatar name="Женя" personId={11} photoUrl={PHOTO} />,
+    );
+    fireEvent.error(photoOf(container)!);
+    expect(photoOf(container)).toBeNull();
+
+    rerender(<Avatar name="Женя" personId={11} photoUrl="/api/users/42/photo/?v=new" />);
+    expect(photoOf(container)).toHaveAttribute("src", "/api/users/42/photo/?v=new");
   });
 });
 

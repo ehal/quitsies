@@ -8,8 +8,10 @@
 //   - Invalid credentials: a LOGIN 400 renders the inline Banner «Неверный email или пароль»
 //     (isLoginCredentialsError) and DOES NOT trigger the refresh/redirect (Pitfall 2). A register
 //     400 maps to field errors (toUiError → kind:"fields").
-//   - On success: queryClient.clear() (drop any stale anonymous cache) → navigate to a validated
-//     same-origin relative ?next= (open-redirect guard) else /trips.
+//   - On success: forget the PREVIOUS user — their localStorage (unsent shopping ticks, expense
+//     draft) and their TanStack cache — then navigate to a validated same-origin relative ?next=
+//     (open-redirect guard) else /trips. See onAuthSuccess for why the sign-out handler is not
+//     enough on its own.
 //   - Accessibility: error Banner is role="alert"; on a shape error we focus the offending field
 //     (RHF default) — NEVER scrollIntoView.
 
@@ -24,6 +26,7 @@ import { queryKeys } from "../../api/queryKeys";
 
 import { login, register as registerAccount } from "../../api/auth";
 import { isLoginCredentialsError, toUiError } from "../../lib/errors";
+import { clearPerUserLocalState } from "../../lib/useLogout";
 import { Banner, BrandLockup, Button, Field, Input, Segmented } from "../../components";
 import { loginSchema, registerSchema } from "./authSchemas";
 import type { LoginValues, RegisterValues } from "./authSchemas";
@@ -108,8 +111,21 @@ export function AuthPage() {
    * So: REMOVE the previous session's data, and RESET `['me']` in place — same wipe, live observer
    * kept, and the reset refetches the probe so the new identity is loaded before the redirect
    * rather than after ProtectedRoute mounts and asks again.
+   *
+   * AND THE SAME WIPE FOR localStorage, WHICH THE CACHE WIPE NEVER TOUCHED. `clearPerUserLocalState`
+   * runs at sign-OUT too, and that half alone is not enough: a session can end without ever
+   * reaching the sign-out handler — the refresh cookie simply expires, or the tab is killed
+   * mid-flush. What survives is not passive data. A pending shopping tick is re-applied to the list
+   * the next session opens (a row shown ticked, no «нет сети» banner to explain it) and the next
+   * `online` event SENDS it under THIS session's cookies, so the server records the tap against
+   * whoever just signed in — the app reporting a purchase by someone who never made it. The expense
+   * draft is the milder twin: the previous user's half-typed bill, pre-filled into this user's form.
+   *
+   * Sign-in is the one moment where the device is provably changing hands, so it is the right place
+   * for the second half of the guard. Both ends now clear, and only the window between them is open.
    */
   function onAuthSuccess() {
+    clearPerUserLocalState();
     queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
     void queryClient.resetQueries({ queryKey: queryKeys.me() });
     const next = safeNext(searchParams.get("next"));

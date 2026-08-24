@@ -79,14 +79,46 @@ server enforces `ALCOHOL_EXCEEDS_TOTAL` independently.
 - **No UI to rename or delete a list or a row.** The endpoints exist and are tested; Л1/Л2 have no
   affordance for them in the brief, so there are no client wrappers either (`api/shopping.ts` says
   so at the top). A list created by a mis-tapped preset can only be checked out, not removed.
-- **The offline queue flushes on `online` only** — not on a timer. A phone that comes back without
-  firing the event sends on the next tap or the next visit.
 - **Presence needs a claimed participant.** A member who has not pressed «Это я» has no Person, so
   they are invisible in the presence line and their avatar is absent from rows they added. That is
   the same nullable-Person rule the rest of the app follows, not a special case here.
 - **React Query pauses polling for a HIDDEN tab.** Correct for battery, and it means a background
   second tab shows stale rows until it is looked at again (the interval restarts on visibility).
   Worth knowing before anyone re-tests «две вкладки» and thinks the sync is broken.
+
+## Corrected after the cross-phase review (2026-08-24)
+
+This section used to carry a fifth «known gap» reading **«The offline queue flushes on `online`
+only — a phone that comes back without firing the event sends on the next tap or the next
+visit.»** Both halves were wrong, and the review disproved them by running the code (findings 27,
+28, 29): a tap read back out of `localStorage` on mount was never sent at all, no tap or visit
+re-sent anything, and a tap lost to a 5xx was not retried by any path — `online` was the single
+trigger, and it only fires on an offline→online TRANSITION, which none of the three real
+stranding scenarios produce (dead 4G, a 502 through a deploy, or a tab reopened already online).
+So the «compensation» the paragraph offered did not exist, and the gap it called deliberate was a
+defect.
+
+What `frontend/src/features/shopping/useTickQueue.ts` does now — it is flushed from three places,
+not one:
+
+- **on every list read that comes back** (`serverSyncedAt`, React Query's `dataUpdatedAt`) — a
+  poll that answered is proof the network is alive right now, which is the one thing
+  `navigator.onLine` cannot tell us. This is also what runs on the first read after mount, so a
+  queue that survived on disk goes out without any user action;
+- **still on `online`**, as a bonus for the case where the transition does happen;
+- and on the tap itself, as before.
+
+Two guards keep that from becoming a request loop or a resurrection machine: an attempt is
+remembered by row+moment (`delivered`/`inFlight`), so the entry that lingers after a successful
+send — the deliberate restamp described in the file header — is not sent again on each of the
+next polls; and `dropSettled` decides what to SEND exactly as it decides what to render, so a tap
+the group has already overruled is never re-sent over somebody else's later change. A 4xx is
+still dropped and surfaced rather than retried.
+
+Covered by `frontend/src/features/shopping/ShoppingListPage.test.tsx` — «sends a tick restored
+from localStorage on mount, with no `online` event at all», «retries a tick lost to a 502 on the
+next successful poll, with no `online` event», «does not re-send a tick the group has already
+overruled», and «says «Нет сети» again when the restored tick still cannot be sent».
 
 ## Verified in a browser (2026-08-22, sqlite-fast + vite)
 

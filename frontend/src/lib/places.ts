@@ -51,8 +51,22 @@ export function mapsHref(address: string): string | null {
 export function listingHref(url: string): string | null {
   const raw = (url ?? "").trim();
   if (!raw) return null;
-  // Compare with whitespace removed: `java\nscript:` and `java script:` are the same attack.
-  const probe = raw.toLowerCase().replace(/\s/g, "");
+  // Compare with the separators removed: `java\nscript:` and `java script:` are the same attack.
+  //
+  // THE STRIPPED SET IS THE SERVER'S, CHARACTER FOR CHARACTER — every code point at or below
+  // U+0020, i.e. the whole C0 control block plus the space (`ord(ch) > 0x20` in
+  // ExpenseWriteSerializer.validate_listing_url). It used to be JS `\s`, and the two probes had
+  // quietly diverged: `\s` misses `\x01`-`\x08` and `\x0e`-`\x1b`, which is exactly the set the
+  // server's own probe was widened to cover when the same hole was found on its side. Neither
+  // half was exploitable here — a value that fails this probe still has no `https?://` prefix, so
+  // it is handed back as `https://<it>` and cannot execute — but two probes answering the same
+  // question differently is the shape of the NEXT bug, not this one.
+  //
+  // What is deliberately NOT stripped any more: the Unicode spaces JS `\s` adds (U+00A0, U+2000…).
+  // The server does not strip them mid-string either, and an HTML parser does not remove them from
+  // an `href`, so «java» + U+00A0 + «script:» is not a scheme to anybody — both ends
+  // now accept it, and the `https://` prefix keeps it inert.
+  const probe = raw.toLowerCase().replace(/[\u0000-\u0020]/g, "");
   if (UNSAFE_SCHEMES.some((scheme) => probe.startsWith(scheme))) return null;
   return hasSafeScheme(raw) ? raw : `https://${raw}`;
 }

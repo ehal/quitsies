@@ -80,10 +80,16 @@
   font-size: 13.5px;
   color: inherit;
 }
+/* The currency symbol and the cents inherit the pill's ink at FULL strength (finding 32). They
+   used to carry `opacity: 0.78`, which is not a smaller voice but a lower contrast: on the amber
+   plate it took «−€118.00» down to 2.98:1 and on the mint one to 3.79:1, both under the 4.5 floor
+   for 13.5px text — so the screen that exists to state a net position printed its cents at a third
+   of the required contrast. The same dimming was removed symmetrically from read-screens.css.
+   Read-back guard: ReportsPage.contrast.test.ts parses THIS rule's alpha and re-measures both
+   pairs in both themes, so re-introducing the opacity fails rather than quietly dims. */
 :global(.rep-pill) :global(.money) :global(.cur),
 :global(.rep-pill) :global(.money) :global(.minor) {
   color: inherit;
-  opacity: 0.78;
 }
 
 :global(.rep-track) {

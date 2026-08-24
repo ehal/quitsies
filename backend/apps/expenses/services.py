@@ -78,7 +78,7 @@ from .serializers import ReceiptReadSerializer
 # status, uploaded_by, created_at}) — including the load-bearing ``url = reverse("receipt-detail")``
 # (auth-gated, never a raw storage path). It is imported at MODULE scope (not function-local)
 # because ``serializers.py`` provably does NOT import ``services.py`` (its imports are django/drf/
-# apps.trips.models/domain.errors/.models only) — so no import cycle exists. ``_serialize_expense_result``
+# apps.trips.models/domain.errors/.models only) — so no import cycle exists. ``serialize_expense_result``
 # emits ``ReceiptReadSerializer(active_receipt).data`` for the ACTIVE receipt so the frontend
 # ``ReceiptRead`` zod schema + ``ReceiptPanel`` consume it verbatim (zero adapter).
 
@@ -428,7 +428,7 @@ def _serialize_booking(expense, booking, exponent: int, members: int, today) -> 
     }
 
 
-def _serialize_expense_result(expense) -> dict:
+def serialize_expense_result(expense) -> dict:
     """Build the standard service return: ``{expense, breakdown, balances}``.
 
     Used by BOTH the fresh-create path and the idempotency replay (Task 3). The replay returns the
@@ -575,6 +575,15 @@ def _serialize_expense_result(expense) -> dict:
         "shopping": _serialize_shopping_composition(expense),
         "balances": compute_trip_balances(expense.trip),
     }
+
+
+#: Historical private name, kept as an alias. This function is the ONE expense-detail shape in the
+#: project, and it was always meant to be read by more than this module — ``apps.shopping.services``
+#: has imported it since Ф5 (through an apologetic ``as``-alias, because a cross-app import of a
+#: leading-underscore name reads like a mistake). The public name is now the real one; the old name
+#: stays bound so no out-of-zone importer (shopping, and several test modules) has to change in the
+#: same breath. Prefer ``serialize_expense_result`` in new code.
+_serialize_expense_result = serialize_expense_result
 
 
 def forget_cached_children(expense):
@@ -1142,7 +1151,7 @@ def _create_expense_atomic(
     # 5. Reserve the idempotency key + payload hash (raises _IdempotencyRace on a concurrent dup).
     _idempotency_reserve(trip, idempotency_key, expense, payload_hash)
 
-    return _serialize_expense_result(expense)
+    return serialize_expense_result(expense)
 
 
 # --------------------------------------------------------------------------- #
@@ -1307,7 +1316,7 @@ def edit_expense(
         reason=reason,
     )
 
-    return _serialize_expense_result(expense)
+    return serialize_expense_result(expense)
 
 
 def _may_hide_from_feed(expense, actor) -> bool:
@@ -1521,14 +1530,99 @@ def _reopen_refunded_booking(expense):
 # ``trip.settlements.all()`` (the default ``objects`` manager = ACTIVE only), so a disabled
 # settlement automatically contributes 0 — disable_settlement needs no extra balance work.
 # --------------------------------------------------------------------------- #
-@transaction.atomic
-def create_settlement(*, trip, actor, from_payer, to_payer, amount, date):
+def create_settlement(
+    *, trip, actor, from_payer, to_payer, amount, date, idempotency_key=None
+):
     """Persist a Settlement ("from_payer paid to_payer amount") + a create audit, atomically.
 
     ``from_payer``/``to_payer`` arrive validated same-trip (and distinct) by
-    ``SettlementSerializer`` — the CR-01 cross-trip guard (T-03-18). Returns the settlement.
-    The recorded transfer reduces the from_payer<->to_payer balance edge on the next
-    recompute-on-read (the A2 fold in ``compute_trip_balances``).
+    ``SettlementSerializer`` — the CR-01 cross-trip guard (T-03-18). The recorded transfer reduces
+    the from_payer<->to_payer balance edge on the next recompute-on-read (the A2 fold in
+    ``compute_trip_balances``).
+
+    IDEMPOTENCY (review finding 41). A settlement is the most literal money row in the app —
+    «Игорь отдал Ане €120» — and it had NO dedupe: two identical POSTs (double tap, retry after a
+    timeout) recorded the transfer twice and quietly halved a real debt. It now takes the same
+    optional ``Idempotency-Key`` the composite expense create takes, and answers the same three
+    ways. Unlike every other deduped path, its replayable target is NOT an expense, which is why
+    :class:`IdempotencyKey` grew a second, nullable ``settlement`` FK.
+
+    Returns:
+        tuple[Settlement, bool]: ``(settlement, created)`` — ``created`` is ``True`` for a fresh
+        transfer (the view answers 201) and ``False`` for an idempotent replay (200, same row).
+
+    Raises:
+        DomainValidationError: ``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH`` (-> 409) when the key was
+            already used for a different transfer, or maps to a since-deleted one.
+    """
+    payload_hash = _settlement_payload_hash(
+        from_payer=from_payer, to_payer=to_payer, amount=amount, date=date
+    )
+    replay = _settlement_replay(trip, idempotency_key, payload_hash)
+    if replay is not None:
+        return replay, False
+
+    try:
+        return (
+            _create_settlement_atomic(
+                trip=trip,
+                actor=actor,
+                from_payer=from_payer,
+                to_payer=to_payer,
+                amount=amount,
+                date=date,
+                idempotency_key=idempotency_key,
+                payload_hash=payload_hash,
+            ),
+            True,
+        )
+    except _IdempotencyRace:
+        # A concurrent identical POST won the (trip, key) race; this transaction (settlement +
+        # audit) rolled back whole, so the transfer was recorded exactly once. Replay the winner —
+        # with the same IN-02 visibility guard ``create_expense`` carries.
+        replay = _settlement_replay(trip, idempotency_key, payload_hash)
+        if replay is None:
+            raise DomainValidationError(
+                IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+                "concurrent submit for this Idempotency-Key could not be replayed; please retry.",
+            )
+        return replay, False
+
+
+def _settlement_replay(trip, idempotency_key, payload_hash):
+    """Replay the prior Settlement for ``(trip, idempotency_key)``, or ``None`` if there is none.
+
+    The settlement-shaped twin of ``_idempotency_replay`` — same contract, same three answers, and
+    the same refusal to echo a tombstone: a key whose settlement has since been SOFT-DELETED gets
+    a 409 rather than a 200 claiming the transfer stands. (``select_related`` bypasses the
+    ACTIVE-only manager, so the disabled row IS loaded and IS caught here.)
+    """
+    existing = _idempotency_matched_row(trip, idempotency_key, payload_hash)
+    if existing is None:
+        return None
+    if existing.settlement is None:
+        # Unreachable while every path hashes its own ``kind``; a 409 beats an AttributeError 500.
+        raise DomainValidationError(
+            IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+            "this Idempotency-Key was already used for a different kind of request.",
+        )
+    if existing.settlement.status == existing.settlement.Status.DISABLED:
+        raise DomainValidationError(
+            IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+            "this Idempotency-Key maps to a settlement that has since been deleted; "
+            "use a new key to re-create it.",
+        )
+    return existing.settlement
+
+
+@transaction.atomic
+def _create_settlement_atomic(
+    *, trip, actor, from_payer, to_payer, amount, date, idempotency_key, payload_hash
+):
+    """The atomic body of :func:`create_settlement`: persist + audit + reserve the key.
+
+    The reservation is last and INSIDE the transaction, so a racing duplicate rolls the settlement
+    and its audit row back together (Pitfall 7 — no orphan second transfer ever commits).
     """
     settlement = Settlement.objects.create(
         trip=trip,
@@ -1547,6 +1641,9 @@ def create_settlement(*, trip, actor, from_payer, to_payer, amount, date):
         before=None,
         after=serialize_snapshot(settlement),
         reason="",
+    )
+    _idempotency_reserve(
+        trip, idempotency_key, None, payload_hash, settlement=settlement
     )
     return settlement
 
@@ -2064,6 +2161,44 @@ def _idempotency_payload_hash(
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
+def _settle_booking_payload_hash(*, expense, amount, payer, paid_on):
+    """Stable sha256 of the logical ``booking/settle`` request (the same contract as G1 above).
+
+    ``kind`` is hashed in FIRST, and every other deduped write path does the same, so a key sent
+    to two different endpoints can never hash-collide into a replay of the wrong shape — the
+    payload hashes differ, and the second endpoint answers 409 «rotate the key» rather than
+    handing back an object the caller never asked for.
+
+    The expense id is part of the payload because the key is scoped to the TRIP, not to the route:
+    the same key aimed at a different booking is a different request, and must not replay the
+    first one. Amounts are stringified so ``Decimal("50")`` and ``Decimal("50.00")`` hash alike.
+    """
+    canonical = {
+        "kind": "booking.settle",
+        "expense": expense.pk,
+        "amount": str(amount),
+        "payer": payer.pk,
+        "paid_on": str(paid_on) if paid_on else None,
+    }
+    blob = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _settlement_payload_hash(*, from_payer, to_payer, amount, date):
+    """Stable sha256 of the logical ``POST /api/settlements/`` request (see the note on ``kind``
+    in :func:`_settle_booking_payload_hash`).
+    """
+    canonical = {
+        "kind": "settlement.create",
+        "from_payer": from_payer.pk,
+        "to_payer": to_payer.pk,
+        "amount": str(amount),
+        "date": str(date),
+    }
+    blob = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
 def _idempotency_lookup(trip, idempotency_key):
     """Return the stored ``IdempotencyKey`` row for ``(trip, key)`` (scoped to THIS trip — T-03-08),
     or ``None`` when there is no key or no prior submit.
@@ -2072,9 +2207,28 @@ def _idempotency_lookup(trip, idempotency_key):
         return None
     return (
         IdempotencyKey.objects.filter(trip=trip, key=idempotency_key)
-        .select_related("expense")
+        .select_related("expense", "settlement")
         .first()
     )
+
+
+def _idempotency_matched_row(trip, idempotency_key, payload_hash):
+    """Return the prior ``(trip, key)`` row IF this resubmit is the same logical request.
+
+    The one rule every deduped write path shares, in one place: no key or no prior row -> ``None``
+    (do the work); a prior row whose stored hash DIFFERS -> ``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH``
+    (409 — the key was reused for a different request, including a different ENDPOINT, since each
+    path hashes its own ``kind``); otherwise the row, for the caller to replay in its own shape.
+    """
+    existing = _idempotency_lookup(trip, idempotency_key)
+    if existing is None:
+        return None
+    if existing.payload_hash != payload_hash:
+        raise DomainValidationError(
+            IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+            "this Idempotency-Key was already used for a different request payload.",
+        )
+    return existing
 
 
 def _idempotency_replay(trip, idempotency_key, payload_hash):
@@ -2086,46 +2240,58 @@ def _idempotency_replay(trip, idempotency_key, payload_hash):
     ``DomainValidationError(IDEMPOTENCY_KEY_PAYLOAD_MISMATCH)`` -> 409 (the key was reused for a
     different request — G1). Returns ``None`` when there is no prior row for this key.
     """
-    existing = _idempotency_lookup(trip, idempotency_key)
+    existing = _idempotency_matched_row(trip, idempotency_key, payload_hash)
     if existing is None:
         return None
-    if existing.payload_hash != payload_hash:
-        raise DomainValidationError(
-            IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
-            "this Idempotency-Key was already used for a different request payload.",
-        )
     # EXPENSES-SERVICES-3: ``select_related("expense")`` bypasses the ACTIVE-only manager, so the
     # linked expense is loaded even when it has since been SOFT-DELETED. Echoing that tombstone as
     # a 200 would tell the client "your re-submit succeeded" while the expense contributes nothing
     # to the ledger. Surface a 409 instead (same code/handler path as a payload mismatch): the key
     # now maps to a deleted expense and must be rotated to re-create it.
+    if existing.expense is None:
+        # Unreachable while every path hashes its own ``kind`` (a settlement key cannot match an
+        # expense payload hash), and kept so that a future path which forgets to answers 409
+        # rather than raising AttributeError into a 500.
+        raise DomainValidationError(
+            IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+            "this Idempotency-Key was already used for a different kind of request.",
+        )
     if existing.expense.status == existing.expense.Status.DISABLED:
         raise DomainValidationError(
             IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
             "this Idempotency-Key maps to an expense that has since been deleted; "
             "use a new key to re-create it.",
         )
-    return _serialize_expense_result(existing.expense)
+    return serialize_expense_result(existing.expense)
 
 
-def _idempotency_reserve(trip, idempotency_key, expense, payload_hash):
-    """Reserve the ``(trip, key) -> (expense, payload_hash)`` row; raise ``_IdempotencyRace`` on a race.
+def _idempotency_reserve(
+    trip, idempotency_key, expense, payload_hash, *, settlement=None
+):
+    """Reserve the ``(trip, key) -> (target, payload_hash)`` row; raise ``_IdempotencyRace`` on a race.
+
+    Exactly ONE of ``expense``/``settlement`` is the target (the model's ``ck_idempotency_one_
+    target`` CHECK is the backstop if a future caller forgets).
 
     The ``unique(trip, key)`` constraint serializes concurrent double-submits (Pitfall 7). The
     insert runs in a NESTED ``atomic()`` savepoint so that a constraint ``IntegrityError`` only
     marks that savepoint for rollback (leaving the outer transaction connection usable on
-    Postgres). On a conflict we raise ``_IdempotencyRace``, which propagates out of
-    ``_create_expense_atomic``'s ``transaction.atomic()`` — rolling back the just-created
-    duplicate expense + children + audit so NO orphan duplicate ever commits — and the caller
-    replays the winner. The ``payload_hash`` is stored so a later same-key resubmit can detect a
-    payload mismatch (G1).
+    Postgres). On a conflict we raise ``_IdempotencyRace``, which propagates out of the CALLER's
+    ``transaction.atomic()`` — rolling back the just-written duplicate (expense + children +
+    audit, or Payment + moved total + audit, or settlement + audit) so NO orphan duplicate ever
+    commits — and the caller replays the winner. The ``payload_hash`` is stored so a later
+    same-key resubmit can detect a payload mismatch (G1).
     """
     if not idempotency_key:
         return
     try:
         with transaction.atomic():
             IdempotencyKey.objects.create(
-                trip=trip, key=idempotency_key, expense=expense, payload_hash=payload_hash
+                trip=trip,
+                key=idempotency_key,
+                expense=expense,
+                settlement=settlement,
+                payload_hash=payload_hash,
             )
     except IntegrityError as exc:
         raise _IdempotencyRace from exc
@@ -2283,9 +2449,22 @@ def _booking_before(expense):
     return before
 
 
-@transaction.atomic
-def settle_booking(*, expense, actor, amount, payer, paid_on=None):
+def settle_booking(*, expense, actor, amount, payer, paid_on=None, idempotency_key=None):
     """«Внести остаток» — record one more payment against a booking and re-split from the new total.
+
+    IDEMPOTENCY (review finding 21). This endpoint writes real money — a :class:`Payment` row and a
+    moved ``expense.total`` — and until now it had NO dedupe whatsoever: two identical POSTs (a
+    double tap, a retried request after a timeout, a flaky mobile connection) booked the SAME €50
+    twice and the ledger reported a payment nobody made. It now reuses the composite create's
+    machinery unchanged: an optional ``Idempotency-Key``, the ``(trip, key)`` row with its
+    ``unique`` constraint, and the same three answers — a first submit does the work, a resubmit
+    with the SAME key and the SAME payload replays the SAME expense detail (200, no second
+    Payment), and the same key with a DIFFERENT payload is a 409
+    (``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH``).
+
+    The stored key targets the EXPENSE, not the payment: the replayable result of this endpoint IS
+    the recomputed expense detail (it is what a fresh call returns), so no new target column was
+    needed here — see :class:`IdempotencyKey`.
 
     This is the whole «доли всегда от суммы payments» rule in one function: the payment is a real
     :class:`Payment` row, ``expense.total`` moves to match (the engine's ``PAYMENTS_SUM_MISMATCH``
@@ -2302,8 +2481,53 @@ def settle_booking(*, expense, actor, amount, payer, paid_on=None):
     send the full amount".
 
     Raises:
-        DomainValidationError: ``BOOKING_ABSENT`` / ``BOOKING_CLOSED`` from the lock; or
-            ``BOOKING_OVERPAID`` when the amount would take the payments past the full price.
+        DomainValidationError: ``BOOKING_ABSENT`` / ``BOOKING_CLOSED`` from the lock;
+            ``BOOKING_OVERPAID`` when the amount would take the payments past the full price; or
+            ``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH`` on a same-key/different-payload resubmit (-> 409).
+    """
+    payload_hash = _settle_booking_payload_hash(
+        expense=expense, amount=amount, payer=payer, paid_on=paid_on
+    )
+    # Fast-path replay: a prior settle under this key (scoped to THIS trip — T-03-08) returns the
+    # same expense detail without touching the ledger (or 409s on a payload mismatch).
+    replay = _idempotency_replay(expense.trip, idempotency_key, payload_hash)
+    if replay is not None:
+        return replay
+
+    try:
+        return _settle_booking_atomic(
+            expense=expense,
+            actor=actor,
+            amount=amount,
+            payer=payer,
+            paid_on=paid_on,
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+        )
+    except _IdempotencyRace:
+        # A concurrent identical settle won the (trip, key) race; THIS transaction — Payment,
+        # moved total, booking status, audit — rolled back whole, so the €50 was booked exactly
+        # once. Replay the winner (mirrors ``create_expense``, including the IN-02 visibility
+        # guard: an unreplayable winner is a 409, never a malformed ``None`` body).
+        replay = _idempotency_replay(expense.trip, idempotency_key, payload_hash)
+        if replay is None:
+            raise DomainValidationError(
+                IDEMPOTENCY_KEY_PAYLOAD_MISMATCH,
+                "concurrent submit for this Idempotency-Key could not be replayed; please retry.",
+            )
+        return replay
+
+
+@transaction.atomic
+def _settle_booking_atomic(
+    *, expense, actor, amount, payer, paid_on, idempotency_key, payload_hash
+):
+    """The atomic body of :func:`settle_booking` — write the payment, re-split, audit, reserve.
+
+    The idempotency reservation is the LAST step and lives INSIDE this transaction on purpose: a
+    racing duplicate hits ``unique(trip, key)``, raises ``_IdempotencyRace``, and takes the whole
+    write down with it, so no orphan second Payment ever commits (Pitfall 7, exactly as
+    ``_create_expense_atomic`` does it).
     """
     booking = _locked_booking(expense)
     before = _booking_before(expense)
@@ -2335,7 +2559,8 @@ def settle_booking(*, expense, actor, amount, payer, paid_on=None):
     _audit_booking_edit(
         expense=expense, actor=actor, reason=f"{_SETTLE_REASON}: {amount}", before=before
     )
-    return _serialize_expense_result(expense)
+    _idempotency_reserve(expense.trip, idempotency_key, expense, payload_hash)
+    return serialize_expense_result(expense)
 
 
 @transaction.atomic
@@ -2375,12 +2600,12 @@ def cancel_booking(*, expense, actor, outcome, reason):
     if outcome == Booking.OUTCOME_REFUNDED and expense.status != Expense.Status.ACTIVE:
         # Already hidden (someone deleted the expense first). The refund has nothing left to take
         # out of the balances, and re-disabling would 409 and roll the cancellation back with it.
-        return _serialize_expense_result(expense)
+        return serialize_expense_result(expense)
     if outcome == Booking.OUTCOME_REFUNDED:
         disable_expense(expense=expense, actor=actor, reason=reason)
         expense.refresh_from_db()
 
-    return _serialize_expense_result(expense)
+    return serialize_expense_result(expense)
 
 
 @transaction.atomic
@@ -2416,7 +2641,7 @@ def return_deposit(*, expense, actor):
     _audit_booking_edit(
         expense=expense, actor=actor, reason=_DEPOSIT_RETURN_REASON, before=before
     )
-    return _serialize_expense_result(expense)
+    return serialize_expense_result(expense)
 
 
 # =========================================================================== #

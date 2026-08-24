@@ -1,10 +1,28 @@
-// Card.tsx — thin wrapper over `.card` (+ `.card-pad`/`.card-pad-lg`/`.flat`/`.sunken`/
-// `.card-link`) from design-system.css L241-252. Radius is `--r-md` by role. When `link`
-// is set the card renders as an <a> with the `.card-link` hover lift.
+// Card.tsx — thin wrapper over `.card` (+ `.card-pad`/`.card-pad-lg`/`.flat`/`.sunken`) from
+// design-system.css L241-252. Radius is `--r-md` by role. It renders a <div>, always.
+//
+// IT USED TO TAKE A `link` PROP that rendered a bare anchor with the `.card-link` hover lift, and
+// that branch is gone rather than repaired. Two reasons, in order:
+//
+//   1. IT WAS A LOADED COPY OF A BUG WE HAD ALREADY PAID FOR. A bare anchor with an `href` of
+//      «/trips/1» — an in-app route — is a full DOCUMENT navigation — React torn down, the SPA booting from zero
+//      with an empty cache, and on a dead mobile connection the browser's error page instead of a
+//      running app. Five call sites had made exactly that mistake through `Button as="a"`; the
+//      repair there was to route internal hrefs through the router (Button.tsx). This branch was
+//      the same defect sitting one prop away from any screen that reached for it, and a defect
+//      nothing calls is a defect nothing tests.
+//   2. NOBODY WANTED IT. The app has exactly two linked cards — TripCard and the shopping-list
+//      card — and BOTH write `<Link className="card card-pad card-link">` themselves, because a
+//      linked card needs `to` (plus router state), not `href`. A "fixed" `link` prop would still
+//      have zero callers; the classes are the shared vocabulary here, and they are still shared.
+//
+// So: a linked card is a `<Link>` that wears the card classes, and `Card` stays a presentational
+// <div> with no opinion about navigation and no dependency on a router being mounted above it.
 
-import type { AnchorHTMLAttributes, HTMLAttributes, ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
-interface CommonCardProps {
+export interface CardProps
+  extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "children"> {
   /** `.card-pad` (16px) — default padding helper. */
   pad?: boolean;
   /** `.card-pad-lg` (24px). */
@@ -17,63 +35,20 @@ interface CommonCardProps {
   children?: ReactNode;
 }
 
-type CardAsDiv = CommonCardProps &
-  Omit<HTMLAttributes<HTMLDivElement>, keyof CommonCardProps | "className"> & {
-    /** When true, render an <a> with `.card-link`. */
-    link?: false;
-  };
-
-type CardAsLink = CommonCardProps &
-  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, keyof CommonCardProps | "className"> & {
-    link: true;
-  };
-
-export type CardProps = CardAsDiv | CardAsLink;
-
-function cardClasses(p: CommonCardProps & { link?: boolean }) {
-  return [
+export function Card({ pad, padLg, flat, sunken, className, children, ...rest }: CardProps) {
+  const classes = [
     "card",
-    p.pad ? "card-pad" : null,
-    p.padLg ? "card-pad-lg" : null,
-    p.flat ? "flat" : null,
-    p.sunken ? "sunken" : null,
-    p.link ? "card-link" : null,
-    p.className,
+    pad ? "card-pad" : null,
+    padLg ? "card-pad-lg" : null,
+    flat ? "flat" : null,
+    sunken ? "sunken" : null,
+    className,
   ]
     .filter(Boolean)
     .join(" ");
-}
 
-export function Card(props: CardProps) {
-  const classes = cardClasses(props);
-  const { children } = props;
-
-  if (props.link === true) {
-    const { link: _l, pad: _p, padLg: _pl, flat: _f, sunken: _s, className: _c, children: _ch, ...anchorRest } = props;
-    void _l;
-    void _p;
-    void _pl;
-    void _f;
-    void _s;
-    void _c;
-    void _ch;
-    return (
-      <a className={classes} {...anchorRest}>
-        {children}
-      </a>
-    );
-  }
-
-  const { link: _l, pad: _p, padLg: _pl, flat: _f, sunken: _s, className: _c, children: _ch, ...divRest } = props;
-  void _l;
-  void _p;
-  void _pl;
-  void _f;
-  void _s;
-  void _c;
-  void _ch;
   return (
-    <div className={classes} {...divRest}>
+    <div className={classes} {...rest}>
       {children}
     </div>
   );

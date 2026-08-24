@@ -319,19 +319,36 @@ class ReceiptPhoto(SoftDeleteModel):
 
 
 class IdempotencyKey(models.Model):
-    """Dedupe store for the composite expense-entry POST (A4 / Pitfall 7).
+    """Dedupe store for the money-writing POSTs (A4 / Pitfall 7).
 
     A plain ``Model`` — NOT a :class:`SoftDeleteModel`: idempotency rows are not user-facing or
-    auditable, just an internal ``(trip, key) -> expense`` mapping. The ``UniqueConstraint`` on
+    auditable, just an internal ``(trip, key) -> target`` mapping. The ``UniqueConstraint`` on
     ``(trip, key)`` serializes concurrent double-submits (a racing insert hits the constraint ->
     ``IntegrityError`` -> the service falls back to replaying the now-existing row). The key is
-    scoped to the trip, so a replay only ever returns the caller's own trip's expense (closes the
+    scoped to the trip, so a replay only ever returns the caller's own trip's row (closes the
     Idempotency-Key cross-trip replay threat, T-03-08).
+
+    THE TARGET IS ONE OF TWO THINGS, never both and never neither. It started as a mandatory FK to
+    :class:`Expense` because the composite expense POST was the only deduped write; the two other
+    money-writing POSTs (``booking/settle`` and ``POST /api/settlements/``) then shipped with no
+    dedupe at all, and two identical taps really did book the same €50 twice. ``booking/settle``
+    rejoins the existing shape unchanged — its replayable result IS an expense — so only the
+    direct payer→payer transfer needed a second target column:
+
+      * ``expense``  — the composite create AND ``booking/settle`` (the settle replays the
+        recomputed expense detail, which is exactly what the endpoint returns);
+      * ``settlement`` — ``POST /api/settlements/``.
+
+    Both columns are nullable and a ``CHECK`` enforces exactly one of them (``ck_idempotency_one_
+    target``). That keeps every pre-existing row valid as written (expense set, settlement NULL)
+    while making the new path expressible — the migration is purely additive.
 
     ``payload_hash`` is a stable sha256 hex of the LOGICAL request payload, stored on reserve (G1).
     A replay with the SAME key but a DIFFERENT payload is a client error (the key was reused for a
     different request) -> the service raises ``IDEMPOTENCY_KEY_PAYLOAD_MISMATCH`` -> HTTP 409. An
-    identical payload replays to the same expense. ``max_length=64`` fits a sha256 hex digest.
+    identical payload replays to the same target. ``max_length=64`` fits a sha256 hex digest. Each
+    write path hashes its own ``kind`` marker into the payload, so the same key sent to two
+    different endpoints can never hash-collide into a wrong-shaped replay — it is a 409.
     """
 
     trip = models.ForeignKey(
@@ -339,7 +356,18 @@ class IdempotencyKey(models.Model):
     )
     key = models.CharField(max_length=255)
     expense = models.ForeignKey(
-        Expense, on_delete=models.PROTECT, related_name="idempotency_keys"
+        Expense,
+        on_delete=models.PROTECT,
+        related_name="idempotency_keys",
+        null=True,
+        blank=True,
+    )
+    settlement = models.ForeignKey(
+        Settlement,
+        on_delete=models.PROTECT,
+        related_name="idempotency_keys",
+        null=True,
+        blank=True,
     )
     #: sha256 hex of the canonical logical payload (G1); compared on replay to detect key reuse.
     payload_hash = models.CharField(max_length=64)
@@ -349,7 +377,17 @@ class IdempotencyKey(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["trip", "key"], name="uq_idempotency_trip_key"
-            )
+            ),
+            # Exactly one target. Without this the nullable columns would quietly allow a
+            # targetless row (a key reserved against nothing, replaying as a crash) or a
+            # double-targeted one (which of the two does the caller get back?).
+            models.CheckConstraint(
+                condition=(
+                    models.Q(expense__isnull=False, settlement__isnull=True)
+                    | models.Q(expense__isnull=True, settlement__isnull=False)
+                ),
+                name="ck_idempotency_one_target",
+            ),
         ]
         indexes = [
             # The TTL garbage collector's only predicate is ``created_at__lt`` (see
@@ -360,7 +398,12 @@ class IdempotencyKey(models.Model):
         ]
 
     def __str__(self):
-        return f"IdempotencyKey {self.key!r} -> expense #{self.expense_id}"
+        target = (
+            f"expense #{self.expense_id}"
+            if self.expense_id is not None
+            else f"settlement #{self.settlement_id}"
+        )
+        return f"IdempotencyKey {self.key!r} -> {target}"
 
 
 class Booking(models.Model):

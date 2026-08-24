@@ -23,7 +23,7 @@
   --on-accent: oklch(100% 0 0);
   --credit: oklch(46% 0.082 172); /** You are owed — aligned to CSS (46% 0.082 172, was teal.600 47% 0.075 172) */
   --credit-weak: oklch(95.5% 0.030 174); /** Aligned to CSS (was 95% 0.03 175) */
-  --debit: oklch(56% 0.130 52); /** You owe — aligned to CSS (56% 0.130 52, was amber.600 60% 0.120 60) */
+  --debit: oklch(53% 0.130 52); /** You owe — the amber INK, and it is read on --debit-weak (.status.debit, the «осталось» counter, the shopping badges) as often as on a white card. At 56% that pair measured 4.27:1 — under AA before any stylesheet dimmed it (finding 32); 53% takes it to 4.85:1 on the plate and 5.54:1 on --surface, and leaves the dark value (80% 0.100 70, already 8.12:1) alone. */
   --debit-weak: oklch(96% 0.038 64); /** Aligned to CSS (was 96% 0.035 72) */
   --danger: oklch(56% 0.185 27); /** Aligned to CSS (56% 0.185 27, was red.500 57% 0.180 27) */
   --danger-weak: oklch(96% 0.032 27); /** Aligned to CSS (was 96% 0.03 27) */

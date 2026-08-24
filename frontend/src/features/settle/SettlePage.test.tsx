@@ -221,3 +221,154 @@ describe("SettlePage — a 5xx/network failure does not invite a duplicate trans
     await waitFor(() => expect(calls).toBe(2));
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Finding 20 — a domain rejection speaks Russian, never the engine's own words  //
+// --------------------------------------------------------------------------- //
+describe("SettlePage — a 400 {code, detail} rejection", () => {
+  it("renders the mapped Russian message, not the server's English detail", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/api/settlements/", () =>
+        HttpResponse.json(
+          {
+            code: "PAYMENT_AMOUNT_NOT_POSITIVE",
+            detail: "a payment amount must be positive (got 0 minor units)",
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+
+    renderSettle();
+    await waitFor(() =>
+      expect((screen.getByLabelText("Кто платит") as HTMLSelectElement).value).toBe(
+        String(greek.PERSON_IDS.tolya),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+
+    expect(await screen.findByText("Сумма должна быть больше нуля.")).toBeInTheDocument();
+    expect(screen.queryByText(/minor units/)).not.toBeInTheDocument();
+  });
+
+  it("falls back to a Russian sentence when the code has no mapping yet", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/api/settlements/", () =>
+        HttpResponse.json(
+          {
+            code: "SETTLEMENT_SOMETHING_NEW",
+            detail: "a settlement cannot exceed the open edge (12000 > 5000)",
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+
+    renderSettle();
+    await waitFor(() =>
+      expect((screen.getByLabelText("Кто платит") as HTMLSelectElement).value).toBe(
+        String(greek.PERSON_IDS.tolya),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+
+    // The raw detail is the engine's own sentence: English, with the amounts in RAW MINOR UNITS
+    // («12000 > 5000» about a €120 transfer). It must never reach a field label.
+    expect(await screen.findByText("Не удалось записать платёж")).toBeInTheDocument();
+    expect(screen.queryByText(/12000 > 5000/)).not.toBeInTheDocument();
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// Finding 18 — one write, one ledger invalidation                               //
+// --------------------------------------------------------------------------- //
+describe("SettlePage — the post-success invalidation", () => {
+  it("invalidates the whole ledger set, reports and reminders included", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/api/settlements/", () =>
+        HttpResponse.json(greek.settlements[0], { status: 201 }),
+      ),
+    );
+
+    const { invalidateSpy } = renderSettle();
+    await waitFor(() =>
+      expect((screen.getByLabelText("Кто платит") as HTMLSelectElement).value).toBe(
+        String(greek.PERSON_IDS.tolya),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+
+    await waitFor(() => {
+      for (const key of ["balances", "history", "reports", "reminders", "settlements"]) {
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key, greek.TRIP_ID] });
+      }
+    });
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// Finding 41, the client half — the retry carries the SAME Idempotency-Key      //
+// --------------------------------------------------------------------------- //
+describe("SettlePage — Idempotency-Key", () => {
+  it("re-sends the same key for the same payload, so a server that dedupes replays it", async () => {
+    const user = userEvent.setup();
+    const keys: (string | null)[] = [];
+    server.use(
+      http.post("*/api/settlements/", ({ request }) => {
+        keys.push(request.headers.get("Idempotency-Key"));
+        return new HttpResponse(null, { status: 502 });
+      }),
+    );
+
+    renderSettle();
+    await waitFor(() =>
+      expect((screen.getByLabelText("Кто платит") as HTMLSelectElement).value).toBe(
+        String(greek.PERSON_IDS.tolya),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+    await waitFor(() => expect(keys).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Всё равно отправить ещё раз" }));
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+    await waitFor(() => expect(keys).toHaveLength(2));
+
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]); // the unanswered POST and its retry are ONE attempt
+  });
+
+  it("mints a fresh key once the payload changes, so an edited amount is not deduped away", async () => {
+    const user = userEvent.setup();
+    const keys: (string | null)[] = [];
+    server.use(
+      http.post("*/api/settlements/", ({ request }) => {
+        keys.push(request.headers.get("Idempotency-Key"));
+        return new HttpResponse(null, { status: 502 });
+      }),
+    );
+
+    renderSettle();
+    await waitFor(() =>
+      expect((screen.getByLabelText("Кто платит") as HTMLSelectElement).value).toBe(
+        String(greek.PERSON_IDS.tolya),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+    await waitFor(() => expect(keys).toHaveLength(1));
+
+    // The user corrects the amount before re-sending: that is a DIFFERENT payment, and re-using
+    // the key would make the server either replay the old one or 409 on the payload mismatch.
+    const amount = screen.getByLabelText("Сумма") as HTMLInputElement;
+    await user.clear(amount);
+    await user.type(amount, "60.00");
+    await user.click(screen.getByRole("button", { name: "Всё равно отправить ещё раз" }));
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+    await waitFor(() => expect(keys).toHaveLength(2));
+
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+});

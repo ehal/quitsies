@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import * as greek from "../test/fixtures/greek-trip";
 import { server } from "../test/handlers";
 import { api } from "./client";
-import { createExpense, editExpense, type ExpenseWriteBody } from "./expenses";
+import { createExpense, editExpense, settleBooking, type ExpenseWriteBody } from "./expenses";
 
 // The MSW server lifecycle is wired globally (src/test/setup.ts); its default handlers already serve
 // the enriched greek.tavernaDetail for POST + PUT /api/expenses/, so no per-test override is needed.
@@ -240,5 +240,54 @@ describe("greek.tavernaWithDishDetail — the flagship bill reconciles", () => {
       (r) => r.payer === greek.PERSON_IDS.zhenya,
     )!;
     expect(cents(zhenya.amount)).toBe(cents("186.40") - cents("70.20"));
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// settleBooking carries the Idempotency-Key header (review finding 21, client half)
+//
+// «Внести остаток» writes real money. Until the server grew dedupe on this route, a double tap
+// booked the same instalment twice; the header is how a retry says «this is the same request I
+// already sent», and it only works if the wrapper actually PUTS it on the wire. These two tests
+// read the header off the intercepted request, because a wrapper that accepts the argument and
+// drops it type-checks perfectly and dedupes nothing.
+// --------------------------------------------------------------------------- //
+describe("settleBooking — the Idempotency-Key reaches the wire", () => {
+  it("sends the key as an Idempotency-Key header when one is given", async () => {
+    let seen: string | null | undefined;
+    server.use(
+      http.post("*/api/expenses/:id/booking/settle/", ({ request }) => {
+        seen = request.headers.get("Idempotency-Key");
+        return HttpResponse.json(greek.catamaranBookingDetail);
+      }),
+    );
+
+    await settleBooking(
+      greek.EXPENSE_IDS.catamaran,
+      { amount: "190.00", payer: greek.PERSON_IDS.tolya },
+      "settle-attempt-1",
+    );
+
+    expect(seen).toBe("settle-attempt-1");
+  });
+
+  it("sends NO such header when no key is given (never the string 'undefined')", async () => {
+    // A header stringified from `undefined` would be a real, identical key on every settle in the
+    // trip — the server would dedupe two deliberate instalments into one. Absent is the only
+    // correct wire form.
+    let seen: string | null | undefined = "sentinel";
+    server.use(
+      http.post("*/api/expenses/:id/booking/settle/", ({ request }) => {
+        seen = request.headers.get("Idempotency-Key");
+        return HttpResponse.json(greek.catamaranBookingDetail);
+      }),
+    );
+
+    await settleBooking(greek.EXPENSE_IDS.catamaran, {
+      amount: "190.00",
+      payer: greek.PERSON_IDS.tolya,
+    });
+
+    expect(seen).toBeNull();
   });
 });

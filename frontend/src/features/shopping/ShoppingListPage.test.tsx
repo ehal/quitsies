@@ -383,6 +383,30 @@ describe("ShoppingListPage — ticking", () => {
     expect(state.sent).toHaveLength(1);
   }, 20_000);
 
+  it("never sends a tick the PREVIOUS account left on this device", async () => {
+    // localStorage is per device. Signing out sweeps the queue and so does signing in — but a tab
+    // that dies between the tap and the sign-out runs neither, and what is left on the disk is the
+    // previous person's unsent tap. Delivering it now would write THIS person's name onto it: the
+    // row's avatar is the record of who put the olives in the basket.
+    window.localStorage.setItem(
+      `quitsies.shopping.queue.${LIST_ID}`,
+      JSON.stringify([
+        { itemId: 7001, isChecked: true, at: "2026-08-22T10:00:00.000Z", owner: 999 },
+      ]),
+    );
+    const state = { down: false, sent: [] as { id: number; checked: boolean }[] };
+    server.use(tickHandler(state));
+
+    renderList();
+    const row = await screen.findByRole("checkbox", { name: /Оливки/ });
+
+    // Three poll cycles — every one of them flushes, and none of them may carry this entry.
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    expect(state.sent).toEqual([]);
+    // Nor is it drawn: the row shows what the server says, which is that nobody has ticked it.
+    expect(row).toHaveAttribute("aria-checked", "false");
+  }, 20_000);
+
   it("says «Нет сети» again when the restored tick still cannot be sent", async () => {
     // The other half of the same mount: if the network is still dead, the person must not be shown
     // a ticked row with no warning on it. Before, the mount reset the flag and sent nothing, so a
@@ -448,10 +472,15 @@ describe("ShoppingListPage — ticking", () => {
   });
 
   it("drops a REJECTED tick and says why, instead of retrying it forever", async () => {
+    // The `detail` is the SERVER's sentence — English, written for a log. It must not reach the
+    // screen: the code is the contract, and lib/errors holds the Russian for it.
     server.use(
       http.patch("*/api/shopping/items/:id/", () =>
         HttpResponse.json(
-          { code: "SHOPPING_LIST_ARCHIVED_READONLY", detail: "список в архиве" },
+          {
+            code: "SHOPPING_LIST_ARCHIVED_READONLY",
+            detail: "shopping list is archived and read-only",
+          },
           { status: 400 },
         ),
       ),
@@ -460,10 +489,30 @@ describe("ShoppingListPage — ticking", () => {
     renderList();
 
     await user.click(await screen.findByRole("checkbox", { name: /Оливки/ }));
-    expect(await screen.findByText("список в архиве")).toBeInTheDocument();
+    expect(await screen.findByText(/Список уже закрыт чеком/)).toBeInTheDocument();
+    expect(screen.queryByText(/archived and read-only/)).toBeNull();
     await waitFor(() =>
       expect(window.localStorage.getItem(`quitsies.shopping.queue.${LIST_ID}`)).toBeNull(),
     );
+  });
+
+  it("says something true in Russian when the rejection code is one it has never seen", async () => {
+    server.use(
+      http.patch("*/api/shopping/items/:id/", () =>
+        HttpResponse.json(
+          { code: "SHOPPING_SOME_FUTURE_RULE", detail: "row 7001 violates rule 42" },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderList();
+
+    await user.click(await screen.findByRole("checkbox", { name: /Оливки/ }));
+    expect(await screen.findByText(/Не удалось отметить пункт/)).toBeInTheDocument();
+    // Not the engine string, and above all not the raw row id — an unmapped code is a line to add
+    // to DOMAIN_MESSAGES, not a licence to print English at a shopper.
+    expect(screen.queryByText(/violates rule 42/)).toBeNull();
   });
 });
 
@@ -770,6 +819,42 @@ describe("ShoppingListPage — checkout", () => {
     expect(sent!.payer).toBe(greek.PERSON_IDS.vika);
   });
 
+  it("offers a named way out, and taking it creates nothing", async () => {
+    // Ф7: this is the longest sheet in the app, and on a phone it fills the screen — the scrim it
+    // used to be dismissed by can be entirely covered. Every other sheet in the project has an
+    // «Отмена»; this one was the exception.
+    let posted = 0;
+    server.use(
+      http.post("*/api/shopping/lists/:id/checkout/", () => {
+        posted += 1;
+        return new HttpResponse(null, { status: 500 });
+      }),
+    );
+    const user = await openCheckout();
+    const sheet = screen.getByRole("dialog", { name: "Мы на кассе" });
+    await user.type(screen.getByLabelText("Сумма по чеку"), "64.30");
+    await user.click(payers().getByRole("switch", { name: "Вика" }));
+
+    await user.click(within(sheet).getByRole("button", { name: "Отмена" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Мы на кассе" })).toBeNull());
+    expect(posted).toBe(0);
+    expect(screen.queryByText("карточка расхода")).toBeNull();
+  });
+
+  it("re-opening after «Отмена» starts from an empty receipt, not the abandoned one", async () => {
+    // The cancel must not become a way to leave a stale total sitting next to a fresh receipt —
+    // the single most expensive mistake this screen could invite.
+    const user = await openCheckout();
+    await user.type(screen.getByLabelText("Сумма по чеку"), "64.30");
+    await user.click(screen.getByRole("button", { name: "Отмена" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Мы на кассе" })).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: /Мы на кассе/ }));
+    await screen.findByRole("dialog", { name: "Мы на кассе" });
+    expect(screen.getByLabelText("Сумма по чеку")).toHaveValue("");
+  });
+
   it("a list someone else already checked out is a conflict, not a second expense", async () => {
     server.use(
       http.post("*/api/shopping/lists/:id/checkout/", () =>
@@ -811,5 +896,41 @@ describe("ShoppingListPage — an archived list", () => {
     expect(screen.queryByLabelText(/Добавить в/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Мы на кассе/ })).toBeNull();
     for (const row of screen.getAllByRole("checkbox")) expect(row).toBeDisabled();
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// Л2, the same rule as the card on Л1: the bill an archived list became can be deleted, and the
+// expense screen is active-only. «Открыть расход» would then be a button straight into a 404.
+// --------------------------------------------------------------------------- //
+describe("ShoppingListPage — an archived list whose expense was deleted", () => {
+  function archivedWith(expenseStatus: string | null) {
+    server.use(
+      http.get("*/api/shopping/lists/:id/", () =>
+        HttpResponse.json({
+          ...greek.supermarketDetail,
+          state: "archived",
+          archived_at: "2026-08-21T11:00:00.000Z",
+          expense: greek.EXPENSE_IDS.market,
+          expense_status: expenseStatus,
+        }),
+      ),
+    );
+  }
+
+  it("does not offer «Открыть расход» when the expense is gone", async () => {
+    archivedWith("disabled");
+    renderList();
+    expect(await screen.findByText("Список в архиве")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Открыть расход" })).toBeNull();
+    // And says why, rather than leaving a banner that has quietly lost its only control.
+    expect(screen.getByText(/расхода, который был удалён/)).toBeInTheDocument();
+  });
+
+  it("still offers it while the expense is alive", async () => {
+    archivedWith("active");
+    renderList();
+    expect(await screen.findByRole("button", { name: "Открыть расход" })).toBeInTheDocument();
+    expect(screen.queryByText(/который был удалён/)).toBeNull();
   });
 });

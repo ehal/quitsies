@@ -78,6 +78,52 @@ describe("AuthPage — login", () => {
   });
 });
 
+describe("AuthPage — the previous user's leftovers", () => {
+  // The other half of the sign-out wipe. A session can end without ever reaching the sign-out
+  // handler — the refresh cookie expires, or the tab is killed mid-flush — and what is left in
+  // localStorage is not passive: a pending shopping tick is re-applied to the list the next
+  // session opens and SENT under the next session's cookies, so the ledger records a tap by
+  // someone who never made it. Sign-in is the moment the device provably changes hands.
+
+  it("clears the previous user's queue and draft before entering the app", async () => {
+    const user = userEvent.setup();
+    server.use(http.post("*/api/auth/login/", () => HttpResponse.json(greek.jwt)));
+
+    localStorage.setItem("quitsies.shopping.queue.7", JSON.stringify([{ itemId: 1 }]));
+    localStorage.setItem("quitsies.expense-draft.v1.4", JSON.stringify({ total: "240.00" }));
+    // The theme belongs to the PHONE, not to the account — it must survive the handover.
+    localStorage.setItem("quitsies.theme", "dark");
+
+    renderAuth("/login");
+    await user.type(screen.getByLabelText("Почта"), "galya@example.com");
+    await user.type(screen.getByLabelText("Пароль"), "opensesame");
+    await user.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(await screen.findByText("TRIPS HOME")).toBeInTheDocument();
+    expect(localStorage.getItem("quitsies.shopping.queue.7")).toBeNull();
+    expect(localStorage.getItem("quitsies.expense-draft.v1.4")).toBeNull();
+    expect(localStorage.getItem("quitsies.theme")).toBe("dark");
+  });
+
+  it("clears them on a fresh REGISTRATION too", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/api/auth/registration/", () => HttpResponse.json(greek.jwt, { status: 201 })),
+    );
+
+    localStorage.setItem("quitsies.shopping.queue.7", JSON.stringify([{ itemId: 1 }]));
+
+    renderAuth("/register");
+    await user.type(screen.getByLabelText("Почта"), "kostya@example.com");
+    await user.type(screen.getByLabelText("Пароль"), "opensesame");
+    await user.type(screen.getByLabelText("Повторите пароль"), "opensesame");
+    await user.click(screen.getByRole("button", { name: "Создать аккаунт" }));
+
+    expect(await screen.findByText("TRIPS HOME")).toBeInTheDocument();
+    expect(localStorage.getItem("quitsies.shopping.queue.7")).toBeNull();
+  });
+});
+
 describe("AuthPage — register", () => {
   it("shows a field error when password1 !== password2 (no request fired)", async () => {
     const user = userEvent.setup();

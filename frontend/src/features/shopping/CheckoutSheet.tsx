@@ -86,6 +86,18 @@ export function CheckoutSheet({
     // «сумма чека (decimal, в фокусе)». NOT the `autoFocus` attribute: Sheet moves focus to the
     // dialog itself when it opens, and since Sheet is this component's CHILD its effect runs
     // FIRST — an autoFocus applied at commit time would be silently overridden a moment later.
+    //
+    // `preventScroll` AND THE INVARIANT THAT MAKES IT SAFE (Ф7). The sheet is now a real scroll
+    // container (`.sheet { max-height; overflow-y: auto }`), so suppressing scroll-on-focus COULD
+    // strand the caret above the fold. It does not, because of two facts that hold together:
+    // Sheet unmounts its children when closed, so every open starts a fresh node at scrollTop 0;
+    // and the effect above collapses the basket (`setItemsOpen(false)`) and clears the error
+    // banner, so this field is the first thing under the heading every single time. Both are
+    // pinned by «re-opening after «Отмена» starts from an empty receipt» in the tests.
+    // Keep it: without the flag the browser also scrolls the DOCUMENT behind the scrim, which is
+    // the viewport yank Sheet.tsx is written to avoid — and `scrollIntoView` is banned outright
+    // (a11y.sweep.test.tsx). If this field ever stops being the first one in the sheet, the fix is
+    // to focus whatever IS first, not to drop the flag.
     totalRef.current?.focus({ preventScroll: true });
   }, [open]);
 
@@ -418,6 +430,22 @@ export function CheckoutSheet({
             </>
           ) : null}
         </div>
+
+        {/* A NAMED WAY OUT. Every other sheet in the app has one (SettleBookingSheet,
+            CancelBookingSheet, DeleteExpenseSheet, «Записать перевод», «Профиль»); this one is the
+            longest, and on a phone it is tall enough to cover the scrim it used to be dismissed by.
+            The scrim tap and Escape still work — this is the affordance that SAYS so, and it is
+            deliberately last, so the focus trap's final stop is the exit rather than the button
+            that spends money. */}
+        <Button
+          type="button"
+          variant="ghost"
+          block
+          onClick={onClose}
+          disabled={checkout.isPending}
+        >
+          Отмена
+        </Button>
       </div>
     </Sheet>
   );

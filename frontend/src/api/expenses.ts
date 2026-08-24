@@ -226,12 +226,27 @@ export async function restoreExpense(id: number, reason: string): Promise<Expens
  * onto the wrong wallet. A partial amount is legal (the booking stays «забронировано» with a
  * smaller remainder); paying past the full price is a 400 BOOKING_OVERPAID, and a booking that is
  * already settled or cancelled is a 409 BOOKING_CLOSED.
+ *
+ * `idempotencyKey` is OPTIONAL and, like {@link createExpense}'s, MUST be stable per submit
+ * ATTEMPT — minted once when the sheet opens (a ref, never in a render body: see lib/idempotency)
+ * and reused across retries. With it, a double tap or a retried request after a timeout replays
+ * the same expense detail (200) instead of booking the instalment twice; without it the server
+ * dedupes nothing, which is the honest reading — two keyless €50 calls ARE two €50 instalments.
+ * A retry that CHANGES the amount or the payer under the same key is a 409
+ * IDEMPOTENCY_KEY_PAYLOAD_MISMATCH: rotate the key after a correction, not after a failure.
  */
 export async function settleBooking(
   id: number,
   body: { amount: string; payer: number; paid_on?: string },
+  idempotencyKey?: string,
 ): Promise<ExpenseDetailT> {
-  const res = await api.post(`/expenses/${id}/booking/settle/`, body);
+  const res = await api.post(
+    `/expenses/${id}/booking/settle/`,
+    body,
+    // Omit the header entirely when there is no key — an `Idempotency-Key: undefined` header is a
+    // literal string on the wire and would dedupe every settle in the trip against each other.
+    idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
+  );
   return ExpenseDetail.parse(res.data);
 }
 

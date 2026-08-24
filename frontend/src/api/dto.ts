@@ -588,6 +588,13 @@ export const ShoppingList = z.object({
   state: z.enum(["active", "archived"]),
   archived_at: z.string().nullable(),
   expense: z.number().nullable(),
+  // ... and whether that expense is still ALIVE. Shopping is the one screen that points at an
+  // expense without knowing its status: delete the bill a checkout minted and the card kept
+  // drawing an arrow at a 404. `null` when the list never became an expense.
+  // `.nullable().default(null)` rather than a bare nullable, for the usual deploy-skew reason —
+  // a server built before apps/shopping/services._expense_status omits the key, and a card that
+  // simply cannot prove the bill is gone must render as a live link, not fail the whole parse.
+  expense_status: StatusEnum.nullable().default(null),
   total_count: z.number(),
   open_count: z.number(),
   updated_at: z.string(),

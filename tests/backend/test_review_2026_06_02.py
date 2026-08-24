@@ -23,13 +23,19 @@ import datetime
 from decimal import Decimal
 
 import pytest
+from django.core.files.storage import InMemoryStorage
 from django.db import IntegrityError, connection
-from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
 from apps.audit.models import AuditLogEntry
 from apps.audit.services import serialize_snapshot, write_audit
-from apps.expenses.models import Expense, Participation, Payment, Settlement
+from apps.expenses.models import (
+    Expense,
+    Participation,
+    Payment,
+    ReceiptPhoto,
+    Settlement,
+)
 from apps.expenses.services import (
     NOT_DISABLED,
     compute_trip_balances,
@@ -328,37 +334,74 @@ def test_balances_query_count_is_constant_in_ledger_size():
 # --------------------------------------------------------------------------- #
 # EXPENSES-SERVICES-5 — attach_receipt deletes the orphan file if the write fails.
 # --------------------------------------------------------------------------- #
-_RECEIPTS_INMEMORY = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
-    "receipts": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
-}
-
-
 def _count_storage_files(storage, path=""):
-    """Recursively count files in a Storage (InMemoryStorage tracks them in memory)."""
+    """Recursively count files in a Storage (``upload_to="%Y/%m/"`` means they are two deep).
+
+    The child path is joined with a SEPARATOR. The version this replaces concatenated
+    ``f"{path}{d}/"``, which turns ("2026", "08") into "202608/" and raises on the second level —
+    a bug that could only stay invisible because the storage it walked was always empty.
+    """
     dirs, files = storage.listdir(path)
     total = len(files)
     for d in dirs:
-        total += _count_storage_files(storage, f"{path}{d}/" if path else d)
+        total += _count_storage_files(storage, f"{path}/{d}" if path else d)
     return total
 
 
-@override_settings(STORAGES=_RECEIPTS_INMEMORY)
-def test_attach_receipt_cleans_orphan_on_failure(monkeypatch):
-    """EXPENSES-SERVICES-5 (round-2 strengthened, AUDIT-TESTS-1): on a failed write the orphan FILE
-    is deleted, not just the DB row. The earlier version only asserted the row rolled back — which
-    passes even with the cleanup removed — so it did not pin the actual fix. Use InMemoryStorage and
-    assert the receipts storage holds NO file after the failure."""
-    from django.core.files.storage import storages
+@pytest.fixture
+def receipt_storage(monkeypatch):
+    """A fresh in-memory store bound to ``ReceiptPhoto.file`` — THE FIELD, not ``STORAGES``.
 
+    This fixture replaces an ``@override_settings(STORAGES={... "receipts": InMemoryStorage ...})``
+    that could never work, and the difference is the whole point of the two tests below.
+    ``FileField.__init__`` calls the storage callable ONCE, while the class body executes at
+    import, and keeps the returned instance for the life of the process; a setting swapped later
+    in a test never reaches it. So the old test wrote its bytes through the REAL
+    ``FileSystemStorage`` into ``backend/media/receipts`` while counting files in a substituted
+    in-memory alias that nothing ever wrote to — both of its assertions read an empty store and
+    held whether or not the orphan cleanup existed. Patching the field's ``storage`` attribute is
+    the object the write actually goes through, which is what gives the count teeth (the same
+    remedy tests/backend/test_receipts_api.py applies module-wide).
+    """
+    field = ReceiptPhoto._meta.get_field("file")
+    storage = InMemoryStorage()
+    monkeypatch.setattr(field, "storage", storage)
+    return storage
+
+
+def test_attach_receipt_stores_the_file_in_the_field_storage(receipt_storage):
+    """The POSITIVE control for the test below: prove the counter sees a real write.
+
+    Without this, a passing "no orphan is left behind" assertion is indistinguishable from
+    counting a store nothing writes to — which is exactly how the previous version of that test
+    stayed green for months while the bytes went to disk.
+    """
     from apps.expenses import services
-    from apps.expenses.models import ReceiptPhoto
     from tests.backend.factories import ExpenseFactory, make_upload
 
     owner = UserFactory()
     expense = ExpenseFactory(created_by=owner)
-    assert _count_storage_files(storages["receipts"]) == 0  # clean slate
+    assert _count_storage_files(receipt_storage) == 0
+
+    receipt = services.attach_receipt(
+        expense=expense, actor=owner, uploaded_file=make_upload(fmt="PNG")
+    )
+
+    assert _count_storage_files(receipt_storage) == 1
+    assert receipt_storage.exists(receipt.file.name)
+
+
+def test_attach_receipt_cleans_orphan_on_failure(monkeypatch, receipt_storage):
+    """EXPENSES-SERVICES-5 (round-3): on a failed write the orphan FILE is deleted, not just the
+    DB row. The round-2 version asserted that against a storage the code never wrote to, so it
+    passed with the cleanup removed just as it did with the cleanup present — it pinned nothing.
+    Counting the FIELD's storage is what makes the assertion mean what it says."""
+    from apps.expenses import services
+    from tests.backend.factories import ExpenseFactory, make_upload
+
+    owner = UserFactory()
+    expense = ExpenseFactory(created_by=owner)
+    assert _count_storage_files(receipt_storage) == 0  # clean slate
 
     def _boom(**kwargs):
         raise IntegrityError("simulated audit failure inside the atomic block")
@@ -370,7 +413,7 @@ def test_attach_receipt_cleans_orphan_on_failure(monkeypatch):
         )
     # The DB row rolled back AND the just-written orphan file was storage.delete-d (the ES-5 fix).
     assert ReceiptPhoto.all_objects.filter(expense=expense).count() == 0
-    assert _count_storage_files(storages["receipts"]) == 0, "orphan receipt file was not cleaned up"
+    assert _count_storage_files(receipt_storage) == 0, "orphan receipt file was not cleaned up"
 
 
 # --------------------------------------------------------------------------- #
@@ -430,3 +473,32 @@ def test_throttled_auth_routes_resolve_both_slash_forms():
     assert resolve("/api/auth/login/").func.cls is ThrottledLoginView
     assert resolve("/api/auth/registration").func.cls is ThrottledRegisterView
     assert resolve("/api/auth/token/refresh").func.cls is ThrottledTokenRefreshView
+
+
+def test_receipt_upload_rate_is_a_deployment_knob_not_only_a_code_fallback():
+    """Round-3 (finding 1). ``ReceiptUploadThrottle`` deliberately falls back to a hard-coded rate
+    when the scope has no entry, so that deleting the setting cannot turn the limit OFF. That
+    safety net was doing the ACTUAL work: ``DEFAULT_THROTTLE_RATES`` had no ``receipt`` key at all,
+    so the only way to re-tune the receipt limit on a running box was to edit and redeploy code —
+    while every neighbouring scope (login, register, avatar, ...) is settings-driven."""
+    from rest_framework.settings import api_settings
+
+    from apps.expenses.views import ReceiptUploadThrottle
+
+    assert "receipt" in api_settings.DEFAULT_THROTTLE_RATES, (
+        "the receipt scope must carry its rate in DEFAULT_THROTTLE_RATES, next to the others"
+    )
+    assert api_settings.DEFAULT_THROTTLE_RATES["receipt"] == "12/min"
+    assert ReceiptUploadThrottle().get_rate() == "12/min"
+
+
+def test_receipt_rate_can_be_retuned_from_settings_alone():
+    """The point of the key above: a deployment turns the knob without touching code."""
+    from django.test import override_settings
+    from rest_framework.settings import api_settings
+
+    from apps.expenses.views import ReceiptUploadThrottle
+
+    tightened = dict(api_settings.DEFAULT_THROTTLE_RATES, receipt="3/min")
+    with override_settings(REST_FRAMEWORK={"DEFAULT_THROTTLE_RATES": tightened}):
+        assert ReceiptUploadThrottle().get_rate() == "3/min"

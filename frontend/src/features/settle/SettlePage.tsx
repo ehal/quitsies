@@ -9,9 +9,11 @@
 // resolve display names from the ActiveTrip persons; the pickers offer the trip's payer NODES only
 // (Галя/Вика/Юля settle via their payer and never appear). RHF + settleSchema (NO `note` field).
 //
-// Submit → createSettlement({trip, from_payer, to_payer, amount, date}) → on success invalidate
-// ['balances', id] + ['history', id], fire the «Платёж записан» Toast, and close the sheet (navigate
-// back to balances). A 400 maps field errors (incl. same-trip / from != to). A 5xx shows a retryable
+// Submit → createSettlement({trip, from_payer, to_payer, amount, date}) under an Idempotency-Key
+// held per attempt → on success invalidate the whole ledger set (invalidateLedger: balances +
+// history + reports + reminders) plus ['settlements', id], fire the «Платёж записан» Toast, and
+// close the sheet (navigate back to balances). A 400 maps field errors (incl. same-trip /
+// from != to); a 400 {code} is translated through domainMessage, never printed raw. A 5xx shows a retryable
 // Banner inside the sheet (stay on the form). The forbidden scroll-on-focus API is never used — the
 // Sheet primitive focuses with { preventScroll: true } so opening never yanks the viewport.
 
@@ -22,8 +24,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { createSettlement } from "../../api/settlements";
-import { queryKeys } from "../../api/queryKeys";
-import { toUiError } from "../../lib/errors";
+import type { SettlementWriteBody } from "../../api/settlements";
+import { invalidateLedger, queryKeys } from "../../api/queryKeys";
+import { newIdempotencyKey } from "../../lib/idempotency";
+import { domainMessage, toUiError } from "../../lib/errors";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { Avatar, Banner, Button, Field, Icon, Select, Sheet, Toast } from "../../components";
 import { settleSchema } from "./settleSchema";
@@ -100,18 +104,17 @@ export function SettlePage() {
   /**
    * A 5xx / network failure on the POST — the typed draft stays under the banner.
    *
-   * It is called AMBIGUOUS, not "failed", and that word is the whole design of this branch. POST
-   * /api/settlements/ carries no Idempotency-Key and the server has no uniqueness rule for a
-   * transfer (two identical payments are legitimate — people really do pay the same person the
-   * same amount twice), so nothing downstream can tell a retry from a second payment. A request
-   * that got no answer may well have COMMITTED; re-sending it then writes a second €120 into the
-   * ledger and swings the edge by the full amount, and the only cure is for someone to notice and
-   * soft-delete it from История.
+   * It is called AMBIGUOUS, not "failed", and that word is the whole design of this branch. A
+   * transfer has no natural uniqueness rule (two identical payments are legitimate — people really
+   * do pay the same person the same amount twice), so a request that got no answer may well have
+   * COMMITTED, and only the server can tell a retry apart from a second payment.
    *
-   * So the sheet stops inviting the retry. While this is set the primary action is locked and the
-   * banner says what is actually known; re-sending stays possible — behind one explicit tap that
-   * says so. (The real fix is idempotency on the endpoint, which needs the server: IdempotencyKey
-   * is a NOT NULL FK to Expense today.)
+   * It now CAN: the POST carries an `Idempotency-Key` (see `keyForAttempt`), and a server that
+   * honours it replays the original settlement instead of writing a second one. The gate below
+   * stays anyway, for the two cases the client cannot see from here — a deployment that predates
+   * the header, and a key minted afresh because the draft was edited between the attempts. So the
+   * sheet still does not INVITE the retry: while this is set the primary action is locked and the
+   * banner says what is actually known; re-sending stays possible, behind one explicit tap.
    */
   const [ambiguous, setAmbiguous] = useState(false);
   const [showToast, setShowToast] = useState(false);
@@ -123,19 +126,44 @@ export function SettlePage() {
   const fromId = Number(watch("from_payer"));
   const toId = Number(watch("to_payer"));
 
+  /**
+   * The Idempotency-Key for the CURRENT attempt, keyed by the payload it was minted for.
+   *
+   * One key per submit attempt (lib/idempotency's contract): the same body re-sent after an
+   * unanswered POST carries the same key, so a server that dedupes replays the original transfer
+   * rather than recording a second one. Editing the draft — a corrected amount, the other
+   * direction — is a DIFFERENT payment, so it mints a fresh key: re-using the old one would make
+   * the server either replay the wrong amount or reject the whole thing as a payload mismatch.
+   *
+   * Held in a ref, never in render: a key minted in the render body would be new on every
+   * re-render, which is the one thing that turns a retry back into a duplicate.
+   */
+  const attemptRef = useRef<{ payload: string; key: string } | null>(null);
+  function keyForAttempt(body: SettlementWriteBody): string {
+    const payload = JSON.stringify(body);
+    if (attemptRef.current?.payload !== payload) {
+      attemptRef.current = { payload, key: newIdempotencyKey() };
+    }
+    return attemptRef.current.key;
+  }
+
   const mutation = useMutation({
-    mutationFn: createSettlement,
+    mutationFn: (body: SettlementWriteBody) => createSettlement(body, keyForAttempt(body)),
     onSuccess: async () => {
-      // The new netted edges/positions are server-owned — invalidate so balances (and the history
-      // feed, where the transfer row appears) re-fetch. Never subtract the amount locally.
+      // The new netted edges/positions are server-owned — invalidate so the ledger views re-fetch.
+      // Never subtract the amount locally.
       // MON-2: HistoryPage merges a SEPARATE ['settlements'] list into the ledger, so the settlements
       // query must be invalidated too — without it the just-recorded transfer is missing from History
-      // for up to the 30s staleTime. balances + history alone do not cover the settlements tuple.
+      // for up to the 30s staleTime. The ledger set alone does not cover the settlements tuple.
+      // The rest is `invalidateLedger` (api/queryKeys): balances + history + reports + reminders,
+      // named in ONE place. This site used to list three of the four by hand, so «По людям» could
+      // keep showing a net position the transfer had already changed.
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
+        invalidateLedger(queryClient, tripId),
         queryClient.invalidateQueries({ queryKey: queryKeys.settlements(tripId) }),
       ]);
+      // A successful write ends the attempt: the next one is a new payment and needs its own key.
+      attemptRef.current = null;
       // Show «Платёж записан», then close the sheet back to balances on the next tick so the toast
       // is briefly visible before the route changes.
       setShowToast(true);
@@ -157,8 +185,13 @@ export function SettlePage() {
         return;
       }
       if (ui.kind === "domain" || ui.kind === "conflict") {
-        // A domain rejection (e.g. from==to mirror) → surface on the directed end.
-        setError("to_payer", { message: ui.kind === "domain" ? ui.detail || "Не удалось записать платёж" : "Не удалось записать платёж" });
+        // A domain rejection (e.g. from==to mirror) → surface on the directed end, in RUSSIAN.
+        // `ui.detail` is the ENGINE's own sentence: English, and — for the money codes — with the
+        // amounts printed in raw minor units («12000 > 5000» about a €120 transfer). Printing it
+        // under a field label is the money-mis-statement this product exists to prevent, arriving
+        // through the error channel. domainMessage maps the code and falls back to a true-but-vague
+        // Russian sentence for a code the map does not know yet (lib/errors).
+        setError("to_payer", { message: domainMessage(ui.code, "Не удалось записать платёж") });
         return;
       }
       // 5xx / network → the write may or may not have landed (see `ambiguous`).

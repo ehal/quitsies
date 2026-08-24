@@ -429,7 +429,14 @@ export function TripSettingsPage() {
             Переименовать можно в любой момент — прошлые расходы подхватят новое имя. «Кто за кого
             платит» действует только на новые расходы: каждый записанный счёт помнит, как было в
             момент записи. Чтобы позвать участника в приложение,{" "}
-            <a href={`/trips/${tripId}/members`}>создайте приглашение</a>.
+            {/* A router <Link>, not a bare <a href>: an anchor to an in-app route is a full
+                DOCUMENT navigation — React is torn down and the SPA boots from zero (blank
+                screen, a fresh `/auth/user/` probe, an empty cache) where a client-side
+                transition would have been instant, and on a dead mobile connection it is the
+                browser's own error page instead of a running app. Button.tsx makes that decision
+                for its own callers; this sentence is prose with a link inside it and goes
+                through <Link> directly. */}
+            <Link to={`/trips/${tripId}/members`}>создайте приглашение</Link>.
           </div>
           {persons.map((p) => (
             <Row key={p.id}>

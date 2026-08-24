@@ -291,16 +291,69 @@ export const handlers = [
       { status: 201 },
     );
   }),
-  http.post("*/api/shopping/lists/:id/checkout/", () =>
-    HttpResponse.json(
+  // The checkout READS ITS BODY. A handler that answers the same canned payload whatever it is
+  // sent cannot fail when the client posts the wrong thing, so «what went on the receipt» and
+  // «who paid» were untestable through it by construction — the shape of hole that let the Ф2/Ф3
+  // dish list ship dead with both branches green. Everything below is derived from the request:
+  // the archived list holds exactly the rows that were bought, the leftovers become the carry-over
+  // list (and `null` when there are none), and the bill carries the typed total and the shopper's
+  // day. Tests that want a specific answer still override it with `server.use`.
+  http.post("*/api/shopping/lists/:id/checkout/", async ({ params, request }) => {
+    const body = (await request.json()) as {
+      total: string;
+      payer: number;
+      item_ids: number[];
+      alcohol_total?: string | null;
+      alcohol_persons?: number[];
+      date?: string;
+    };
+    const source =
+      Number(params.id) === greek.SHOPPING_LIST_IDS.wine ? greek.wineDetail : greek.supermarketDetail;
+    const bought = source.items.filter((row) => body.item_ids.includes(row.id));
+    const leftover = source.items.filter((row) => !body.item_ids.includes(row.id));
+    const archivedAt = "2026-08-22T10:00:00.000Z";
+    return HttpResponse.json(
       {
-        expense: greek.tavernaDetail,
-        list: { ...greek.supermarketDetail, state: "archived", expense: greek.EXPENSE_IDS.taverna },
-        new_list: null,
+        expense: {
+          ...greek.tavernaDetail,
+          expense: {
+            ...greek.tavernaDetail.expense,
+            total: body.total,
+            date: body.date ?? greek.tavernaDetail.expense.date,
+          },
+        },
+        list: {
+          ...source,
+          state: "archived",
+          archived_at: archivedAt,
+          expense: greek.EXPENSE_IDS.taverna,
+          // The bill it just minted is alive — the card draws its arrow off this, not off `expense`.
+          expense_status: "active",
+          items: bought,
+          total_count: bought.length,
+          open_count: 0,
+          present: [],
+        },
+        new_list:
+          leftover.length === 0
+            ? null
+            : {
+                ...source,
+                id: 799,
+                name: `${source.name} · 22.08`,
+                state: "active",
+                archived_at: null,
+                expense: null,
+                expense_status: null,
+                items: leftover.map((row) => ({ ...row, list: 799 })),
+                total_count: leftover.length,
+                open_count: leftover.filter((row) => !row.is_checked).length,
+                present: [],
+              },
       },
       { status: 201 },
-    ),
-  ),
+    );
+  }),
   http.get("*/api/shopping/lists/:id/", ({ params }) =>
     HttpResponse.json(
       Number(params.id) === greek.SHOPPING_LIST_IDS.wine

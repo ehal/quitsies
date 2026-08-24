@@ -49,11 +49,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { setItemChecked } from "../../api/shopping";
 import type { ListItemT } from "../../api/dto";
-import { toUiError } from "../../lib/errors";
+import { domainMessage, toUiError } from "../../lib/errors";
 import {
   dequeueTick,
   dropSettled,
   enqueueTick,
+  isOwnedBy,
   loadQueue,
   saveQueue,
 } from "./queue";
@@ -73,6 +74,9 @@ export interface TickQueue {
 
 const OFFLINE_HINT = "Нет сети — отметки сохранятся и уйдут, когда связь вернётся.";
 
+/** What this screen can honestly say about a rejection whose code it does not recognise. */
+const TICK_FAILED = "Не удалось отметить пункт — обновите список и попробуйте ещё раз.";
+
 /** Identity of ONE attempt: which row, and which moment-of-tap it carries. */
 function attemptKey(entry: QueuedTick): string {
   return `${entry.itemId}@${entry.at}`;
@@ -86,14 +90,19 @@ function attemptKey(entry: QueuedTick): string {
  *   `dataUpdatedAt`). Watched rather than the payload because a quiet poll deliberately returns
  *   the SAME items object (the 304 path in api/shopping.readList) — so the payload changes only
  *   when somebody else edits the list, while this changes every time the network answers.
+ * @param ownerId  the ACCOUNT whose ticks these are. localStorage is per device, not per account:
+ *   a tab that dies between a tap and the sign-out leaves the queue behind for whoever signs in
+ *   next, and re-sending it would file one person's tick under another's name. Stamped on write,
+ *   checked on read (queue.ts). Undefined before the session resolves — then nothing is filtered.
  */
 export function useTickQueue(
   listId: number,
   serverItems: readonly ListItemT[] | undefined,
   onApplied: () => void,
   serverSyncedAt?: number,
+  ownerId?: number,
 ): TickQueue {
-  const [queue, setQueue] = useState<QueuedTick[]>(() => loadQueue(listId));
+  const [queue, setQueue] = useState<QueuedTick[]>(() => loadQueue(listId, ownerId));
   const [failure, setFailure] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
 
@@ -102,6 +111,9 @@ export function useTickQueue(
   const queueRef = useRef(queue);
   const onAppliedRef = useRef(onApplied);
   onAppliedRef.current = onApplied;
+  // Read through a ref for the same reason as the queue: `send` is stable by design.
+  const ownerIdRef = useRef(ownerId);
+  ownerIdRef.current = ownerId;
 
   // Which attempts must not be made again, now that a flush can run on every poll.
   //   delivered — the server answered it. The entry itself lingers in the queue for a poll or two
@@ -113,7 +125,7 @@ export function useTickQueue(
   // Switching lists switches queues. Without this, opening a second list would inherit the first
   // list's pending taps and send them against rows that are not on it.
   useEffect(() => {
-    const restored = loadQueue(listId);
+    const restored = loadQueue(listId, ownerIdRef.current);
     queueRef.current = restored;
     setQueue(restored);
     setIsOffline(false);
@@ -122,6 +134,18 @@ export function useTickQueue(
     deliveredRef.current = new Set();
     inFlightRef.current = new Set();
   }, [listId]);
+
+  // The account id arrives WITH THE SESSION QUERY, one or two renders after the first read off the
+  // disk — so the filter `loadQueue` applies runs with `undefined` on mount and lets everything
+  // through. Re-reading the disk here would undo the retirements `dropSettled` has made since, so
+  // the already-loaded queue is filtered in place instead. Nothing to do in the common case, where
+  // every entry is this account's own.
+  useEffect(() => {
+    setQueue((current) => {
+      const next = current.filter((entry) => isOwnedBy(entry, ownerId));
+      return next.length === current.length ? current : next;
+    });
+  }, [ownerId]);
 
   useEffect(() => {
     queueRef.current = queue;
@@ -141,6 +165,11 @@ export function useTickQueue(
 
   const send = useCallback(
     async (entry: QueuedTick) => {
+      // Never send somebody else's tap. `loadQueue` already refuses them, but the account id
+      // arrives with the session query and the first render runs without it — for those few
+      // milliseconds a foreign entry read off the disk is in memory, and a list read that lands in
+      // that window would flush it under THIS user's session. The choke point is here.
+      if (!isOwnedBy(entry, ownerIdRef.current)) return;
       const key = attemptKey(entry);
       if (inFlightRef.current.has(key)) return;
       inFlightRef.current.add(key);
@@ -158,7 +187,14 @@ export function useTickQueue(
         setQueue((current) =>
           current.map((row) =>
             row.itemId === entry.itemId && row.at === entry.at
-              ? { itemId: row.itemId, isChecked: applied.is_checked, at: applied.state_at }
+              ? {
+                  itemId: row.itemId,
+                  isChecked: applied.is_checked,
+                  at: applied.state_at,
+                  // The restamp is the SAME tap with the server's clock on it — it keeps its owner,
+                  // or the entry would come back unattributed on the next read.
+                  owner: row.owner,
+                }
               : row,
           ),
         );
@@ -172,10 +208,13 @@ export function useTickQueue(
         }
         // A rejection: drop the tap and say why, rather than retrying it forever.
         setQueue((current) => dequeueTick(current, entry.itemId));
+        // WHY NOT `ui.detail`. That string is the SERVER's own sentence — English, written for a
+        // log. Printing it here put «shopping list is archived and read-only» on a Russian screen
+        // in a supermarket. `domainMessage` maps the CODE (the part that is a contract) to the
+        // Russian the map holds, and an unmapped code degrades to the screen's own true-but-vague
+        // sentence rather than leaking the raw text.
         setFailure(
-          ui.kind === "domain"
-            ? ui.detail
-            : "Не удалось отметить пункт — обновите список и попробуйте ещё раз.",
+          ui.kind === "domain" ? domainMessage(ui.code, TICK_FAILED) : TICK_FAILED,
         );
         onAppliedRef.current();
       } finally {
@@ -212,11 +251,12 @@ export function useTickQueue(
         // The moment of the TAP. Everything downstream — the optimistic overlay, the server's
         // merge, the other phones' merge — resolves races against this one number.
         at: new Date().toISOString(),
+        owner: ownerId,
       };
       setQueue((current) => enqueueTick(current, entry));
       void send(entry);
     },
-    [send],
+    [send, ownerId],
   );
 
   // THE FLUSH THAT ACTUALLY RUNS. A list read that came back is proof the network is alive at this

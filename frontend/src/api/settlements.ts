@@ -64,9 +64,31 @@ export interface SettlementWriteBody {
   date: string; // YYYY-MM-DD (required)
 }
 
-/** POST /api/settlements/ — record a payment (same-trip + from_payer != to_payer, server-enforced). */
-export async function createSettlement(body: SettlementWriteBody): Promise<SettlementT> {
-  const res = await api.post("/settlements/", body);
+/**
+ * POST /api/settlements/ — record a payment (same-trip + from_payer != to_payer, server-enforced).
+ *
+ * `idempotencyKey` is OPTIONAL and, when given, travels as the `Idempotency-Key` header — the same
+ * header the composite expense create already uses (expenses.ts:145). A transfer has no natural
+ * uniqueness (two identical payments between the same pair on the same day are legitimate), so
+ * without a key nothing downstream can tell a retry of one unanswered POST from a second real
+ * payment, and a retry writes a second amount into the ledger.
+ *
+ * The STABILITY CONTRACT is the caller's, exactly as in lib/idempotency: one key per submit
+ * ATTEMPT, re-used across retries of that attempt, freshly minted once the payload changes or the
+ * write succeeds. SettlePage holds it in a ref keyed by the payload.
+ *
+ * Sending it is safe against a server that does not read it yet: an unknown request header is
+ * ignored by DRF, the POST behaves exactly as before, and the only thing lost is the dedupe.
+ */
+export async function createSettlement(
+  body: SettlementWriteBody,
+  idempotencyKey?: string,
+): Promise<SettlementT> {
+  const res = await api.post(
+    "/settlements/",
+    body,
+    idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
+  );
   return Settlement.parse(res.data);
 }
 

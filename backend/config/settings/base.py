@@ -189,11 +189,26 @@ REST_FRAMEWORK = {
         # the log noise is bounded. Shared with the accept endpoint, which is authenticated but
         # consumes the same tokens.
         "invitation": "20/min",
-        # Phase 4. An avatar upload decodes an image and re-encodes it at 512x512 — the most
-        # CPU-expensive authenticated request in the API, on a EUR 6/mo VPS shared with Postgres.
+        # Phase 4. An avatar upload decodes an image and re-encodes it — expensive enough to be
+        # worth a scope of its own on a EUR 6/mo VPS shared with Postgres. It is NOT, however, the
+        # most expensive authenticated request in the API, whatever this comment used to claim:
+        # the avatar is downscaled to 512x512 BEFORE it is re-encoded, whereas a receipt is
+        # re-encoded at FULL resolution in its ORIGINAL format. Measured at each endpoint's own
+        # limits, one receipt upload costs 1.3x an avatar for a flat 6300x6300 PNG and 6.7x for
+        # the same image as WebP — 5.46 s of CPU and roughly 710 MB of peak RSS for a 69 KB
+        # request. If a future decision throttles "the expensive one" harder, that endpoint is
+        # the receipt (scope below), not this one.
         # Nobody legitimately changes their photo more than a handful of times in a minute, so the
         # rate is generous for a human and still bounds a scripted decode-loop.
         "avatar": "12/min",
+        # Phase 7 (finding 38). The receipt upload — see above for why it, not the avatar, is the
+        # heavyweight: 10 MB and 40 Mpx allowed against the avatar's 5 MB and 24 Mpx, re-encoded
+        # at full resolution. Three concurrent uploads of a small flat WebP are an OOM on a
+        # 2 vCPU / 4 GB box running three gunicorn workers next to Postgres. The rate lives HERE,
+        # with the others, so a deployment can tighten it without a code change;
+        # ``ReceiptUploadThrottle.get_rate`` keeps an identical fallback so deleting this line
+        # cannot silently turn the limit off.
+        "receipt": "12/min",
     },
 }
 
@@ -299,8 +314,11 @@ RECEIPTS_ROOT = MEDIA_ROOT / "receipts"
 # serves STATIC_ROOT only. The auth-gated ReceiptDetailView (Wave 3) is the ONLY read path —
 # a public media URL would bypass the trip-membership check (RESEARCH §Pattern 3 / Anti-Pattern).
 
-# Receipt storage alias — bound to the FileField via a callable in models.py so the alias
-# re-resolves per access (honors @override_settings(InMemoryStorage) in tests, Pitfall 3).
+# Receipt storage alias — bound to the FileField via a callable in models.py. The callable keeps
+# migrations from freezing a backend; it does NOT make the alias re-resolve per access, and this
+# comment used to promise that it did. ``FileField.__init__`` calls it once at import, so
+# @override_settings(STORAGES=...) never reaches the field — a test that wants an isolated store
+# must patch ``ReceiptPhoto._meta.get_field("file").storage`` instead.
 # v2 swaps BACKEND to "storages.backends.s3.S3Storage" (django-storages) — model/endpoints
 # unchanged (django-storages is intentionally NOT installed for v1, RESEARCH A1).
 STORAGES["receipts"] = {

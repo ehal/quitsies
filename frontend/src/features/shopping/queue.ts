@@ -13,12 +13,25 @@
 // A tie keeps the SERVER's row. Two taps in the same millisecond are indistinguishable, and
 // "whatever is already committed" is the only tie-break that gives every replica the same answer.
 
-/** One pending tick: which row, which way, and when the tap happened (ISO-8601, UTC). */
+/** One pending tick: which row, which way, when the tap happened (ISO-8601, UTC), and whose it is. */
 export interface QueuedTick {
   itemId: number;
   isChecked: boolean;
   /** The moment of the TAP — not of the send. This is the whole point of the queue. */
   at: string;
+  /**
+   * The ACCOUNT that made this tap.
+   *
+   * The queue lives in localStorage, which is per-device, not per-account. Signing out sweeps it
+   * (lib/useLogout.clearPerUserLocalState) and so does signing in — but neither runs if the tab
+   * dies in the gap between the tap and the sign-out, and what survives on that disk then belongs
+   * to the previous person. Re-sending it under the NEXT person's session writes their name onto
+   * somebody else's tick. So each entry carries its owner and `loadQueue` refuses the others.
+   *
+   * Optional: an entry written before this field existed cannot be attributed to anyone, and
+   * dropping a stranded tap on the strength of a guess is the one harm this guard must not do.
+   */
+  owner?: number;
 }
 
 /** The server-side shape this queue merges against (the fields it needs, nothing more). */
@@ -94,13 +107,32 @@ export function applyQueue<T extends MergeableItem>(
 // Persistence — the queue has to survive the tab being closed in a dead zone.  //
 // --------------------------------------------------------------------------- //
 
+/**
+ * Whether this entry may be acted on by `owner`.
+ *
+ * An UNSTAMPED entry belongs to nobody in particular and is allowed through; a stamped one is
+ * allowed only to the account that stamped it. When the reader has no account id (no session yet)
+ * nothing is filtered — the sign-in sweep is the belt for that case, this is the braces.
+ */
+export function isOwnedBy(entry: QueuedTick, owner?: number): boolean {
+  if (owner === undefined) return true;
+  return entry.owner === undefined || entry.owner === owner;
+}
+
 /** localStorage key for one list's pending ticks. Per list, so two open lists never collide. */
 export function queueStorageKey(listId: number): string {
   return `quitsies.shopping.queue.${listId}`;
 }
 
-/** Read a persisted queue. Any corruption reads as "nothing pending" rather than throwing. */
-export function loadQueue(listId: number): QueuedTick[] {
+/**
+ * Read a persisted queue. Any corruption reads as "nothing pending" rather than throwing.
+ *
+ * `owner` is the account reading it. Entries stamped with a DIFFERENT account are discarded: they
+ * are the previous user's unsent taps, left on this device by a tab that died before the sign-out
+ * sweep could run, and sending them now would file them under the wrong name. Entries with no
+ * stamp at all (written before the field existed) are kept — see {@link QueuedTick.owner}.
+ */
+export function loadQueue(listId: number, owner?: number): QueuedTick[] {
   try {
     const raw = window.localStorage.getItem(queueStorageKey(listId));
     if (!raw) return [];
@@ -112,7 +144,8 @@ export function loadQueue(listId: number): QueuedTick[] {
         entry !== null &&
         typeof (entry as QueuedTick).itemId === "number" &&
         typeof (entry as QueuedTick).isChecked === "boolean" &&
-        typeof (entry as QueuedTick).at === "string",
+        typeof (entry as QueuedTick).at === "string" &&
+        isOwnedBy(entry as QueuedTick, owner),
     );
   } catch {
     // A private-mode browser throws on localStorage access. Losing the queue is survivable;

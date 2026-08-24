@@ -105,6 +105,11 @@ class UserPhotoUploadView(APIView):
     parser_classes = [MultiPartParser]
     permission_classes = [IsAuthenticated]
     throttle_classes = [ScopedRateThrottle]
+    # The "avatar" scope exists because decoding and re-encoding an image is expensive — NOT
+    # because this is the most expensive authenticated request in the API. It is not: the avatar
+    # is downscaled to 512x512 before re-encoding, while the receipt upload re-encodes at full
+    # resolution in the original format, which measures 1.3x-6.7x this endpoint at each one's own
+    # limits. See the rate table in config/settings/base.py; the receipt has its own scope.
     throttle_scope = "avatar"
 
     @extend_schema(

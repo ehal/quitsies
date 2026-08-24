@@ -14,6 +14,8 @@ override is ever added, it MUST call ``self.check_object_permissions(request, ob
 """
 
 from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
 from rest_framework import status as http_status
 from rest_framework import viewsets
 from rest_framework.decorators import action
@@ -251,6 +253,51 @@ class PersonViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.Mo
         return Response(PersonSerializer(person).data, status=http_status.HTTP_200_OK)
 
 
+# =========================================================================== #
+# INVITATION SCHEMA SHAPES (finding 2).
+# =========================================================================== #
+# The four invitation endpoints are plain ``APIView``s, so drf-spectacular cannot guess anything
+# about them: each one was an "unable to guess serializer ... Ignoring view for now" error, which
+# means they were ABSENT from the generated document — and MEMBER-02 is exactly the flow a
+# telegram-bot or iOS client built from that document has to implement. The declarations below say
+# what the handlers actually answer with. They live here rather than in serializers.py because
+# they exist only for the schema; nothing instantiates them to serialize a response.
+
+
+class InvitationReadSerializer(InvitationSerializer):
+    """The pending-invite row as the GET returns it.
+
+    It exists ONLY to carry a return annotation on ``person_display_name``. The field is a
+    ``SerializerMethodField`` on the parent, and an unannotated one is typed ``string`` in the
+    document with a generation warning — which would say "always a name" about a field that is
+    ``null`` for every invite minted without a participant attached. Annotating the parent method
+    is the better fix and belongs to whoever next edits ``trips/serializers.py``; until then this
+    keeps the lie out of the contract without reaching into another module.
+    """
+
+    def get_person_display_name(self, obj) -> str | None:
+        return super().get_person_display_name(obj)
+
+
+class InvitationCreatedSerializer(InvitationReadSerializer):
+    """The POST response: the pending-invite row PLUS the two fields that exist only in it.
+
+    The raw token is returned exactly once, in this body, and is never stored or accepted in a
+    URL — so it is here and in no other shape on the surface.
+    """
+
+    token = serializers.CharField(
+        read_only=True, help_text="The raw single-use token. Returned once, here, and never again."
+    )
+    invite_path = serializers.CharField(
+        read_only=True, help_text="The FRONTEND route to share, i.e. /invite/{token}."
+    )
+
+    class Meta(InvitationReadSerializer.Meta):
+        fields = InvitationReadSerializer.Meta.fields + ["token", "invite_path"]
+        read_only_fields = fields
+
+
 class TripInvitationsView(APIView):
     """``/api/trips/{trip_id}/invitations/`` — list pending invites (GET) or mint one (POST).
 
@@ -268,6 +315,7 @@ class TripInvitationsView(APIView):
             Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
         )
 
+    @extend_schema(responses={200: InvitationReadSerializer(many=True)})
     def get(self, request, trip_id):
         """Pending invites only.
 
@@ -281,8 +329,13 @@ class TripInvitationsView(APIView):
             .select_related("person")
             .order_by("-created_at", "-id")
         )
-        return Response(InvitationSerializer(pending, many=True).data)
+        # The READ subclass, so the class that runs is the class the schema documents.
+        return Response(InvitationReadSerializer(pending, many=True).data)
 
+    @extend_schema(
+        request=InvitationCreateSerializer,
+        responses={201: InvitationCreatedSerializer},
+    )
     def post(self, request, trip_id):
         """Mint a single-use invite. The raw token is in THIS response and nowhere else, ever.
 
@@ -304,7 +357,7 @@ class TripInvitationsView(APIView):
         invitation, raw_token = create_invitation(
             trip=trip, created_by=request.user, person=person
         )
-        data = InvitationSerializer(invitation).data
+        data = InvitationReadSerializer(invitation).data
         data["token"] = raw_token
         data["invite_path"] = f"/invite/{raw_token}"
         return Response(data, status=http_status.HTTP_201_CREATED)
@@ -321,7 +374,11 @@ class TripInvitationDetailView(APIView):
 
     permission_classes = [IsAuthenticated, IsTripMember]
 
+    @extend_schema(request=None, responses={204: None})
     def delete(self, request, trip_id, pk):
+        """Revoke a pending invite. Send ``{"reason": "..."}``; a blank reason is a 400
+        (``REASON_REQUIRED``). OpenAPI has no slot for a DELETE body, so ``request=None`` is the
+        honest declaration — a documented body would be dropped from the document anyway."""
         trip = get_object_or_404(
             Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
         )
@@ -349,7 +406,12 @@ class InvitationPreviewView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = "invitation"
 
+    @extend_schema(
+        request=InvitationTokenSerializer,
+        responses={200: InvitationPreviewSerializer},
+    )
     def post(self, request):
+        """What the link shows a logged-out holder. Every failure is one 400 code."""
         body = InvitationTokenSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         invitation = resolve_invitation(body.validated_data["token"])
@@ -378,7 +440,9 @@ class InvitationAcceptView(APIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = "invitation"
 
+    @extend_schema(request=InvitationTokenSerializer, responses={200: TripSerializer})
     def post(self, request):
+        """Consume the token and join the trip. Answers with the trip the caller just joined."""
         body = InvitationTokenSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         trip = accept_invitation(raw_token=body.validated_data["token"], user=request.user)

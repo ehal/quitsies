@@ -250,3 +250,48 @@ describe("the archived line's «куплено …» day", () => {
     expect(within(row).getByText(/куплено Сегодня/)).toBeInTheDocument();
   });
 });
+
+// --------------------------------------------------------------------------- //
+// The bill an archived list became can be DELETED afterwards (voided receipt, personal charge).
+// The expense screen is active-only, so the arrow the card draws would land on a 404 — which is
+// why the server now ships `expense_status` next to `expense`, and why the card has to read it.
+// --------------------------------------------------------------------------- //
+describe("an archived list whose expense was deleted", () => {
+  function withDeletedExpense() {
+    server.use(
+      http.get("*/api/shopping/lists/", () =>
+        HttpResponse.json([
+          { ...greek.shoppingListCards[2], expense_status: "disabled" },
+        ]),
+      ),
+    );
+  }
+
+  it("stops being a link — there is nothing on the other side of it", async () => {
+    withDeletedExpense();
+    renderLists();
+    // The line is still there (it is the record of what was bought); it just does not pretend.
+    expect(await screen.findByText(/куплено/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Рынок/ })).toBeNull();
+  });
+
+  it("says the expense is gone instead of «расход создан»", async () => {
+    withDeletedExpense();
+    renderLists();
+    expect(await screen.findByText(/расход удалён/)).toBeInTheDocument();
+    expect(screen.queryByText(/расход создан/)).toBeNull();
+  });
+
+  it("still links while the expense is alive", async () => {
+    server.use(
+      http.get("*/api/shopping/lists/", () =>
+        HttpResponse.json([{ ...greek.shoppingListCards[2], expense_status: "active" }]),
+      ),
+    );
+    renderLists();
+    const row = (await screen.findByRole("link", { name: /Рынок/ })) as HTMLAnchorElement;
+    expect(row.getAttribute("href")).toBe(
+      `/trips/${greek.TRIP_ID}/expenses/${greek.EXPENSE_IDS.market}`,
+    );
+  });
+});

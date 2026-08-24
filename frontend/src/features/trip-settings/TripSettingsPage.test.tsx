@@ -36,6 +36,11 @@ function renderSettings() {
                 <ActiveTripProvider>
                   <Routes>
                     <Route path="settings" element={<TripSettingsPage />} />
+                    {/* A sentinel for the one in-app link this screen carries. It renders only
+                        when a CLIENT-SIDE transition happens: a bare <a href> is a document
+                        navigation, which jsdom does not perform, so the sentinel staying absent
+                        is exactly the full-reload regression. */}
+                    <Route path="members" element={<div>MEMBERS SCREEN</div>} />
                   </Routes>
                 </ActiveTripProvider>
               }
@@ -304,6 +309,22 @@ describe("TripSettingsPage — the trip itself", () => {
     expect(captured).toEqual({ name: "Наксос" });
     // The currency is the scale every stored amount was split on — it is stated, never editable.
     expect(screen.queryByLabelText("Валюта")).toBeNull();
+  });
+});
+
+describe("TripSettingsPage — the link out to «Участники»", () => {
+  it("navigates inside the SPA instead of reloading the document", async () => {
+    // The roster card points at the invite screen from the middle of a sentence. Written as a
+    // bare <a href> it was a full document navigation: React torn down, the app booted from zero
+    // with an empty cache — and on a dead mobile connection, the browser's error page instead of
+    // a running app, because there is deliberately no service worker.
+    const user = userEvent.setup();
+    renderSettings();
+    await waitForRoster();
+
+    await user.click(screen.getByRole("link", { name: "создайте приглашение" }));
+
+    expect(await screen.findByText("MEMBERS SCREEN")).toBeInTheDocument();
   });
 });
 

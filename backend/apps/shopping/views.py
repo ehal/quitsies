@@ -16,6 +16,8 @@ import hashlib
 import json
 
 from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import serializers
 from rest_framework import status as http_status
 from rest_framework import viewsets
 from rest_framework.decorators import action
@@ -58,6 +60,108 @@ from .services import (
     update_item,
     update_list,
 )
+
+# =========================================================================== #
+# READ SHAPES — documentation-only serializers (finding 2).
+# =========================================================================== #
+# Every read on this surface is a plain dict built by ``services.serialize_*`` rather than a
+# serializer, for the reason apps/shopping/serializers.py states: a list card is a computed view
+# (progress, presence, freshness), not a model row. That is a fine runtime decision and a terrible
+# CONTRACT decision, because drf-spectacular then falls back to ``serializer_class`` and documents
+# all eight operations here as taking AND returning ``ShoppingListWrite`` — a body of
+# ``{name, is_alcohol}`` for a checkout that actually answers ``{expense, list, new_list}``, and a
+# 200 where three of them answer 201. CLAUDE.md calls the generated document the contract the bot
+# and the iOS client are built from, so the shapes below MIRROR the service dicts field for field.
+#
+# They are declared here, next to the views that reference them, deliberately: serializers.py is
+# explicitly the WRITE-validation module ("Reads are NOT serializers"), and nothing here is ever
+# instantiated to serialize anything — they exist only so ``@extend_schema`` has something true to
+# point at. Keep them in step with ``services.serialize_list`` / ``serialize_item``; the schema
+# gate in tests/backend/test_schema_shopping_trips.py fails when they drift.
+
+
+def _list_card_fields():
+    """The ``serialize_list`` shape (Л1 card). A factory — every serializer needs its OWN field
+    instances, and the detail shape below reuses these plus ``items``."""
+    return {
+        "id": serializers.IntegerField(),
+        "trip": serializers.IntegerField(),
+        "name": serializers.CharField(max_length=80),
+        "is_alcohol": serializers.BooleanField(),
+        "state": serializers.ChoiceField(choices=["active", "archived"]),
+        "archived_at": serializers.DateTimeField(allow_null=True),
+        # The expense this list became at checkout, and whether that bill is still alive — NULL
+        # when it never became one (``expense_status`` is "active" / "disabled" otherwise).
+        "expense": serializers.IntegerField(allow_null=True),
+        "expense_status": serializers.ChoiceField(
+            choices=["active", "disabled"], allow_null=True
+        ),
+        "total_count": serializers.IntegerField(),
+        "open_count": serializers.IntegerField(),
+        "updated_at": serializers.DateTimeField(),
+        #: Person ids of the OTHER members currently looking at the list (never the viewer).
+        "present": serializers.ListField(child=serializers.IntegerField()),
+    }
+
+
+def _item_fields():
+    """The ``serialize_item`` shape — one row."""
+    return {
+        "id": serializers.IntegerField(),
+        "list": serializers.IntegerField(),
+        "title": serializers.CharField(max_length=120),
+        "qty_text": serializers.CharField(max_length=32, allow_blank=True),
+        "is_alcohol": serializers.BooleanField(),
+        "added_by_person": serializers.IntegerField(allow_null=True),
+        "is_checked": serializers.BooleanField(),
+        "checked_by_person": serializers.IntegerField(allow_null=True),
+        "checked_at": serializers.DateTimeField(allow_null=True),
+        #: The authoritative timestamp of the tick's state (see ``ItemPatchSerializer``).
+        "state_at": serializers.DateTimeField(),
+    }
+
+
+# Built ONCE and reused: ``type()``-ing a second class under an already-registered component name
+# is how a schema grows two different definitions of the same thing.
+ShoppingListItemSchema = type("ShoppingListItem", (serializers.Serializer,), _item_fields())
+ShoppingListCardSchema = type("ShoppingListCard", (serializers.Serializer,), _list_card_fields())
+ShoppingListDetailSchema = type(
+    "ShoppingListDetail",
+    (serializers.Serializer,),
+    {**_list_card_fields(), "items": ShoppingListItemSchema(many=True)},
+)
+ShoppingListCreateSchema = type(
+    "ShoppingListCreate",
+    (serializers.Serializer,),
+    {
+        # The view resolves the trip from the BODY (falling back to ``?trip=``) and 404s without
+        # one — so a client built from a schema that omitted it could not create a list at all.
+        "trip": serializers.IntegerField(),
+        "name": serializers.CharField(max_length=80),
+        "is_alcohol": serializers.BooleanField(required=False, default=False),
+    },
+)
+ShoppingPresenceSchema = type(
+    "ShoppingPresence",
+    (serializers.Serializer,),
+    {"present": serializers.ListField(child=serializers.IntegerField())},
+)
+ShoppingCheckoutResultSchema = type(
+    "ShoppingCheckoutResult",
+    (serializers.Serializer,),
+    {
+        # The very body POST /api/expenses/ returns ({expense, breakdown, balances}); documented as
+        # a free object for the same reason the expense endpoints document it that way.
+        "expense": serializers.DictField(
+            help_text="The {expense, breakdown, balances} body POST /api/expenses/ returns."
+        ),
+        "list": ShoppingListDetailSchema(),
+        "new_list": ShoppingListDetailSchema(
+            allow_null=True, help_text="The carry-over list, or null when nothing was left over."
+        ),
+    },
+)
+
 
 #: Service codes that are CONFLICTS rather than bad requests (mirrors ``expenses.views``).
 _CONFLICT_CODES = frozenset({LIST_ALREADY_ARCHIVED, LIST_GONE})
@@ -115,6 +219,18 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
     # ----------------------------------------------------------------------- #
     # Л1 — the browse screen.
     # ----------------------------------------------------------------------- #
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "trip",
+                int,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                description="The trip whose lists to return. Absent or unparseable -> 404.",
+            )
+        ],
+        responses={200: ShoppingListCardSchema(many=True)},
+    )
     def list(self, request, *args, **kwargs):
         """Every list of one trip, newest first, each with its progress + presence.
 
@@ -139,7 +255,12 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
         ]
         return Response(payload)
 
+    @extend_schema(
+        request=ShoppingListCreateSchema,
+        responses={201: ShoppingListCardSchema},
+    )
     def create(self, request, *args, **kwargs):
+        """A new list on a trip the caller belongs to. 201 with the fresh (empty) card."""
         trip = self._scoped_trip()
         s = ShoppingListWriteSerializer(data=request.data)
         s.is_valid(raise_exception=True)
@@ -151,6 +272,7 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
     # ----------------------------------------------------------------------- #
     # Л2 — one list, polled.
     # ----------------------------------------------------------------------- #
+    @extend_schema(responses={200: ShoppingListDetailSchema, 304: None})
     def retrieve(self, request, *args, **kwargs):
         """The list + every row + who else is looking at it, with a conditional-GET ETag."""
         shopping_list = self.get_object()
@@ -164,15 +286,23 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
             return Response(status=http_status.HTTP_304_NOT_MODIFIED, headers=headers)
         return Response(payload, headers=headers)
 
+    @extend_schema(
+        request=ShoppingListPatchSerializer, responses={200: ShoppingListDetailSchema}
+    )
     def partial_update(self, request, *args, **kwargs):
+        """Rename a list / flip its alcohol default. Answers with the full detail shape."""
         shopping_list = self.get_object()
         s = ShoppingListPatchSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         update_list(shopping_list=shopping_list, actor=request.user, **s.validated_data)
         return Response(serialize_list_detail(shopping_list, viewer=request.user))
 
+    @extend_schema(request=None, responses={204: None})
     def destroy(self, request, *args, **kwargs):
-        """Audited soft-delete (reason required) — never a hard delete."""
+        """Audited soft-delete — never a hard delete. Send ``{"reason": "..."}``; a blank
+        one is a 400 (``REASON_REQUIRED``). OpenAPI has no slot for a DELETE body, so the
+        field cannot be expressed here — hence ``request=None`` rather than a body the
+        document would drop silently."""
         shopping_list = self.get_object()
         disable_list(
             shopping_list=shopping_list,
@@ -181,6 +311,9 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
         )
         return Response(status=http_status.HTTP_204_NO_CONTENT)
 
+    @extend_schema(
+        request=ItemBulkAddSerializer, responses={201: ShoppingListItemSchema(many=True)}
+    )
     @action(detail=True, methods=["post"], url_path="items")
     def add_items(self, request, pk=None):
         """Bulk quick-add: «строка = пункт» arrives as one action, not N."""
@@ -200,6 +333,7 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
             [serialize_item(item) for item in created], status=http_status.HTTP_201_CREATED
         )
 
+    @extend_schema(request=None, responses={200: ShoppingPresenceSchema})
     @action(detail=True, methods=["post"])
     def presence(self, request, pk=None):
         """Heartbeat: «Толя и Вика сейчас в списке». Returns the current presence, so one call
@@ -210,6 +344,10 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
             {"present": present_person_ids(shopping_list, exclude_user=request.user)}
         )
 
+    @extend_schema(
+        request=CheckoutSerializer,
+        responses={201: ShoppingCheckoutResultSchema, 409: None},
+    )
     @action(detail=True, methods=["post"])
     def checkout(self, request, pk=None):
         """Л4 «Мы на кассе» — one transaction: expense + composition + carry-over + archive."""
@@ -255,7 +393,9 @@ class ListItemViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
     def get_queryset(self):
         return super().get_queryset().select_related("shopping_list", "trip")
 
+    @extend_schema(request=ItemPatchSerializer, responses={200: ShoppingListItemSchema})
     def partial_update(self, request, *args, **kwargs):
+        """Tick / untick a row (with its offline clock) and/or edit its text."""
         item = self.get_object()
         s = ItemPatchSerializer(data=request.data)
         s.is_valid(raise_exception=True)
@@ -272,7 +412,10 @@ class ListItemViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
             item = update_item(item=item, actor=request.user, **text_fields)
         return Response(serialize_item(item))
 
+    @extend_schema(request=None, responses={204: None})
     def destroy(self, request, *args, **kwargs):
+        """Audited soft-delete of one row. Send ``{"reason": "..."}`` — see the list
+        endpoint's DELETE for why that body cannot appear in the schema."""
         item = self.get_object()
         disable_item(item=item, actor=request.user, reason=request.data.get("reason", ""))
         return Response(status=http_status.HTTP_204_NO_CONTENT)

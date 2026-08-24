@@ -61,6 +61,24 @@ describe("listingHref — what may become an href", () => {
     expect(listingHref("   ")).toBeNull();
   });
 
+  it("strips the WHOLE C0 block, exactly as the server's probe does", () => {
+    // The two probes must answer one question one way. The server keeps every character with
+    // `ord(ch) > 0x20` (apps/expenses/serializers.py validate_listing_url); this one used to
+    // strip JS `\s`, which misses `\x01`-`\x08` and `\x0e`-`\x1b` — so a value the server
+    // rejects at the write boundary was still recognised as a link here. Legacy rows written
+    // before the server's guard existed are exactly the ones this second lock is for.
+    expect(listingHref("\u0001javascript:alert(1)")).toBeNull();
+    expect(listingHref("java\u0001script:alert(1)")).toBeNull();
+    expect(listingHref("java\u001bscript:alert(1)")).toBeNull();
+    expect(listingHref("\u0008data:text/html,x")).toBeNull();
+  });
+
+  it("leaves a Unicode space alone — the server does too, and it is not a scheme", () => {
+    // U+00A0 is NOT removed from an `href` by an HTML parser, so it cannot hide a scheme.
+    // Both ends now accept it, and the missing `https?://` prefix is what keeps it inert.
+    expect(listingHref("java\u00a0script:alert(1)")).toBe("https://java\u00a0script:alert(1)");
+  });
+
   it("does not mistake a path containing the word javascript for the scheme", () => {
     expect(listingHref("example.com/javascript:guide")).toBe(
       "https://example.com/javascript:guide",
