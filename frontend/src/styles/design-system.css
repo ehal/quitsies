@@ -513,6 +513,18 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
      had one). Under `viewport-fit=cover` its confirm buttons — «Удалить расход», «Сохранить» —
      would sit under the home indicator, which is exactly where a mis-tap is expensive. */
   padding-bottom: env(safe-area-inset-bottom);
+  /* Ф7 — THE SHEET IS THE SCROLL CONTAINER, and it has to say so here rather than per sheet.
+     `position: fixed; bottom: 0` grows UPWARD out of the viewport, and a fixed element does not
+     extend the document's scroll range, so anything above the top edge was unreachable: the
+     checkout sheet on a six-person trip measures 761px against a phone's ~659px visible area, and
+     its heading and its total field sat off-screen with nothing to scroll. The sheet also covers
+     the scrim at that height, so the tap-outside exit was gone too — a modal with no way out and
+     no way to its own first field. The cap leaves --sp-8 of scrim reachable at the top on a phone;
+     `dvh` (not `vh`) so a collapsing browser chrome does not push the bottom under the toolbar. */
+  max-height: calc(100dvh - var(--sp-8));
+  overflow-y: auto;
+  /* A sheet that has scrolled to its end must not hand the gesture to the page behind it. */
+  overscroll-behavior: contain;
 }
 .sheet-grip { width: 40px; height: 4px; border-radius: 2px; background: var(--border-strong); margin: var(--sp-3) auto var(--sp-1); }
 @keyframes sheet-up { from { transform: translate(-50%, 100%); } to { transform: translate(-50%, 0); } }
@@ -520,7 +532,10 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 @media (min-width: 1024px) {
   /* Centred dialog at >=1024px — it is no longer bottom-anchored, so the safe-area padding would
      just be dead space. */
-  .sheet { bottom: auto; top: 50%; transform: translate(-50%, -50%); max-width: 480px; border-radius: var(--r-lg); animation: dialog-in var(--dur-base) var(--ease-out); padding-bottom: 0; }
+  /* Centred means an over-tall dialog loses BOTH ends — heading above the viewport, confirm
+     button below it — so the cap is tighter here than the phone's and leaves the scrim clickable
+     on all four sides. */
+  .sheet { bottom: auto; top: 50%; transform: translate(-50%, -50%); max-width: 480px; max-height: min(80dvh, 720px); border-radius: var(--r-lg); animation: dialog-in var(--dur-base) var(--ease-out); padding-bottom: 0; }
   @keyframes dialog-in { from { opacity: 0; transform: translate(-50%, calc(-50% + 8px)); } to { opacity: 1; transform: translate(-50%, -50%); } }
   .sheet-grip { display: none; }
 }

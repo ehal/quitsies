@@ -133,19 +133,39 @@ export const balancesAllSettled: BalancesT = {
 
 // --------------------------------------------------------------------------- //
 // History — a flat Paginated(ExpenseRead) feed (active rows + one disabled row). ExpenseRead =
-// {id,trip,category,title,date,total,status,payers,created_by,created_at}. total is a STRING.
-// `payers` (UX-11) is the row's list of payer PERSON IDS — the catamaran is deliberately a SPLIT
+// {id,trip,category,title,date,total,status,payers,booking,created_by,created_at}. total is a STRING.
+// `payers` (UX-11) is the row's list of payer PERSON IDS — the market run is deliberately a SPLIT
 // bill (two payers) and the comped Free-walking-tour has none, so both meta readings are
 // exercised. Still NO server day-grouping / participant count / alcohol amount on a list row.
+//
+// Ф6 — THE CATAMARAN ROW IS THE BOOKING, in the shape the server actually emits for it
+// (tests/backend/test_bookings_api.py::TestFeedRow): `total` is the €50 DEPOSIT — the only money
+// that has moved and the only money balances divide — and the €240 price lives in the `booking`
+// summary beside it. It used to be a plain €240 two-payer excursion here while
+// `catamaranBookingDetail` below told the €50 booking story under the SAME id, so a feed→card
+// test read two different bills, and no feed test could tell «the row shows the price» from «the
+// row shows the deposit»: in the fixture world they were one number.
 // --------------------------------------------------------------------------- //
 export const expenseRows: ExpenseReadT[] = [
-  { id: EXPENSE_IDS.catamaran, trip: TRIP_ID, title: "", category: CATEGORY_IDS.excursion, date: "2026-05-03", total: "240.00", status: "active", payers: [PERSON_IDS.zhenya, PERSON_IDS.tolya], created_by: 42, created_at: "2026-05-03T18:00:00Z" },
+  { id: EXPENSE_IDS.catamaran, trip: TRIP_ID, title: "Катамаран", category: CATEGORY_IDS.excursion, date: "2026-05-03", total: "50.00", status: "active", payers: [PERSON_IDS.zhenya], booking: { status: "booked", cancel_outcome: null, full_price: "240.00" }, created_by: 42, created_at: "2026-05-03T18:00:00Z" },
   { id: EXPENSE_IDS.taverna, trip: TRIP_ID, title: "Ужин в таверне", category: CATEGORY_IDS.food, date: "2026-05-02", total: "186.40", status: "active", payers: [PERSON_IDS.zhenya], created_by: 42, created_at: "2026-05-02T20:15:00Z" },
-  { id: EXPENSE_IDS.market, trip: TRIP_ID, title: "", category: CATEGORY_IDS.store, date: "2026-05-01", total: "23.80", status: "active", payers: [PERSON_IDS.tolya], created_by: 42, created_at: "2026-05-01T11:30:00Z" },
+  { id: EXPENSE_IDS.market, trip: TRIP_ID, title: "", category: CATEGORY_IDS.store, date: "2026-05-01", total: "23.80", status: "active", payers: [PERSON_IDS.tolya, PERSON_IDS.vika], created_by: 42, created_at: "2026-05-01T11:30:00Z" },
   { id: EXPENSE_IDS.freeTour, trip: TRIP_ID, title: "", category: CATEGORY_IDS.excursion, date: "2026-05-01", total: "0.00", status: "active", payers: [], created_by: 42, created_at: "2026-05-01T09:30:00Z" },
   // A soft-deleted row — rendered struck-through with a Restore control.
   { id: EXPENSE_IDS.disabledSnacks, trip: TRIP_ID, title: "", category: CATEGORY_IDS.store, date: "2026-05-01", total: "12.00", status: "disabled", payers: [PERSON_IDS.timofey], created_by: 42, created_at: "2026-05-01T16:00:00Z" },
 ];
+
+/**
+ * The same catamaran row AFTER «Отменить бронь → Сгорела»: the expense stays ACTIVE on the €50 that
+ * was already handed over (services.cancel_booking), only `booking.status` moves. This is the row
+ * the brief requires to read «Катамаран (отменено)» — without the marker it is indistinguishable
+ * from an ordinary paid excursion. Kept OUT of `expenseRows` (the feed carries the open booking),
+ * so a test asks for it explicitly.
+ */
+export const burnedBookingRow: ExpenseReadT = {
+  ...expenseRows[0],
+  booking: { status: "cancelled", cancel_outcome: "burned", full_price: "240.00" },
+};
 
 /** A cursor page of the history feed (next === null => last page). */
 export const historyPage: { next: string | null; previous: string | null; results: ExpenseReadT[] } = {

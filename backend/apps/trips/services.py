@@ -45,6 +45,14 @@ CATEGORY_NAME_TAKEN = "CATEGORY_NAME_TAKEN"
 #: with one tap and not undoable from the same screen. Mapped to HTTP 400.
 CATEGORY_LAST_ACTIVE = "CATEGORY_LAST_ACTIVE"
 
+#: an attempt to re-point a SELF-SETTLING participant at someone else's wallet after the ACTIVE
+#: ledger already names them. Every expense freezes its own overlay snapshot (CC-23), so the bills
+#: recorded while they held their own wallet keep rolling onto it — while ``SettlementSerializer``
+#: refuses any transfer naming a dependent. The balances screen would go on offering an edge that
+#: the settlements endpoint answers 400 to: a debt that can be neither paid nor hidden for the rest
+#: of the trip. Mapped to HTTP 400. Twin of ``expenses.services.PERSON_IN_LEDGER``.
+PAYER_IN_LEDGER = "PAYER_IN_LEDGER"
+
 #: Sentinel for "this optional argument was not supplied". Needed wherever ``None`` is itself a
 #: meaningful value — ``Person.settled_by=None`` means "settles for themselves", so a plain
 #: ``None`` default would make every rename silently detach the person from their payer.
@@ -486,6 +494,54 @@ def create_person(*, trip, actor, display_name, settled_by=None):
     return person
 
 
+def assert_person_may_stop_being_a_payer_node(person):
+    """Raise ``PAYER_IN_LEDGER`` if ``person`` still holds their own wallet in the ACTIVE ledger.
+
+    The twin of ``expenses.services.assert_person_not_in_ledger``: that one refuses to REMOVE
+    someone the ledger still names, this one refuses to move their WALLET. Both protect the same
+    thing — money already recorded against a person must stay reachable — and both are free before
+    the first recorded expense and refused after it, the same bargain ``CATEGORY_ALCOHOL_LOCKED``
+    strikes.
+
+    Why the move is not merely cosmetic: every expense freezes its overlay snapshot when it is
+    written (CC-23, deliberately — re-resolving old bills through today's graph would silently
+    rewrite recorded money), so a bill paid or eaten while this person settled for themselves keeps
+    its balance on THEIR payer node. Re-pointing them makes that node a dependent, and
+    ``SettlementSerializer`` rejects any transfer whose ``from_payer``/``to_payer`` settles via
+    someone else. The balances screen keeps offering the edge, the settlements endpoint keeps
+    answering 400, and the error's own advice ("record it against their payer node instead") is
+    unusable because that node is the other side of the very same edge.
+
+    ACTIVE ledger only, for the same reason the removal guard gives: a tombstoned expense
+    contributes nothing to any balance, and refusing on its account would make the roster
+    permanently unreconfigurable after any correction.
+
+    The predicate is spelled out here rather than borrowed from the removal guard because the two
+    ask subtly different questions. The sibling looks only at whether the Participation/Payment
+    ROWS are active; balances are folded over active EXPENSES, so what matters here is the status
+    of the expense those rows hang off — one join further out. (They coincide only while disabling
+    an expense also tombstones its children, which is not something this guard should depend on.)
+    """
+    # Local import: apps.trips must not import apps.expenses at module scope (the DELETE guard in
+    # views.py reaches across the same way).
+    from apps.expenses.models import Participation, Payment, Settlement
+
+    active = {"expense__status": "active"}
+    carries_balance = (
+        Participation.objects.filter(person=person, **active).exists()
+        or Payment.objects.filter(payer=person, **active).exists()
+        or Settlement.objects.filter(from_payer=person).exists()
+        or Settlement.objects.filter(to_payer=person).exists()
+    )
+    if carries_balance:
+        raise DomainValidationError(
+            PAYER_IN_LEDGER,
+            "This participant already appears in recorded expenses or transfers while settling "
+            "for themselves, so they can no longer be moved onto someone else's wallet — the "
+            "balance already recorded against them could never be transferred away.",
+        )
+
+
 @transaction.atomic
 def update_person(*, person, actor, display_name=None, settled_by=_UNSET):
     """Rename a participant and/or re-point their payer overlay, audited as an ``edit``.
@@ -496,6 +552,9 @@ def update_person(*, person, actor, display_name=None, settled_by=_UNSET):
 
     Writes nothing when nothing changes: an audit row recording no change is noise in the one log
     that has to stay readable.
+
+    Re-pointing a SELF-SETTLING participant is refused once the active ledger already names them
+    (``PAYER_IN_LEDGER``) — see the guard above for why that particular move strands money.
     """
     before = serialize_snapshot(person)
     changed = []
@@ -505,6 +564,14 @@ def update_person(*, person, actor, display_name=None, settled_by=_UNSET):
     if settled_by is not _UNSET:
         new_payer_id = settled_by.pk if settled_by is not None else None
         if new_payer_id != person.settled_by_id:
+            # NULL -> payer is the ONE direction that can strand money: it takes a wallet away,
+            # and the frozen snapshots of everything recorded so far keep charging it. The other
+            # direction (payer -> NULL) hands a wallet BACK, so no edge can become unsettleable by
+            # it, and moving a dependent between payers leaves both nodes' settling status alone —
+            # neither is guarded. Demoting a payer that still has dependents is already refused
+            # earlier, by validate_overlay/Person.clean.
+            if person.settled_by_id is None and new_payer_id is not None:
+                assert_person_may_stop_being_a_payer_node(person)
             person.settled_by = settled_by
             changed.append("settled_by")
 

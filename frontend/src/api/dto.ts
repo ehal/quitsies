@@ -632,6 +632,8 @@ export type CategoryKindT = z.infer<typeof CategoryKind>;
 export type BookingT = z.infer<typeof BookingRead>;
 export type BookingStatusT = z.infer<typeof BookingStatus>;
 export type BookingOutcomeT = z.infer<typeof BookingOutcome>;
+/** The list-row booking summary (status + outcome + full price) — what a FEED row may read. */
+export type BookingSummaryT = z.infer<typeof BookingSummary>;
 export type ExpenseMessageT = z.infer<typeof ExpenseMessage>;
 export type RemindersT = z.infer<typeof Reminders>;
 export type CategoryListT = z.infer<typeof CategoryList>;

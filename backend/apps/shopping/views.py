@@ -90,8 +90,12 @@ class ShoppingListViewSet(TripScopedQuerysetMixin, viewsets.GenericViewSet):
     serializer_class = ShoppingListWriteSerializer
 
     def get_queryset(self):
-        """Membership-scoped (the IDOR guard) + the additive ``?trip=`` narrowing."""
-        qs = super().get_queryset().select_related("trip")
+        """Membership-scoped (the IDOR guard) + the additive ``?trip=`` narrowing.
+
+        ``expense`` is joined because every card reports whether the bill it became is still
+        alive; without the join Л1 would issue one extra query per archived list.
+        """
+        qs = super().get_queryset().select_related("trip", "expense")
         trip_id = parse_optional_trip_filter(self.request.query_params.get("trip"))
         if trip_id is not None:
             qs = qs.filter(trip_id=trip_id)

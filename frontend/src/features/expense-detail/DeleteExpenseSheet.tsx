@@ -8,9 +8,16 @@
 //     ALREADY_DISABLED → surfaced as a calm conflict banner (the row is already hidden).
 //
 // On success: the «Расход скрыт» Toast fires and the affected server-owned views are invalidated —
-// balances, history, reports, and THIS expense detail (so it re-fetches as status:"disabled" and the
-// page flips to the soft-deleted/Restore reading). DELETE returns 204 (no body); nothing is computed
-// here. The Sheet primitive focuses with { preventScroll: true } (never the scroll-on-focus API).
+// balances, history, reports, REMINDERS (a soft-delete drops the row out of GET /trips/:id/
+// reminders/, and that key is deliberately separate from `balances`), and THIS expense detail.
+// DELETE returns 204 (no body); nothing is computed here. The Sheet primitive focuses with
+// { preventScroll: true } (never the scroll-on-focus API).
+//
+// THE INVALIDATIONS ARE NOT AWAITED. `retrieve` is active-only server-side, so the detail re-fetch
+// this fires answers 404 and react-query spends its default four attempts with backoff on it —
+// awaiting them held the sheet on «Удаляем…» with both buttons dead for ~7 seconds after a DELETE
+// that had already succeeded. Firing them and closing is correct either way: invalidation is a
+// cache instruction, not a step of the write.
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -44,15 +51,16 @@ export function DeleteExpenseSheet({ open, expenseId, tripId, onClose, onDeleted
 
   const mutation = useMutation({
     mutationFn: (r: string) => deleteExpense(expenseId, r),
-    onSuccess: async () => {
-      // The ledger/balances are server-owned — invalidate every dependent view so the soft-delete is
-      // reflected (the detail re-fetches as disabled → the page shows Restore). Never recompute.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
-      ]);
+    onSuccess: () => {
+      // The ledger/balances are server-owned — invalidate every dependent view so the soft-delete
+      // is reflected. Never recompute. `reminders` is in the list because compute_trip_reminders
+      // filters BOTH its lists by expense__status = ACTIVE: without this call the balances screen
+      // keeps a booking banner pointing at a row that is now hidden.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) });
       onDeleted?.();
       onClose();
     },

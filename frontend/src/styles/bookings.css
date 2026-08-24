@@ -230,21 +230,35 @@
 
 /* The pin control is a quiet affordance until the row is hovered or it is focused — a bell on
    every bubble at full strength would compete with the messages themselves. It stays fully opaque
-   on focus so keyboard users are never chasing an invisible target. */
+   on focus so keyboard users are never chasing an invisible target.
+
+   Ф7 — QUIET IS A COLOUR STEP, NOT AN ALPHA. `opacity: 0.55` on --fg-subtle painted the bell at
+   2.18:1 in light and 2.47:1 in dark, against the 3:1 floor for a non-text control (WCAG 1.4.11).
+   Rest is the ONLY state a touch user ever sees — there is no hover on a phone and no focus before
+   the tap — so the one visible hint that a message can be pinned was invisible to them, and to
+   anyone on a bright screen. The subordination the comment above wants is now carried by the token
+   step (--fg-subtle beside --fg text) instead, which reads the same and measures 5.07/5.20.
+   Ф5 (shopping.css) and Ф6 below fixed this same class of bug the same way.
+   The box is also a real target: a 15px glyph in --sp-1 padding was 23x23, under the 24x24 floor
+   of WCAG 2.5.8, so it takes the 44px `.icon-btn` idiom of the design system. */
 .thread-pin-btn {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   border: 0;
   background: transparent;
   color: var(--fg-subtle);
   padding: var(--sp-1);
   border-radius: var(--r-sm);
   cursor: pointer;
-  opacity: 0.55;
-  transition: opacity 120ms ease-out;
+  transition: color 120ms ease-out;
 }
 .thread-msg:hover .thread-pin-btn,
 .thread-pin-btn:focus-visible {
-  opacity: 1;
+  color: var(--fg);
 }
 
 .thread-compose {

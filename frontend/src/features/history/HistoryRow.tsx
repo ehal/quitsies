@@ -35,7 +35,7 @@ import { Link } from "react-router-dom";
 
 import { CategoryIcon, Icon, Money } from "../../components";
 import { pluralRu } from "../../lib/plural";
-import type { ExpenseReadT } from "../../api/dto";
+import type { BookingSummaryT, ExpenseReadT } from "../../api/dto";
 import type { LedgerRow } from "./historyMerge";
 
 /** A disabled ExpenseRead MAY carry audit fields (who/reason) once the backend exposes them
@@ -72,6 +72,21 @@ export interface HistoryRowProps {
 /** True when a money string is zero (any sign / fraction width) — the calm comped reading. */
 function isZeroMoney(value: string): boolean {
   return /^[+-]?0(\.0+)?$/.test(value.trim());
+}
+
+/**
+ * The row's name, with the «(отменено)» marker a CANCELLED booking has to carry.
+ *
+ * «Сгорела» is the outcome that leaves the expense ACTIVE on the money already handed over, so
+ * without the marker the feed shows an ordinary paid bill for an excursion nobody went on —
+ * phase-6-bookings.md:23 spells the reading out: «в ленте остаётся „Катамаран (отменено)“ на €50».
+ * (The other outcome, «вернули», soft-deletes the expense, so that row leaves through the disabled
+ * branch above and never reaches here.) The marker says WHAT HAPPENED and nothing about money: the
+ * <Money> beside it stays the server's own `total`, unchanged and unrecomputed.
+ */
+function rowName(title: string, categoryLabel: string, booking: BookingSummaryT | null): string {
+  const name = title || categoryLabel;
+  return booking?.status === "cancelled" ? `${name} (отменено)` : name;
 }
 
 /**
@@ -147,6 +162,10 @@ export function HistoryRow({
   const label = categoryName(e.category);
   const zero = isZeroMoney(e.total);
   const paidBy = payerLabel(e.payers ?? [], personName);
+  // Ф6 — the row's own booking summary (absent on an ordinary bill, and on a feed served by a
+  // build older than the field). The row reads STATUS only; the money on it stays `e.total`.
+  const booking: BookingSummaryT | null = e.booking ?? null;
+  const name = rowName(e.title, label, booking);
 
   // Soft-deleted expense — inert, struck-through, with who/reason + a Restore control.
   if (e.status === "disabled") {
@@ -158,7 +177,7 @@ export function HistoryRow({
           <CategoryIcon name={label} size={19} />
         </span>
         <span className="x-main">
-          <span className="x-name">{e.title || label}</span>
+          <span className="x-name">{name}</span>
           <span className="x-del-meta">
             {who ? (
               <>
@@ -201,7 +220,7 @@ export function HistoryRow({
       <span className="x-main">
         {/* UX-08: the bill's own name leads when it has one, with the category demoted to the meta
             line — that is what makes a 50-row history scannable. */}
-        <span className="x-name">{e.title || label}</span>
+        <span className="x-name">{name}</span>
         {/* The meta line names the payer, and prefixes the category ONLY when the row's own name is
             something else — repeating «Еда» directly under a row already titled «Еда» is the same
             duplication fix 6 removes from the expense card. */}

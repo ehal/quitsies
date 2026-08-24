@@ -15,11 +15,27 @@ Two forward steps, both idempotent so a re-run (or a partially applied earlier a
    partial ``uq_category_trip_name_active`` constraint would reject a second active row with that
    name, and a trip that already invented its own «Жильё» must keep the one it configured.
 
-REVERSE deliberately only un-kinds — it flips both back to ``"plain"`` and leaves the «Жильё» rows
-standing. Deleting them would be a HARD delete of user-visible categories in a project whose first
+REVERSE un-kinds «Экскурсия» ONLY, and leaves every «Жильё» row exactly as it stands — kind and
+all. Deleting those rows would be a HARD delete of user-visible categories in a project whose first
 rule is that nothing is ever hard-deleted, and by the time anyone unwinds this migration a real
 booking may already be filed under one (the FK is PROTECT, so the delete would fail anyway — but
 loudly, halfway through, which is worse than not trying).
+
+And because the rows survive, un-kinding them is NOT REVERSIBLE: step 2 skips any trip that already
+has an active «Жильё», so the next forward pass — the reapply half of a release rollback — walks
+straight past the rows it just demoted and leaves them ``plain`` forever. Every existing trip then
+reads ``supports_stay == False``: the form stops offering check-in/check-out, the address, the link
+and the deposit, and a villa already filed under it can no longer be edited at all
+(``BOOKING_NOT_ALLOWED``), while trips created afterwards get ``stay`` from ``_DEFAULT_CATEGORIES``
+and the fleet splits in two without a single error message. «Экскурсия» does not have this problem
+— step 1 re-promotes any active plain one, so it round-trips by construction.
+
+Healing it from the forward side instead (promote every active «Жильё» to ``stay``) was rejected:
+it would overwrite the kind of a «Жильё» a trip deliberately configured plain, which is precisely
+what the step-2 skip exists to protect. Leaving the reverse alone costs nothing — the rows are
+already there — and makes forward -> reverse -> forward the identity. Covered by
+``tests/backend/test_trip_migrations.py``, which the ordinary suite cannot cover: it builds its
+database from an EMPTY schema, where both branches of this migration are no-ops.
 """
 
 from django.db import migrations
@@ -52,9 +68,15 @@ def seed_housing_and_kinds(apps, schema_editor):
 
 
 def unkind(apps, schema_editor):
-    """Reverse: return both seeds to ``kind="plain"``. The «Жильё» ROWS stay (see the header)."""
+    """Reverse: undo step 1 only — «Жильё» is left untouched, rows AND kind (see the header).
+
+    Mirrors step 1 exactly (ACTIVE + the kind step 1 wrote), so it demotes what the forward pass
+    could have promoted and nothing else. A tombstoned «Экскурсия» is invisible to the app anyway,
+    and an active one the forward pass never saw (already ``booking``, or ``stay``) is not this
+    migration's to move.
+    """
     Category = apps.get_model("trips", "Category")
-    Category.objects.filter(name__in=(EXCURSION, HOUSING)).update(kind="plain")
+    Category.objects.filter(name=EXCURSION, status="active", kind="booking").update(kind="plain")
 
 
 class Migration(migrations.Migration):

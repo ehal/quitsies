@@ -12,9 +12,20 @@
 // dative cannot be derived from an arbitrary display name («должен Аня» was that bug) — and the
 // spoken direction lives in the aria-label, where an appositive works.
 //
-// The amount is a server STRING through <Money>. Nothing here computes money.
+// THE LABEL MUST CARRY THE AMOUNT TOO. Because the whole row is the <button>, `aria-label` wins
+// over its contents (accname step 2C) and the control is atomic to a screen reader — so the
+// <Money> inside is simply not announced. Without the amount in the label this screen says «кто
+// кому должен» aloud and drops «и сколько», which is the other half of the question the product
+// exists to answer: three rows would read identically apart from the names, and there would be no
+// way to tell the €100 edge from the €18 one before opening it.
+//
+// The amount is a server STRING through <Money>. Nothing here computes money — `formatParts` is
+// the same DISPLAY-ONLY decomposition <Money> itself uses, called here so the spoken text and the
+// printed text come from ONE formatter and cannot drift (a hand-built «€100.00» would be a second
+// one, and would be wrong the day a 0-minor-unit currency arrives).
 
 import { Avatar, Icon, Money } from "../../components";
+import { deriveMinorUnits, formatParts } from "../../lib/money";
 
 export interface TransferRowProps {
   /** Resolved debtor display name (the wallet that owes). */
@@ -33,6 +44,13 @@ export interface TransferRowProps {
   minorUnits?: number;
   /** Open settle-up prefilled with this edge. When omitted the row renders inert (not a button). */
   onSettle?: () => void;
+}
+
+/** The amount exactly as the row prints it («€100.00»), for the accessible name. */
+function spokenAmount(amount: string, currency: string, minorUnits?: number): string {
+  const units = typeof minorUnits === "number" ? minorUnits : deriveMinorUnits(currency);
+  const parts = formatParts(amount, currency, units);
+  return `${parts.cur}${parts.integer}${parts.fraction}`;
 }
 
 export function TransferRow({
@@ -73,7 +91,11 @@ export function TransferRow({
       type="button"
       className="transfer-row"
       onClick={onSettle}
-      aria-label={`Записать оплату: должник ${debtorName}, получатель ${creditorName}`}
+      aria-label={`Записать оплату: должник ${debtorName}, получатель ${creditorName}, ${spokenAmount(
+        amount,
+        currency,
+        minorUnits,
+      )}`}
     >
       {body}
     </button>

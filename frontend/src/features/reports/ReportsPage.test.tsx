@@ -269,6 +269,89 @@ describe("ReportsPage — by person (RPT-02)", () => {
   });
 });
 
+describe("ReportsPage — a wallet the roster no longer has", () => {
+  // «Оплата через» is two taps away in the trip settings and has no "already in the ledger" guard,
+  // so a person who fronted bills can stop being a payer node while the FROZEN overlay snapshots
+  // keep charging their wallet. The server then answers with a `by_payer` key that is not in
+  // today's payerNodes. Iterating the roster instead of the server's keys drops that row — the
+  // «доля группы» column stops adding up to the headline, and a creditor disappears from the
+  // screen while «По категориям» keeps counting their money.
+  const RETIRED = greek.PERSON_IDS.yulya; // was a payer node, now settles through Тимофей
+
+  function serveRetiredWallet() {
+    server.use(
+      http.get("*/api/trips/:id/reports/", () =>
+        HttpResponse.json({
+          ...greek.reports,
+          by_payer: [...greek.reports.by_payer, { payer: RETIRED, total: "30.00" }],
+        }),
+      ),
+      http.get("*/api/trips/:id/balances/", () =>
+        HttpResponse.json({
+          per_payer: [...greek.balances.per_payer, { payer: RETIRED, balance: "60.00" }],
+          edges: greek.balances.edges,
+        }),
+      ),
+    );
+  }
+
+  it("keeps the historical wallet's row instead of silently dropping its spend", async () => {
+    serveRetiredWallet();
+    const { container } = renderReports("ppl");
+    await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
+
+    const rows = rowsOf(container, "ppl");
+    expect(rows).toHaveLength(4);
+    const row = rows.find((r) => (r.textContent ?? "").includes("30")) as HTMLElement;
+    expect(row).toBeTruthy();
+    // It is named — the roster still knows Юля even though she is no longer a wallet.
+    expect((row.querySelector(".rep-label") as HTMLElement).textContent).toContain("Юля");
+    // …and its net position comes from the balances query, like every other row.
+    expect((row.querySelector(".status") as HTMLElement).textContent).toContain("60");
+  });
+
+  it("names an UNKNOWN wallet «#id» rather than dropping the money it holds", async () => {
+    // The harsher variant: the payer is not in the roster at all (a node that was disabled after
+    // its dependents moved away). Balances already resolve this case as «#id»; the report must
+    // not answer by deleting the row.
+    server.use(
+      http.get("*/api/trips/:id/reports/", () =>
+        HttpResponse.json({
+          ...greek.reports,
+          by_payer: [...greek.reports.by_payer, { payer: 991, total: "30.00" }],
+        }),
+      ),
+    );
+    const { container } = renderReports("ppl");
+    await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
+
+    const rows = rowsOf(container, "ppl");
+    expect(rows).toHaveLength(4);
+    const labels = rows.map((r) => (r.querySelector(".rep-label") as HTMLElement).textContent);
+    expect(labels).toContain("#991");
+  });
+
+  it("scales the bars over the FULL set, so the accent lands on the real leader", async () => {
+    // The lead/bar lengths are computed from the rows on screen; with the biggest wallet dropped,
+    // the accent moved to a wallet that is not the largest — a wrong emphasis, silently.
+    server.use(
+      http.get("*/api/trips/:id/reports/", () =>
+        HttpResponse.json({
+          ...greek.reports,
+          by_payer: [...greek.reports.by_payer, { payer: 991, total: "900.00" }],
+        }),
+      ),
+    );
+    const { container } = renderReports("ppl");
+    await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
+
+    const leads = container.querySelectorAll('[data-panel="ppl"] .rep-row.lead');
+    expect(leads).toHaveLength(1);
+    expect((leads[0] as HTMLElement).textContent).toContain("900");
+    expect(Number((leads[0] as HTMLElement).getAttribute("data-fraction"))).toBe(1);
+  });
+});
+
 // --------------------------------------------------------------------------- //
 // URL-driven tabs + lifecycle                                                  //
 // --------------------------------------------------------------------------- //

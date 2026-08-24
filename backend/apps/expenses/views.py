@@ -32,6 +32,7 @@ from django.db.models import Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import serializers
 from rest_framework import status as http_status
@@ -40,6 +41,8 @@ from rest_framework.decorators import action
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.settings import api_settings
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from apps.common.mixins import SoftDeleteDestroyMixin, TripScopedQuerysetMixin
@@ -220,32 +223,51 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     #: it must resolve one (else ``get_object`` 404s before ``restore_expense`` can run). ``destroy``
     #: must resolve a disabled expense too, so a RE-disable returns the CC-71 409 conflict rather
     #: than a 404 (a 404 would wrongly hide an existing-but-disabled expense from its own member).
+    #:
+    #: ``retrieve`` IS IN THE SET, and it is the newest member. A soft-deleted expense is not gone —
+    #: it is a TOMBSTONE the group is meant to be able to look at and restore, and the card is
+    #: written for exactly that (a struck-through head, a who-deleted/reason banner, «Восстановить»
+    #: instead of «Удалить»). With ``retrieve`` on the ACTIVE-only manager that whole branch was
+    #: unreachable code, and the two paths that reach it — deleting an expense from its own card,
+    #: and «Отменить бронь · Вернули», which soft-deletes as its refund — answered the user a red
+    #: «Расход не найден» over the row they had just acted on. Note that the WRITE detail actions
+    #: (``update``/``partial_update`` and every booking/message action) stay on the ACTIVE-only
+    #: manager: you may READ a tombstone, never edit, settle or comment on one.
+    #:
     #: ``list`` additionally EXCLUDES ``hidden_from_feed=True`` (decision D3) — see
-    #: ``get_queryset``. That filter is scoped to ``list`` ALONE, so ``restore``/``destroy``
-    #: keep resolving an undone row by id.
-    _ALL_OBJECTS_ACTIONS = frozenset({"list", "restore", "destroy"})
+    #: ``get_queryset``. That filter is scoped to ``list`` ALONE, so ``retrieve``/``restore``/
+    #: ``destroy`` keep resolving an undone row by id.
+    _ALL_OBJECTS_ACTIONS = frozenset({"list", "retrieve", "restore", "destroy"})
 
     def get_queryset(self):
         """Scope by trip membership; some actions see disabled rows (``all_objects``), others not.
 
-        ``list`` / ``restore`` / ``destroy`` use ``all_objects`` (they must resolve a disabled
-        expense — the history flag, the restore target, and the re-disable 409 guard
-        respectively); ``retrieve`` / ``update`` use the default ``objects`` manager (ACTIVE only)
-        so a soft-deleted expense 404s on read/edit. Membership scoping is applied in EVERY branch,
-        so a non-member still gets ``[]``/404 — the IDOR guarantee holds regardless of manager
-        (the ``all_objects`` branch never widens visibility beyond the user's own trips).
+        ``list`` / ``retrieve`` / ``restore`` / ``destroy`` use ``all_objects`` (they must resolve a
+        disabled expense — the history flag, the tombstone card with its restore control, the
+        restore target, and the re-disable 409 guard respectively); ``update`` and every write
+        ACTION use the default ``objects`` manager (ACTIVE only) so a soft-deleted expense 404s on
+        edit/settle/cancel/comment. Membership scoping is applied in EVERY branch, so a non-member
+        still gets ``[]``/404 — the IDOR guarantee holds regardless of manager (the ``all_objects``
+        branch never widens visibility beyond the user's own trips).
         """
         base = Expense.all_objects if self.action in self._ALL_OBJECTS_ACTIONS else Expense.objects
         qs = base.filter(trip__memberships__user=self.request.user).distinct()
-        if self.action == "list":
-            # D3: a record undone straight from the write toast leaves the feed entirely. THE
-            # LIST ACTION ONLY — ``restore``/``destroy`` must still RESOLVE such a row by id
-            # (else a restore would 404, and a re-delete would 404 instead of the CC-71 409),
-            # and an ORDINARY soft-delete leaves the flag False so its tombstone keeps
-            # rendering struck-through with its restore button. The column is NOT NULL with a
+        if self.action in {"list", "retrieve"}:
+            # D3: a record undone straight from the write toast leaves the feed entirely. THE READ
+            # ACTIONS ONLY — ``restore``/``destroy`` must still RESOLVE such a row by id (else a
+            # restore would 404, and a re-delete would 404 instead of the CC-71 409), and an
+            # ORDINARY soft-delete leaves the flag False so its tombstone keeps rendering
+            # struck-through with its restore button. The column is NOT NULL with a
             # False default, so excluding True is exactly filtering on False; no join, no
             # extra query, no N+1. The audit trace is untouched by any of this — it is
             # simply not readable by any client (there is no audit read API at all).
+            #
+            # ``retrieve`` JOINED THIS FILTER WHEN IT JOINED ``_ALL_OBJECTS_ACTIONS``, and it had
+            # to. Opening the detail to disabled rows is about TOMBSTONES — the struck-through card
+            # with its «Восстановить» — and an undone row is the one soft-delete that is explicitly
+            # NOT a tombstone: D3 authorised it to leave every surface a client can see. Without
+            # this line the manager switch would have quietly handed «Отменить» back the visibility
+            # it was designed to remove, addressable by id by any member of the trip.
             #
             # ...WHICH IS EXACTLY WHY ``?include_hidden=1`` EXISTS. ``restore_expense`` clears
             # the flag correctly, but with the row gone from ``list``, 404ing on ``retrieve``
@@ -255,7 +277,9 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             # re-admits ONLY rows the requesting user created, so the GROUP feed is byte-identical
             # with or without the param and one member can never use it to read another's undone
             # bills. Default stays exclusion; no UI consumes this yet (Ф2 ships no screen for it)
-            # — it exists so the data is recoverable rather than orphaned.
+            # — it exists so the data is recoverable rather than orphaned. It now works on
+            # ``retrieve`` as well, which is what finally makes it lead somewhere: the author can
+            # list their undone rows AND open one.
             hidden = Q(hidden_from_feed=True)
             if _wants_hidden_included(self.request.query_params.get("include_hidden")):
                 hidden &= ~Q(created_by=self.request.user)
@@ -339,7 +363,13 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
 
         ``_serialize_expense_result`` (in services.py — the sole engine importer) builds the
         ``{expense, breakdown, balances}`` shape; money is serialized as decimal strings (CC-38).
-        ``get_object`` 404s a non-member / disabled expense via the scoped queryset.
+        ``get_object`` 404s a NON-MEMBER via the scoped queryset.
+
+        A SOFT-DELETED expense is returned, with ``expense.status == "disabled"`` — see
+        ``_ALL_OBJECTS_ACTIONS``. Its ``balances`` are the trip's, and it contributes nothing to
+        them: ``compute_trip_balances`` folds the ACTIVE ledger, so the tombstone's own shares are
+        already zero everywhere. That is what lets the card render «Расход скрыт» honestly instead
+        of showing a member an access error over their own deleted bill.
         """
         expense = self.get_object()
         return Response(_serialize_expense_result(expense))
@@ -353,16 +383,25 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
         The composite edit is a full replace (the service hard-replaces child rows); both PUT and
         PATCH validate the full ``ExpenseWriteSerializer`` payload. A blank reason -> the service
         raises ``AUDIT_ACTOR_REASON_REQUIRED`` -> 400 via the global handler.
+
+        The ONE ``try`` here is the same narrow one ``create``/``destroy``/``restore`` carry:
+        ``_apply_booking`` refuses an edit that would rewrite an ALREADY-RETURNED deposit, and
+        that is a state conflict («кто-то уже отметил залог возвращённым»), not a malformed
+        payload — so it gets the 409 the double-tap on «Вернули» gets, from the same frozenset.
+        Every arithmetic/validation code still re-raises to the global 400 handler.
         """
         expense = self.get_object()
         s = ExpenseWriteSerializer(data=request.data, context={"trip": expense.trip})
         s.is_valid(raise_exception=True)
-        result = edit_expense(
-            expense=expense,
-            actor=request.user,
-            reason=request.data.get("reason", ""),
-            **self._service_kwargs(expense.trip, s.validated_data),
-        )
+        try:
+            result = edit_expense(
+                expense=expense,
+                actor=request.user,
+                reason=request.data.get("reason", ""),
+                **self._service_kwargs(expense.trip, s.validated_data),
+            )
+        except DomainValidationError as exc:
+            return _conflict_or_reraise(exc)
         return Response(result, status=http_status.HTTP_200_OK)
 
     def partial_update(self, request, *args, **kwargs):
@@ -441,6 +480,11 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
     # ``_ALL_OBJECTS_ACTIONS``) a soft-deleted expense 404s too — you cannot settle or comment
     # on a bill that has been removed from the ledger.
     # ----------------------------------------------------------------------- #
+    # AN ``@action`` WITH NO SCHEMA INHERITS THE VIEWSET'S ``serializer_class``, which documented
+    # every one of these routes as taking AND returning ``ExpenseRead`` — a body no client should
+    # ever send and a shape none of them returns. The document is what the Telegram bot and the iOS
+    # client get built from, so each action names its own request and its own response here.
+    @extend_schema(request=BookingSettleSerializer, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["post"], url_path="booking/settle")
     def booking_settle(self, request, pk=None):
         """Record one more payment against the booking; returns the recomputed expense detail.
@@ -468,6 +512,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             return _conflict_or_reraise(exc)
         return Response(result, status=http_status.HTTP_200_OK)
 
+    @extend_schema(request=BookingCancelSerializer, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["post"], url_path="booking/cancel")
     def booking_cancel(self, request, pk=None):
         """Cancel the booking as refunded or burned (both audited, both with a required reason)."""
@@ -485,6 +530,9 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             return _conflict_or_reraise(exc)
         return Response(result, status=http_status.HTTP_200_OK)
 
+    # ``request=None``: a one-tap fact takes no body at all. Documenting one invited clients to
+    # invent a payload for it.
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["post"], url_path="booking/deposit-return")
     def booking_deposit_return(self, request, pk=None):
         """Mark the refundable deposit as returned — a fact, not a money movement (see the service)."""
@@ -495,7 +543,23 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             return _conflict_or_reraise(exc)
         return Response(result, status=http_status.HTTP_200_OK)
 
-    @action(detail=True, methods=["get", "post"], url_path="messages")
+    # Two verbs, two contracts: GET reads the whole thread, POST adds one message and answers
+    # with the created row (201). Stacked ``methods=``-scoped decorators are how spectacular takes
+    # a multi-verb action.
+    @extend_schema(
+        methods=["GET"], responses={200: ExpenseMessageSerializer(many=True)}
+    )
+    @extend_schema(
+        methods=["POST"],
+        request=ExpenseMessageWriteSerializer,
+        responses={201: ExpenseMessageSerializer},
+    )
+    # ``pagination_class=None`` is not decoration: the viewset paginates (cursor history), so
+    # without it the SCHEMA advertised a paginated envelope for a route that returns a bare array —
+    # the docstring's "not paginated, deliberately" written down where a generated client reads it.
+    @action(
+        detail=True, methods=["get", "post"], url_path="messages", pagination_class=None
+    )
     def messages(self, request, pk=None):
         """The expense's discussion thread: GET the whole thread, POST one message.
 
@@ -522,6 +586,7 @@ class ExpenseViewSet(TripScopedQuerysetMixin, viewsets.ModelViewSet):
             ).data
         )
 
+    @extend_schema(request=MessagePinSerializer, responses=ExpenseMessageSerializer)
     @action(detail=True, methods=["post"], url_path="messages/pin")
     def messages_pin(self, request, pk=None):
         """Pin a message as the expense's ONE dated reminder — or unpin it with ``pin_at: null``.
@@ -763,6 +828,11 @@ class BalancesView(APIView):
 
     permission_classes = [IsAuthenticated, IsTripMember]
 
+    # The response is a recomputed money DOCUMENT, not a model — it has no serializer and never
+    # will (see the docstring). Naming it as a free-form object is the honest schema: it stops the
+    # generator "ignoring the view for now", which is how this endpoint came to be documented with
+    # no response body at all, and it does not pretend to a shape the client could validate.
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, trip_id):
         trip = get_object_or_404(
             Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
@@ -790,6 +860,9 @@ class RemindersView(APIView):
 
     permission_classes = [IsAuthenticated, IsTripMember]
 
+    # A recomputed DOCUMENT with no serializer behind it — named as a free-form object so the
+    # generator documents the route instead of ignoring the view (see BalancesView).
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, trip_id):
         trip = get_object_or_404(
             Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
@@ -809,6 +882,11 @@ class ReportsView(APIView):
 
     permission_classes = [IsAuthenticated, IsTripMember]
 
+    # The response is a recomputed money DOCUMENT, not a model — it has no serializer and never
+    # will (see the docstring). Naming it as a free-form object is the honest schema: it stops the
+    # generator "ignoring the view for now", which is how this endpoint came to be documented with
+    # no response body at all, and it does not pretend to a shape the client could validate.
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, trip_id):
         trip = get_object_or_404(
             Trip.objects.filter(memberships__user=request.user).distinct(), pk=trip_id
@@ -833,6 +911,7 @@ class TripSetupView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(request=TripSetupSerializer, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         s = TripSetupSerializer(data=request.data)
         s.is_valid(raise_exception=True)
@@ -986,6 +1065,34 @@ class CategoryViewSet(
 # image validation / persist / audit lives in ``services.py`` — the views never import
 # the engine (single-engine-importer KEPT) and never reimplement the security gate.
 # =========================================================================== #
+class ReceiptUploadThrottle(UserRateThrottle):
+    """Per-user rate limit on receipt uploads — the most expensive authenticated request there is.
+
+    THE SETTINGS FILE SAYS THE AVATAR UPLOAD IS THE EXPENSIVE ONE. It is not. A receipt is allowed
+    10 MB and 40 megapixels against the avatar's 5 MB and 24, and — unlike the avatar, which is
+    downscaled to 512×512 before it is re-encoded — ``sanitize_image`` re-encodes a receipt at FULL
+    resolution in its ORIGINAL format. A flat 6300×6300 WebP is 69 KB on the wire and roughly five
+    seconds of CPU and 700 MB of peak RSS to process; the target box is 2 vCPU / 4 GB running three
+    gunicorn workers next to Postgres, so three concurrent uploads of a small file are an OOM. The
+    project's own stated principle ("no global UserRateThrottle — but throttle the expensive
+    authenticated path") applies here more strongly than where it was first applied.
+
+    The rate is read from ``DEFAULT_THROTTLE_RATES["receipt"]`` when the deployment defines one and
+    otherwise falls back to the avatar's order of magnitude. The fallback is deliberate rather than
+    an ``ImproperlyConfigured``: a missing key must not be able to turn the limit OFF silently,
+    which is exactly the failure mode this class exists to end.
+    """
+
+    scope = "receipt"
+
+    #: Twelve a minute — the same order as the avatar scope. Nobody attaches a dozen photos a
+    #: minute to one bill; an attacker needs far more than that for the load to matter.
+    FALLBACK_RATE = "12/min"
+
+    def get_rate(self):
+        return api_settings.DEFAULT_THROTTLE_RATES.get(self.scope) or self.FALLBACK_RATE
+
+
 class ReceiptUploadView(APIView):
     """``POST /api/expenses/{expense_id}/receipts/`` — attach a receipt (multipart, RCPT-01).
 
@@ -1001,10 +1108,16 @@ class ReceiptUploadView(APIView):
     ``permission_classes = [IsAuthenticated]`` ONLY: there is no ``trip_id`` kwarg for
     ``IsTripMember`` to resolve, so the membership-scoped expense lookup IS the real IDOR guard
     (a non-member 404s, not 403).
+
+    ``throttle_classes`` REPLACES the global pair for this view (see ``ReceiptUploadThrottle`` for
+    why this path needs one at all). Nothing is lost by dropping ``AnonRateThrottle`` here:
+    permissions run before throttles, so an unauthenticated caller is already a 401, and
+    ``ScopedRateThrottle`` was a no-op on a view that declared no scope — which was the bug.
     """
 
     parser_classes = [MultiPartParser]
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ReceiptUploadThrottle]
 
     @extend_schema(
         request={"multipart/form-data": ReceiptUploadSerializer},
@@ -1068,6 +1181,7 @@ class ReceiptDetailView(APIView):
         "webp": "image/webp",
     }
 
+    @extend_schema(responses={200: OpenApiTypes.BINARY})
     def get(self, request, pk):
         """Stream the receipt bytes (RCPT-02). Non-member/unknown id -> 404 (existence never leaked)."""
         receipt = get_object_or_404(
@@ -1097,6 +1211,7 @@ class ReceiptDetailView(APIView):
         resp["X-Content-Type-Options"] = "nosniff"
         return resp
 
+    @extend_schema(request=None, responses={204: None})
     def delete(self, request, pk):
         """Soft-delete via ``detach_receipt`` (reason + actor, append-only disable audit) -> 204.
 

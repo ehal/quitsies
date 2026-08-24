@@ -15,8 +15,14 @@ from decimal import Decimal
 
 import pytest
 from apps.expenses.models import Expense
-from apps.shopping.models import ShoppingList
-from apps.shopping.services import add_items, create_list, set_item_checked
+from apps.shopping.models import ListItem, ShoppingList
+from apps.shopping.services import (
+    add_items,
+    create_list,
+    serialize_list,
+    serialize_list_detail,
+    set_item_checked,
+)
 from apps.trips.models import Category, Membership, Person
 from apps.trips.services import create_trip
 from django.utils import timezone
@@ -573,3 +579,170 @@ def test_the_default_date_is_today(authenticated_client, user):
         item_ids=[r.id for r in basket],
     ).json()
     assert body["expense"]["expense"]["date"] == timezone.localdate().isoformat()
+
+
+# --------------------------------------------------------------------------- #
+# The 201 body — it must describe the world AFTER the whole transaction, not halfway through it.
+# --------------------------------------------------------------------------- #
+def test_the_checkout_body_carries_the_composition_it_just_created(authenticated_client, user):
+    """The one response «Что купили» exists for must not be the one response missing it.
+
+    ``create_expense`` serializes the expense the moment it is created — before the list is
+    attached to it — so a body built from that snapshot says ``shopping: null`` while the SAME body
+    says ``list.expense == <that id>``. A client seeding its cache from the 201 would then render a
+    store bill with no composition.
+    """
+    trip, people = _trip_with_roster(user)
+    shopping_list, _rows, basket = _stocked_list(trip, user, alcohol=("Пиво",))
+
+    body = _checkout(
+        authenticated_client,
+        shopping_list,
+        total="64.30",
+        payer=people["tolya"].id,
+        item_ids=[r.id for r in basket],
+        alcohol_total="9.60",
+        alcohol_persons=[people["tolya"].id],
+    ).json()
+
+    composition = body["expense"]["shopping"]
+    assert composition is not None
+    assert composition["list"] == shopping_list.id
+    assert composition["list_name"] == "Супермаркет"
+    assert composition["state"] == "archived"
+    assert [row["title"] for row in composition["items"]] == ["Хлеб", "Фета", "Пиво"]
+    # The body agrees with itself: the expense names the list, the list names the expense.
+    assert body["list"]["expense"] == body["expense"]["expense"]["id"]
+    # ... and it says the same thing the card says on the next GET.
+    detail = authenticated_client.get(
+        f"/api/expenses/{body['expense']['expense']['id']}/"
+    ).json()
+    assert detail["shopping"] == composition
+
+
+def test_serializing_a_list_ignores_rows_cached_on_the_object_it_was_handed():
+    """``serialize_list_detail`` reads rows from the DB — never from the caller's prefetch cache.
+
+    The checkout MOVES the unbought rows onto a carry-over list and the response then serializes
+    the list they left. Right now the view survives that only by accident of depth: ``checkout``
+    re-reads the row under ``select_for_update``, so the object it hands back happens to be a
+    clean one. Nothing states that, and nothing would break loudly if a future refactor kept the
+    caller's instance — or if ``serialize_list_detail`` were called from anywhere else with a
+    prefetched list, which one ``prefetch_related("items")`` in ``get_queryset`` makes routine.
+
+    So the guarantee is pinned where it belongs: on the serializer, with an object whose cache is
+    deliberately stale. A list that reports rows it no longer owns is a receipt claiming goods
+    that were never bought.
+    """
+    owner = UserFactory()
+    trip, _people = _trip_with_roster(owner)
+    shopping_list = create_list(trip=trip, actor=owner, name="Супермаркет")
+    add_items(
+        shopping_list=shopping_list,
+        actor=owner,
+        items=[{"title": t, "is_alcohol": False} for t in ("Хлеб", "Фета", "Кофе")],
+    )
+    elsewhere = create_list(trip=trip, actor=owner, name="Рынок")
+
+    # The instance a view would hold: its rows were read BEFORE the move.
+    cached = ShoppingList.objects.prefetch_related("items").get(pk=shopping_list.pk)
+    assert [i.title for i in cached.items.all()] == ["Хлеб", "Фета", "Кофе"]
+    ListItem.objects.filter(shopping_list=shopping_list, title="Кофе").update(
+        shopping_list=elsewhere
+    )
+
+    payload = serialize_list_detail(cached, viewer=owner)
+    assert [row["title"] for row in payload["items"]] == ["Хлеб", "Фета"]
+    assert payload["total_count"] == 2
+    # The card shape re-counts for itself too, when nobody hands it counts.
+    assert serialize_list(cached)["total_count"] == 2
+
+
+def test_the_checkout_body_reads_the_rows_that_stayed(authenticated_client, user):
+    """End to end: the archived list in the 201 shows what went through the till, nothing else."""
+    trip, people = _trip_with_roster(user)
+    shopping_list, _rows, basket = _stocked_list(
+        trip, user, bought=("Хлеб", "Фета"), left=("Кофе", "Йогурты")
+    )
+
+    body = _checkout(
+        authenticated_client,
+        shopping_list,
+        total="12.00",
+        payer=people["tolya"].id,
+        item_ids=[r.id for r in basket],
+    ).json()
+
+    archived = body["list"]
+    assert [row["title"] for row in archived["items"]] == ["Хлеб", "Фета"]
+    assert archived["total_count"] == 2
+    assert archived["open_count"] == 0
+    assert [row["title"] for row in body["new_list"]["items"]] == ["Кофе", "Йогурты"]
+
+
+# --------------------------------------------------------------------------- #
+# The list card after its expense is deleted — a link that goes nowhere is worse than no link.
+# --------------------------------------------------------------------------- #
+def test_the_card_stops_claiming_a_live_expense_once_that_expense_is_deleted(
+    authenticated_client, user
+):
+    """The receipt was voided at the till and the expense soft-deleted: the card must say so.
+
+    The list stays archived (it is the frozen composition of a bill that still exists in history),
+    but the arrow it draws leads to a 404 — the expense detail is ACTIVE-only. Shopping is the one
+    screen in the app that links to an expense without knowing its status, so the status travels
+    with the id.
+    """
+    trip, people = _trip_with_roster(user)
+    shopping_list, _rows, basket = _stocked_list(trip, user, left=())
+
+    body = _checkout(
+        authenticated_client,
+        shopping_list,
+        total="12.00",
+        payer=people["tolya"].id,
+        item_ids=[r.id for r in basket],
+    ).json()
+    expense_id = body["expense"]["expense"]["id"]
+    assert body["list"]["expense_status"] == "active"
+
+    deleted = authenticated_client.delete(
+        f"/api/expenses/{expense_id}/", {"reason": "чек аннулировали на кассе"}, format="json"
+    )
+    assert deleted.status_code == 204
+
+    card = next(
+        row
+        for row in authenticated_client.get(f"{LISTS}?trip={trip.id}").json()
+        if row["id"] == shopping_list.id
+    )
+    assert card["expense"] == expense_id
+    assert card["expense_status"] == "disabled"
+    assert card["state"] == "archived"
+    # The Л2 screen says the same thing, and so does a restore: the tombstone lasts exactly as
+    # long as the deletion does.
+    detail = authenticated_client.get(f"{LISTS}{shopping_list.id}/").json()
+    assert detail["expense_status"] == "disabled"
+
+    restored = authenticated_client.post(
+        f"/api/expenses/{expense_id}/restore/", {"reason": "вернули"}, format="json"
+    )
+    assert restored.status_code == 200
+    assert authenticated_client.get(f"{LISTS}{shopping_list.id}/").json()["expense_status"] == (
+        "active"
+    )
+
+
+def test_a_list_that_never_became_an_expense_carries_no_expense_status(
+    authenticated_client, user
+):
+    trip, _people = _trip_with_roster(user)
+    shopping_list = create_list(trip=trip, actor=user, name="Рынок")
+
+    card = next(
+        row
+        for row in authenticated_client.get(f"{LISTS}?trip={trip.id}").json()
+        if row["id"] == shopping_list.id
+    )
+    assert card["expense"] is None
+    assert card["expense_status"] is None

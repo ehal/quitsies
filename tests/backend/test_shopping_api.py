@@ -286,6 +286,73 @@ def test_a_redelivered_queue_entry_does_not_steal_authorship(user):
     assert item.state_at == first_at
 
 
+def test_a_collapsed_untick_is_not_undone_by_an_older_tick_arriving_later(user):
+    """LWW is decided by the MOMENT OF THE TAP, not by whose phone reconnected first.
+
+    The offline queue COLLAPSES «tick, then untick» on one row into a single mutation carrying the
+    LATE stamp and the LATE state, so that mutation can land on a row that is already unticked. It
+    is a no-op for the STATE — but not for the CLOCK: the person tapped in the present, and a tick
+    someone else made EARLIER must not win by arriving afterwards.
+    """
+    other = UserFactory()
+    trip = _trip_for(user)
+    Membership.objects.create(user=other, trip=trip)
+    Person.objects.create(trip=trip, display_name="Вика", user=other)
+    Person.objects.create(trip=trip, display_name="Толя", user=user)
+    (item,) = _rows(_list(trip, user), user, "Молоко")
+    # The row was last touched long before either of them reached the shelf.
+    ListItem.objects.filter(pk=item.pk).update(state_at=timezone.now() - timedelta(minutes=10))
+    item.refresh_from_db()
+
+    tolya_at = timezone.now() - timedelta(minutes=2)  # «12:03 — передумал, снимаю»
+    set_item_checked(item=item, actor=user, is_checked=False, state_at=tolya_at)
+    item.refresh_from_db()
+    assert item.state_at == tolya_at
+
+    vika_at = timezone.now() - timedelta(minutes=4)  # «12:02» — tapped EARLIER, delivered LATER
+    set_item_checked(item=item, actor=other, is_checked=True, state_at=vika_at)
+    item.refresh_from_db()
+    assert item.is_checked is False
+    assert item.checked_by_person_id is None
+
+
+def test_a_no_op_tick_moves_the_clock_but_leaves_authorship_with_the_first_tapper(user):
+    """Two people tick the same row: the second tick changes nothing visible — except the clock.
+
+    Whoever ticked FIRST keeps the avatar (a re-delivered queue entry must not steal authorship),
+    while the clock follows the LAST tap — otherwise an untick made BETWEEN the two ticks comes
+    back and wins.
+    """
+    vika_user, zhenya_user = UserFactory(), UserFactory()
+    trip = _trip_for(user)
+    Membership.objects.create(user=vika_user, trip=trip)
+    Membership.objects.create(user=zhenya_user, trip=trip)
+    vika = Person.objects.create(trip=trip, display_name="Вика", user=vika_user)
+    Person.objects.create(trip=trip, display_name="Женя", user=zhenya_user)
+    Person.objects.create(trip=trip, display_name="Толя", user=user)
+    (item,) = _rows(_list(trip, user), user, "Молоко")
+    ListItem.objects.filter(pk=item.pk).update(state_at=timezone.now() - timedelta(minutes=10))
+    item.refresh_from_db()
+
+    now = timezone.now()
+    set_item_checked(
+        item=item, actor=vika_user, is_checked=True, state_at=now - timedelta(minutes=4)
+    )
+    # The same state, tapped later by someone else — a no-op for the row's state.
+    set_item_checked(item=item, actor=user, is_checked=True, state_at=now - timedelta(minutes=2))
+    item.refresh_from_db()
+    assert item.checked_by_person_id == vika.id
+    assert item.state_at == now - timedelta(minutes=2)
+
+    # An untick made BETWEEN the two ticks arrives last and must be dropped.
+    set_item_checked(
+        item=item, actor=zhenya_user, is_checked=False, state_at=now - timedelta(minutes=3)
+    )
+    item.refresh_from_db()
+    assert item.is_checked is True
+    assert item.checked_by_person_id == vika.id
+
+
 # --------------------------------------------------------------------------- #
 # The 2-second poll: ETag / 304.
 # --------------------------------------------------------------------------- #

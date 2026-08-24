@@ -249,3 +249,58 @@ describe("HistoryRow — the category glyph", () => {
     expect(glyphPathFor("Фуникулёр")).toBeTruthy();
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Ф6 — the booking summary on a feed row                                       //
+// --------------------------------------------------------------------------- //
+describe("HistoryRow — a cancelled booking", () => {
+  it("marks a burned booking «(отменено)» — the brief's own wording for the row it leaves behind", () => {
+    // «Сгорела» keeps the expense ACTIVE on the money that was already paid, so without this
+    // marker the row is indistinguishable from an ordinary paid bill for an excursion nobody went
+    // on (phase-6-bookings.md:23 — «в ленте остаётся „Катамаран (отменено)“ на €50»).
+    const { container } = renderRow(
+      expenseRow({
+        title: "Катамаран",
+        total: "50.00",
+        payers: [11],
+        booking: { status: "cancelled", cancel_outcome: "burned", full_price: "240.00" },
+      }),
+    );
+    const name = container.querySelector(".x-name") as HTMLElement;
+    expect(name.textContent).toContain("Катамаран");
+    expect(name.textContent).toContain("(отменено)");
+    // Still the SERVER total, untouched — the marker says what happened, it does not restate money.
+    expect(container.querySelector(".money")?.textContent).toContain("50");
+  });
+
+  it("marks an unnamed cancelled booking by its category, not by an empty «(отменено)»", () => {
+    const { container } = renderRow(
+      expenseRow({
+        title: "",
+        total: "50.00",
+        payers: [11],
+        booking: { status: "cancelled", cancel_outcome: "burned", full_price: "240.00" },
+      }),
+    );
+    const name = container.querySelector(".x-name") as HTMLElement;
+    expect(name.textContent).toBe("Категория #1 (отменено)");
+  });
+
+  it("leaves an OPEN booking unmarked — «забронировано» is not «отменено»", () => {
+    const { container } = renderRow(
+      expenseRow({
+        title: "Катамаран",
+        total: "50.00",
+        payers: [11],
+        booking: { status: "booked", cancel_outcome: null, full_price: "240.00" },
+      }),
+    );
+    const name = container.querySelector(".x-name") as HTMLElement;
+    expect(name.textContent).toBe("Катамаран");
+  });
+
+  it("leaves an ordinary bill (no booking block) untouched", () => {
+    const { container } = renderRow(expenseRow({ title: "Ужин в таверне", payers: [11] }));
+    expect((container.querySelector(".x-name") as HTMLElement).textContent).toBe("Ужин в таверне");
+  });
+});

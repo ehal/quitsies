@@ -99,7 +99,15 @@ export function AvatarPair({
         />
       ))}
       {hidden > 0 ? (
-        <span className="avatar avatar-more" aria-hidden="true">
+        // The size class rides along exactly as it does on the real discs above. Written by hand,
+        // this span carried only `.avatar` — whose default is 38px — so in a size="sm" row of 30px
+        // discs the counter came out taller than its own line, and the -5px overlap measured for
+        // 30px was applied to it regardless. A wallet needs three dependents before it appears,
+        // which is why a trip of couples never shows it and a trip of families always does.
+        <span
+          className={["avatar", size ?? null, "avatar-more"].filter(Boolean).join(" ")}
+          aria-hidden="true"
+        >
           +{hidden}
         </span>
       ) : null}

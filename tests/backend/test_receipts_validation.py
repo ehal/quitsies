@@ -11,45 +11,39 @@ Written RED-first (per Nyquist): the upload endpoint (Wave 3) + the ``sanitize_i
 those land. They are the executable spec the Wave 2/3 plans turn green.
 
 ALL assertions are UNMARKED (sqlite-fast) — correctness + security checks that MUST run on
-every default ``pytest`` (CLAUDE.md rule; same precedent as test_expenses_idor.py). Storage is
-overridden to ``InMemoryStorage`` so uploads never touch disk (relies on the callable-storage
-seam — 04-RESEARCH Pitfall 3).
+every default ``pytest`` (CLAUDE.md rule; same precedent as test_expenses_idor.py).
+
+STORAGE ISOLATION — the fixture below patches ``ReceiptPhoto.file``'s ``storage`` ATTRIBUTE, not
+the ``STORAGES`` setting. ``FileField.__init__`` resolves its callable storage once at import and
+keeps the instance, so ``override_settings(STORAGES=...)`` — which is what this file used to do —
+never reached the field, and these uploads were landing as real bytes in ``backend/media/receipts``
+on every run. See ``apps.expenses.models._receipt_storage``.
 """
 
 import datetime
 import io
-import os
 
 import pytest
 from apps.expenses.models import Expense, ReceiptPhoto
 from apps.trips.models import Category, Person
 from apps.trips.services import create_trip
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import override_settings
+from django.core.files.storage import InMemoryStorage
 from PIL import Image
 
 from tests.backend.factories import UserFactory, make_image, make_upload
 
 pytestmark = pytest.mark.django_db
 
-# In-memory receipt storage so uploads never hit the filesystem (callable-storage seam, Pitfall 3).
-_RECEIPTS_INMEMORY = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
-    "receipts": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
-}
-
-
 @pytest.fixture(autouse=True)
-def _inmemory_receipt_storage():
-    """Swap STORAGES['receipts'] to InMemoryStorage for every test in this module.
+def _inmemory_receipt_storage(monkeypatch):
+    """Point ``ReceiptPhoto.file`` at a fresh in-memory store for every test in this module.
 
-    Applied via an autouse fixture (not ``pytestmark``, which accepts only pytest marks) so the
-    ``setting_changed`` signal resets Django's storages registry and the callable
-    ``_receipt_storage()`` re-resolves to the in-memory backend (Pitfall 3).
+    The FIELD, not the ``STORAGES`` setting — see the module docstring.
     """
-    with override_settings(STORAGES=_RECEIPTS_INMEMORY):
-        yield
+    field = ReceiptPhoto._meta.get_field("file")
+    monkeypatch.setattr(field, "storage", InMemoryStorage())
+    yield
 
 
 # --------------------------------------------------------------------------- #
@@ -280,15 +274,22 @@ def _receipt_field_storage():
     return ReceiptPhoto._meta.get_field("file").storage
 
 
-def _files_under(storage):
-    """Every stored file (recursively) under ``storage`` — works for FileSystemStorage on disk."""
-    location = getattr(storage, "location", None)
-    if not location or not os.path.isdir(location):
+def _files_under(storage, prefix=""):
+    """Every stored file (recursively) under ``storage``, by storage KEY.
+
+    Walks the ``Storage`` API (``listdir``) rather than ``os.walk`` over a ``location``, so it
+    answers for the ``InMemoryStorage`` the autouse fixture installs as well as for a real
+    filesystem one. The disk-only version silently returned ``set()`` for an in-memory store —
+    which would have turned "no orphan was left behind" into an assertion that always holds.
+    """
+    try:
+        dirs, files = storage.listdir(prefix)
+    except (FileNotFoundError, NotImplementedError, OSError):
         return set()
-    found = set()
-    for dirpath, _dirs, files in os.walk(location):
-        for f in files:
-            found.add(os.path.join(dirpath, f))
+    join = lambda name: f"{prefix}/{name}" if prefix else name  # noqa: E731
+    found = {join(f) for f in files}
+    for d in dirs:
+        found |= _files_under(storage, join(d))
     return found
 
 

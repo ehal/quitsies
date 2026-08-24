@@ -23,6 +23,7 @@ automatically via ``COERCE_DECIMAL_TO_STRING = True`` (base.py) — never hand-`
 """
 
 from django.urls import reverse
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.common.constants import ALLOWED_CURRENCIES
@@ -154,6 +155,37 @@ class _PersonalItemField(serializers.Serializer):
 _UNSAFE_URL_SCHEMES = ("javascript:", "data:", "vbscript:", "file:")
 
 
+class BookingSummarySerializer(serializers.Serializer):
+    """The three-field booking summary ``ExpenseReadSerializer.booking`` returns — SCHEMA ONLY.
+
+    It is never instantiated to serialize anything: ``get_booking`` builds the dict by hand off a
+    prefetched reverse OneToOne, and putting a serializer in that loop would cost a per-row object
+    for no gain. This class exists so ``@extend_schema_field`` has a shape to name, because the
+    generated OpenAPI document is what the Telegram bot and the iOS client will be BUILT from —
+    and until this existed it told them ``booking`` was a required, non-nullable ``string``, which
+    describes neither the ``null`` an ordinary bill carries nor the object a booking does.
+
+    KEEP IT IN STEP WITH ``get_booking``. Two shapes, one contract; the schema test asserts the
+    field is a nullable object, but only a reader keeps the KEYS honest.
+    """
+
+    # CharField + help_text rather than ChoiceField ON PURPOSE. A ChoiceField mints a named enum
+    # COMPONENT, and "status" is already spoken for by several models — spectacular resolves the
+    # clash by inventing names like ``StatusA59Enum``, which is a worse document than a documented
+    # string. The values are listed here instead, and they come from ``Booking`` either way.
+    status = serializers.CharField(
+        help_text=", ".join(v for v, _ in Booking.BOOKING_STATUS_CHOICES)
+    )
+    cancel_outcome = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            ", ".join(v for v, _ in Booking.OUTCOME_CHOICES)
+            + "; null unless the booking was cancelled"
+        ),
+    )
+    full_price = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+
 class _BookingField(serializers.Serializer):
     """The Ф6 booking block: the full price, the deadline, and (for a stay) the roof and the deposit.
 
@@ -213,20 +245,29 @@ class _BookingField(serializers.Serializer):
     def validate_listing_url(self, value):
         """Refuse a scheme that would make the card's link execute something (see the note above).
 
-        The probe lower-cases and strips ALL whitespace — not just spaces — before comparing.
-        Browsers discard tabs and newlines inside a URL before resolving it, so a value with a
-        newline or a tab spliced into the middle of the word "javascript" is a LIVE javascript:
-        URL that a naive ``startswith`` waves through; that is the classic bypass, and it is why
-        the probe splits on any whitespace rather than replacing spaces. The value is STORED as
-        typed (minus the outer trim): the rejection is about what may be stored at all, not about
-        silently rewriting what someone entered.
+        The probe lower-cases and strips EVERY character at or below ``U+0020`` before comparing —
+        the whole C0 control block plus the space, not merely the characters Python calls
+        whitespace. That set is not a guess: it is what an HTML parser removes from an ``href``
+        before resolving it (leading C0 + space are stripped, and tabs/newlines are removed
+        anywhere), so it is exactly the set an attacker can hide inside a scheme and still be
+        handed a live URL by the client. ``"".join(x.split())`` — the previous probe — covers only
+        ``\\t\\n\\v\\f\\r`` and ``\\x1c-\\x1f``, which left ``\\x01-\\x08`` and ``\\x0e-\\x1b`` as a
+        working bypass: ``"\\tjavascript:…"`` was a 400 and the byte-for-byte equally dangerous
+        ``"\\x01javascript:…"`` was a 201. (``\\x00`` never reaches here — DRF's ``CharField``
+        installs ``ProhibitNullCharactersValidator`` ahead of this method.)
+
+        The value is STORED as typed (minus the outer trim): the rejection is about what may be
+        stored at all, not about silently rewriting what someone entered.
 
         Everything else is accepted verbatim — the mockup's scheme-less
         «booking.com/villa-chania-old-town» is exactly what people paste, and rejecting it would be
-        a validation failure over a decoration.
+        a validation failure over a decoration. That is also why this stays a DENY-list of schemes
+        rather than an allow-list: an allow-list would have to decide that ``example.com:8080/x``
+        (which a URL parser reads as the scheme ``example.com``) is not a scheme, and getting that
+        wrong rejects a link that works today.
         """
         cleaned = (value or "").strip()
-        probe = "".join(cleaned.lower().split())
+        probe = "".join(ch for ch in cleaned.lower() if ord(ch) > 0x20)
         if probe.startswith(_UNSAFE_URL_SCHEMES):
             raise serializers.ValidationError("This kind of link is not allowed.")
         return cleaned
@@ -477,6 +518,7 @@ class ExpenseReadSerializer(serializers.ModelSerializer):
         # Output-only serializer -> every field read-only (IN-03 mass-assignment hardening).
         read_only_fields = fields
 
+    @extend_schema_field(BookingSummarySerializer(allow_null=True))
     def get_booking(self, obj):
         """A THREE-FIELD booking summary, or ``None`` — the least the feed needs to not lie (Ф6).
 
@@ -503,6 +545,7 @@ class ExpenseReadSerializer(serializers.ModelSerializer):
             "full_price": str(booking.full_price),
         }
 
+    @extend_schema_field(serializers.ListField(child=serializers.IntegerField()))
     def get_payers(self, obj):
         """The ids of the people who fronted this bill, ascending (deterministic order).
 
@@ -740,8 +783,14 @@ class ReceiptReadSerializer(serializers.ModelSerializer):
         # Output-only serializer -> every field read-only (IN-03 mass-assignment hardening).
         read_only_fields = fields
 
-    def get_url(self, obj):
+    def get_url(self, obj) -> str:
         """Return the AUTH-GATED endpoint URL, NEVER the raw storage/media file path.
+
+        The ``-> str`` is LOAD-BEARING FOR THE SCHEMA, not decoration: without it drf-spectacular
+        cannot resolve a ``SerializerMethodField`` and silently falls back to ``string`` — which
+        happens to be right here and was wrong for both fields on ``ExpenseReadSerializer``. It is
+        annotated anyway so the generator emits no warning to be muted next to the ones that mattered
+        (``apps.accounts.serializers.get_photo_url`` set the precedent).
 
         The Wave-3 serve route MUST be ``name="receipt-detail"`` — this ``reverse`` call is
         load-bearing (T-04-09: the storage URL must never leak past the membership gate).
@@ -908,11 +957,15 @@ class ExpenseMessageSerializer(serializers.ModelSerializer):
         """
         return (self.context.get("persons_by_user") or {}).get(obj.author_id)
 
-    def get_author_person(self, obj):
+    # ``-> int | None`` / ``-> str | None`` are LOAD-BEARING FOR THE SCHEMA: without them
+    # drf-spectacular cannot resolve a ``SerializerMethodField`` and defaults it to a required
+    # ``string``, which is exactly wrong for a message written by someone who is not (or is no
+    # longer) a person on this trip — both keys are genuinely null there.
+    def get_author_person(self, obj) -> int | None:
         person = self._person(obj)
         return person.id if person else None
 
-    def get_author_name(self, obj):
+    def get_author_name(self, obj) -> str | None:
         person = self._person(obj)
         return person.display_name if person else None
 

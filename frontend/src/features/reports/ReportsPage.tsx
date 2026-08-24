@@ -446,6 +446,7 @@ function PersonPanel({
     () => new Map((balances?.per_payer ?? []).map((p) => [p.payer, p.balance])),
     [balances],
   );
+  const personById = useMemo(() => new Map(persons.map((p) => [p.id, p])), [persons]);
   const dependentsByPayer = useMemo(() => {
     const map = new Map<number, PersonT[]>();
     for (const p of persons) {
@@ -458,7 +459,25 @@ function PersonPanel({
     return map;
   }, [persons]);
 
-  if (payerNodes.length === 0) {
+  // THE ROW SET IS THE UNION OF THE SERVER'S KEYS AND TODAY'S NODES — never the roster alone.
+  //
+  // `payerNodes` is a CLIENT filter over today's roster (settled_by === null); `by_payer` and
+  // `per_payer` are server lists keyed by the wallets the FROZEN per-expense overlay snapshots
+  // charged. Those two key spaces drift the moment «Оплата через» changes for someone who is
+  // already in the ledger — and iterating the roster alone then DELETES a wallet from the screen
+  // together with its spend: «доля группы» stops adding up to the headline above it, a creditor
+  // vanishes, and the bar scale silently re-accents whichever wallet is left. SharesTable took
+  // this lesson already (CC-18/CC-61, walletIds there); this is the same lesson on this screen.
+  // Ascending id matches the server's own ordering of both lists.
+  const walletIds = [
+    ...new Set([
+      ...payerNodes.map((p) => p.id),
+      ...reports.by_payer.map((r) => r.payer),
+      ...(balances?.per_payer ?? []).map((r) => r.payer),
+    ]),
+  ].sort((a, b) => a - b);
+
+  if (walletIds.length === 0) {
     return (
       <section data-panel="ppl" className={styles.panel}>
         <div className="card">
@@ -470,9 +489,9 @@ function PersonPanel({
     );
   }
 
-  const chargeRows = payerNodes.map((p) => ({
-    key: p.id,
-    total: chargeByPayer.get(p.id) ?? "0",
+  const chargeRows = walletIds.map((id) => ({
+    key: id,
+    total: chargeByPayer.get(id) ?? "0",
   }));
   const leadPayerId = leadKeyByMax(chargeRows);
   const max = maxTotalOf(chargeRows.map((r) => ({ total: r.total })));
@@ -487,23 +506,28 @@ function PersonPanel({
           кто в плюсе после всех счетов и переводов.
         </p>
 
-        {payerNodes.map((p) => {
-          const charge = chargeByPayer.get(p.id) ?? "0.00";
-          const net = netByPayer.get(p.id);
-          const deps = dependentsByPayer.get(p.id) ?? [];
+        {walletIds.map((walletId) => {
+          const person = personById.get(walletId);
+          // A wallet the roster no longer names is still a wallet the ledger charged: name it
+          // «#id», exactly as the balances screen does, rather than dropping its money.
+          const walletName = person?.display_name ?? `#${walletId}`;
+          const charge = chargeByPayer.get(walletId) ?? "0.00";
+          const net = netByPayer.get(walletId);
+          // Dependents are a TODAY fact about a node; a retired wallet simply has none to show.
+          const deps = dependentsByPayer.get(walletId) ?? [];
           const kind = net ? netKind(net) : "settled";
           return (
             <ReportRow
-              key={p.id}
+              key={walletId}
               leading={
                 <AvatarPair
-                  payerName={p.display_name}
-                  payerId={p.id}
+                  payerName={walletName}
+                  payerId={walletId}
                   dependents={deps.map((d) => ({ id: d.id, name: d.display_name }))}
                   size="sm"
                 />
               }
-              label={pairName(p.display_name, deps.map((d) => d.display_name))}
+              label={pairName(walletName, deps.map((d) => d.display_name))}
               trailing={
                 net !== undefined ? (
                   <Status kind={kind} className="rep-pill" aria-label={netLabel(kind)}>
@@ -520,9 +544,9 @@ function PersonPanel({
                 )
               }
               fraction={barFraction(charge, max)}
-              lead={leadPayerId === p.id}
+              lead={leadPayerId === walletId}
               zero={isZero(charge)}
-              barLabel={`${p.display_name}: доля группы относительно самой большой`}
+              barLabel={`${walletName}: доля группы относительно самой большой`}
               caption={
                 <>
                   доля группы{" "}

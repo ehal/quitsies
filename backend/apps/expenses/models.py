@@ -41,7 +41,22 @@ from apps.trips.models import Trip
 
 
 def _receipt_storage():
-    # Callable so the alias re-resolves per access (honors @override_settings in tests — Pitfall 3).
+    """Resolve the ``receipts`` storage alias at FIELD-CONSTRUCTION time (see the warning below).
+
+    A callable is still the right thing to pass: ``FileField.deconstruct()`` keeps the callable
+    rather than the resolved instance, so a migration does not freeze a backend into its state.
+
+    WHAT IT DOES **NOT** DO — and the comment that used to sit here claimed the opposite, which
+    cost the test suite 2000 stray files on disk: it does NOT re-resolve per access.
+    ``FileField.__init__`` calls the callable ONCE, when the class body is executed at import, and
+    keeps the returned instance for the life of the process. So
+    ``@override_settings(STORAGES=...)`` in a test NEVER reaches this field — the swap happens
+    long after the field has its storage — and every "in-memory" receipt test was writing real
+    bytes into ``backend/media/receipts``. A test that wants an isolated store must patch the
+    FIELD's ``storage`` attribute (``monkeypatch.setattr(field, "storage", InMemoryStorage())``),
+    which is what the writes actually go through; ``tests/backend/test_receipts_api.py`` shows the
+    fixture.
+    """
     return storages["receipts"]
 
 
@@ -277,9 +292,10 @@ class ReceiptPhoto(SoftDeleteModel):
     """
 
     expense = models.ForeignKey(Expense, on_delete=models.PROTECT, related_name="receipts")
-    # Callable storage (re-resolves per access — honors @override_settings(InMemoryStorage) in
-    # tests, Pitfall 3); ``upload_to`` keeps the client filename OUT of the storage key root
-    # (Django sanitizes the name — the filename never becomes the storage path verbatim).
+    # Callable storage — resolved ONCE at import and kept (see ``_receipt_storage``; it does NOT
+    # honour ``@override_settings(STORAGES=...)``, whatever an older comment here promised).
+    # ``upload_to`` keeps the client filename OUT of the storage key root (Django sanitizes the
+    # name — the filename never becomes the storage path verbatim).
     file = models.FileField(storage=_receipt_storage, upload_to="%Y/%m/")
     uploaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="receipt_photos"

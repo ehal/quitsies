@@ -624,3 +624,97 @@ describe("ExpenseDetailPage — the page order", () => {
     expect(receiptIdx).toBeLessThan(actionsIdx);
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Soft-delete: what the card becomes, and which server-owned views it moves     //
+// --------------------------------------------------------------------------- //
+describe("ExpenseDetailPage — right after our own soft-delete", () => {
+  /** Serve the taverna detail until DELETE lands, then 404 it — what the real server does. */
+  function serveDeleteThen404() {
+    let deleted = false;
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        deleted
+          ? HttpResponse.json({ detail: "Not found." }, { status: 404 })
+          : HttpResponse.json(greek.tavernaDetail),
+      ),
+      http.delete("*/api/expenses/:id/", () => {
+        deleted = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+  }
+
+  async function softDelete(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("button", { name: "Удалить расход" }));
+    const sheet = await screen.findByRole("dialog");
+    await user.type(within(sheet).getByLabelText("Причина удаления"), "дубль");
+    await user.click(within(sheet).getByRole("button", { name: "Удалить расход" }));
+  }
+
+  it("reads «Расход скрыт» with Restore — NOT the red «Расход не найден»", async () => {
+    // `retrieve` is active-only server-side, so the invalidated detail re-fetch answers 404 and the
+    // error rung of the screen ladder outranks data: the card the user had just been reading was
+    // replaced by «Расход не найден … или у вас нет доступа к этой поездке» — an access-denial
+    // reading for an action they had just taken on purpose, with the promised «Восстановить» out
+    // of reach on this screen entirely.
+    const user = userEvent.setup();
+    serveDeleteThen404();
+    renderDetail();
+    await softDelete(user);
+
+    // The undo is on THIS screen (the toast that also says «Расход скрыт» carries no control, so
+    // the button is the assertion that matters)…
+    expect(await screen.findByRole("button", { name: "Восстановить расход" })).toBeInTheDocument();
+    // …and the access-denial reading is nowhere near it.
+    expect(screen.queryByText("Расход не найден")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "К списку поездок" })).not.toBeInTheDocument();
+  });
+
+  it("invalidates the reminders key — the balances banner was chasing this very booking", async () => {
+    // compute_trip_reminders filters BOTH its lists by expense__status = ACTIVE, so a soft-delete
+    // changes GET /trips/:id/reminders/. The key is deliberately separate from `balances`, so
+    // invalidating balances does not touch it: without its own call the booking banner keeps
+    // pointing at a row that now 404s.
+    const user = userEvent.setup();
+    serveDeleteThen404();
+    const { invalidateSpy } = renderDetail();
+    await softDelete(user);
+
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["reminders", greek.TRIP_ID] }),
+    );
+  });
+});
+
+describe("ExpenseDetailPage — restoring", () => {
+  it("invalidates the reminders key too — the banner has to come BACK", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          expense: { ...greek.tavernaDetail.expense, status: "disabled" },
+        }),
+      ),
+      http.post("*/api/expenses/:id/restore/", () =>
+        HttpResponse.json({
+          id: greek.EXPENSE_IDS.taverna,
+          trip: greek.TRIP_ID,
+          category: greek.CATEGORY_IDS.food,
+          date: "2026-05-02",
+          total: "186.40",
+          status: "active",
+          created_by: 42,
+          created_at: "2026-05-02T20:15:00Z",
+        }),
+      ),
+    );
+    const { invalidateSpy } = renderDetail();
+    await user.click(await screen.findByRole("button", { name: "Восстановить расход" }));
+
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["reminders", greek.TRIP_ID] }),
+    );
+  });
+});

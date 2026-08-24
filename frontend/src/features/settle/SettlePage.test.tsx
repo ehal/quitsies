@@ -176,3 +176,48 @@ describe("SettlePage — the explanation", () => {
     expect(text.match(/не перевод|а не платёж/g) ?? []).toHaveLength(1);
   });
 });
+
+// --------------------------------------------------------------------------- //
+// An unanswered POST is not a failed POST                                       //
+// --------------------------------------------------------------------------- //
+describe("SettlePage — a 5xx/network failure does not invite a duplicate transfer", () => {
+  it("warns that the payment may already be recorded and takes a second, explicit tap to resend", async () => {
+    const user = userEvent.setup();
+    let calls = 0;
+    server.use(
+      http.post("*/api/settlements/", () => {
+        calls += 1;
+        return new HttpResponse(null, { status: 502 });
+      }),
+    );
+
+    renderSettle();
+    await waitFor(() =>
+      expect((screen.getByLabelText("Кто платит") as HTMLSelectElement).value).toBe(
+        String(greek.PERSON_IDS.tolya),
+      ),
+    );
+
+    const submit = screen.getByRole("button", { name: "Записать оплату" });
+    await user.click(submit);
+    await waitFor(() => expect(calls).toBe(1));
+
+    // The truth of a 502 is "unknown", not "failed": /settlements/ has no idempotency key and no
+    // uniqueness rule (two identical transfers are legitimate — people do pay twice), so a blind
+    // retry writes a SECOND €120 into the ledger and swings the edge by the full amount.
+    expect(
+      await screen.findByText(/мог(л[аи])? сохранит|уже записан/i),
+    ).toBeInTheDocument();
+
+    // The primary action is locked: one more tap on it must not send anything.
+    const lockedSubmit = screen.getByRole("button", { name: /Записать оплату|Записываю/ });
+    expect(lockedSubmit).toBeDisabled();
+    await user.click(lockedSubmit);
+    expect(calls).toBe(1);
+
+    // Re-sending stays POSSIBLE — it just has to be asked for.
+    await user.click(screen.getByRole("button", { name: "Всё равно отправить ещё раз" }));
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+    await waitFor(() => expect(calls).toBe(2));
+  });
+});

@@ -56,6 +56,58 @@ export function toUiError(e: unknown): UiError {
   return { kind: "retry" }; // 5xx or no response (network)
 }
 
+/**
+ * Plain-Russian text for the domain rejection codes the app can actually surface.
+ *
+ * WHY THIS LIVES HERE. `UiError.detail` is the SERVER's own sentence: English, and — for the money
+ * codes — with the amounts printed in RAW MINOR UNITS. Rendering it under a field showed a
+ * Russian-speaking user «a booking cannot be paid beyond its full price (paid 55000 > price
+ * 24000)» about a €550 attempt on a €240 booking: two numbers a hundred times off, unlabelled, in
+ * the wrong language. That is the money-mis-statement this product exists to prevent, arriving
+ * through the error channel.
+ *
+ * The idiom is the one `TripSettingsPage` already uses — `DOMAIN_MESSAGES[code] ?? <a Russian
+ * fallback the caller supplies>` — lifted here so every screen shares one map instead of each
+ * growing its own. `detail` is NOT the fallback: a caller that knows its own screen can always say
+ * something truer than an untranslated engine string, and an unmapped code is a bug to fix in this
+ * map, not a licence to leak the raw text.
+ */
+const DOMAIN_MESSAGES: Record<string, string> = {
+  // Ф6 — the booking lifecycle. BOOKING_OVERPAID is DESIGNED to be reachable: the client refuses
+  // to do the amount-vs-remainder arithmetic (that is the ledger's job), so the only way to learn
+  // about an overshoot is this rejection.
+  BOOKING_OVERPAID: "Сумма больше, чем осталось внести по этой брони.",
+  BOOKING_ABSENT: "Это обычный расход, а не бронь — вносить по нему нечего.",
+  BOOKING_CLOSED: "Бронь уже закрыта — остаток внесён или бронь отменена.",
+  DEPOSIT_ABSENT: "По этой брони залог не записан.",
+  DEPOSIT_ALREADY_RETURNED: "Залог уже отмечен возвращённым.",
+  PAYMENT_AMOUNT_NOT_POSITIVE: "Сумма должна быть больше нуля.",
+  // Ф5 — the shopping list. The archived-list rejection is a RACE (one person checks a row out
+  // while another is at the till), so its wording explains what happened rather than blaming.
+  SHOPPING_LIST_ARCHIVED_READONLY:
+    "Список уже закрыт чеком — он хранит то, что было куплено, и не меняется.",
+  SHOPPING_LIST_ALREADY_ARCHIVED: "Этот список уже закрыт чеком.",
+  SHOPPING_CHECKOUT_NO_ITEMS: "Нечего проводить: в списке не отмечено ни одной покупки.",
+  // Receipts (Ф4).
+  RECEIPT_TOO_LARGE: "Файл больше 10 МБ — сожмите фото или снимите заново.",
+  RECEIPT_INVALID_IMAGE: "Это не изображение или файл повреждён.",
+  RECEIPT_UNSUPPORTED_FORMAT: "Такой формат не поддерживается — подойдут JPEG, PNG или WEBP.",
+  // The audit channel, shared by every accountable write.
+  REASON_REQUIRED: "Не удалось записать причину — обновите страницу и повторите.",
+  AUDIT_ACTOR_REASON_REQUIRED: "Не удалось записать причину — обновите страницу и повторите.",
+};
+
+/**
+ * The Russian text for a domain rejection, or `fallback` when the code has no entry yet.
+ *
+ * The raw `ui.detail` never comes back out of here — see {@link DOMAIN_MESSAGES}. Callers pass a
+ * fallback that fits their own screen ("Проверьте сумму…"), so an unmapped code degrades to a
+ * true-but-vague Russian sentence instead of an English one carrying cents.
+ */
+export function domainMessage(code: string, fallback: string): string {
+  return DOMAIN_MESSAGES[code] ?? fallback;
+}
+
 /** The auth endpoints whose 400/401 must be surfaced to the form, never refreshed (Pitfall 2). */
 const LOGIN_URL_FRAGMENT = "/auth/login/";
 

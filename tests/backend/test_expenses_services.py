@@ -20,10 +20,11 @@ All assertions run UNMARKED on sqlite-fast — a correctness check is NEVER gate
 separate ``@pytest.mark.postgres`` concern deferred to a later wave.
 """
 
+import contextlib
 from decimal import Decimal
 
 import pytest
-from django.test import override_settings
+from django.core.files.storage import InMemoryStorage
 
 from apps.audit.models import AuditLogEntry
 from apps.expenses import services
@@ -34,6 +35,7 @@ from apps.expenses.models import (
     Participation,
     Payment,
     PersonalItem,
+    ReceiptPhoto,
 )
 from apps.trips.models import Category, Person
 from apps.trips.services import create_trip
@@ -523,13 +525,23 @@ def test_idempotency_race_rolls_back_duplicate_and_replays_winner(monkeypatch):
 # None). All UNMARKED (sqlite-fast) — these are correctness assertions (CLAUDE.md rule).
 # --------------------------------------------------------------------------- #
 
-#: Swap STORAGES['receipts'] to InMemoryStorage so attach_receipt never touches the filesystem
-#: (the callable-storage seam, 04-RESEARCH Pitfall 3 — mirrors test_receipts_api.py).
-_RECEIPTS_INMEMORY = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
-    "receipts": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
-}
+@contextlib.contextmanager
+def _inmemory_receipt_storage():
+    """Point ``ReceiptPhoto.file`` at a fresh in-memory store for the duration of the block.
+
+    THE FIELD, NOT THE ``STORAGES`` SETTING. ``FileField.__init__`` resolves its callable storage
+    once at import and keeps the instance, so ``override_settings(STORAGES=...)`` — which is what
+    this block used to do — never reached the field, and ``attach_receipt`` wrote real bytes into
+    ``backend/media/receipts`` every time this test ran. See
+    ``apps.expenses.models._receipt_storage`` and the fixture in ``test_receipts_api.py``.
+    """
+    field = ReceiptPhoto._meta.get_field("file")
+    previous = field.storage
+    field.storage = InMemoryStorage()
+    try:
+        yield
+    finally:
+        field.storage = previous
 
 
 def test_detail_carries_components_rows_and_receipt():
@@ -589,7 +601,7 @@ def test_detail_carries_components_rows_and_receipt():
 
     # --- receipt lifecycle: attach -> present, detach -> null (RCPT-02) ---
     expense = Expense.objects.get(trip=trip)
-    with override_settings(STORAGES=_RECEIPTS_INMEMORY):
+    with _inmemory_receipt_storage():
         # attach a tiny valid in-memory PNG (the Phase-4 image-bytes helper — no new bytes authored).
         services.attach_receipt(
             expense=expense, actor=owner, uploaded_file=make_upload(name="r.png")

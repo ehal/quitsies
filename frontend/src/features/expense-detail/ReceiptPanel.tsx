@@ -17,7 +17,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { uploadReceipt, receiptUrl } from "../../api/receipts";
 import { queryKeys } from "../../api/queryKeys";
-import { toUiError } from "../../lib/errors";
+import { domainMessage, toUiError } from "../../lib/errors";
 import { Banner, Button, Icon, Skeleton } from "../../components";
 import type { ReceiptReadT } from "../../api/dto";
 
@@ -206,12 +206,18 @@ function ReceiptLightbox({ src, onClose }: { src: string; onClose: () => void })
   );
 }
 
-/** Map an upload error to a calm, safe message (never the raw server text). */
-function uploadErrorText(error: unknown): string {
+/**
+ * Map an upload error to a calm, safe message (never the raw server text).
+ *
+ * It used to print `ui.detail`, which contradicted this very sentence: the receipt guards answer in
+ * English («file exceeds 10 MB», «not a decodable image», «unsupported format: GIF»), so the panel
+ * showed a Russian-speaking user the engine's own wording. The codes are mapped in lib/errors, and
+ * an unmapped one degrades to the Russian fallback below.
+ */
+export function uploadErrorText(error: unknown): string {
   const ui = toUiError(error);
   if (ui.kind === "domain") {
-    // The service rejects oversized/invalid images with a domain code — show its detail if present.
-    return ui.detail || "Файл не подошёл. Попробуйте другое изображение.";
+    return domainMessage(ui.code, "Файл не подошёл. Попробуйте другое изображение.");
   }
   if (ui.kind === "forbidden") return "У вас нет доступа к этому чеку.";
   return "Соединение прервалось. Файл не сохранён — попробуйте ещё раз.";

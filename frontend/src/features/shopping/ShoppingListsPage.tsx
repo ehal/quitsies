@@ -18,7 +18,7 @@ import { queryKeys } from "../../api/queryKeys";
 import type { PersonT, ShoppingListT } from "../../api/dto";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
-import { formatDayCompact } from "../../lib/dates";
+import { formatDayCompact, localDayOf } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
 import { itemsWord, participantsWord, pluralRu } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
@@ -307,7 +307,10 @@ function ListCard({
 // One archived list (Л1 — «Рынок · архив · куплено 21.08 · расход создан»).
 // --------------------------------------------------------------------------- //
 function ArchivedRow({ row, tripId }: { row: ShoppingListT; tripId: number }) {
-  const when = row.archived_at ? formatDayCompact(row.archived_at) : "";
+  // `archived_at` is the server's UTC INSTANT, and this line prints a calendar DAY: a till closed
+  // at 00:30 in Athens is still yesterday in UTC, and unlike the freshness label this date never
+  // goes stale — it stays wrong on the archived line for the rest of the trip.
+  const when = row.archived_at ? formatDayCompact(localDayOf(row.archived_at)) : "";
   const body = (
     <>
       <span className="ico" aria-hidden="true">

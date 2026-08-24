@@ -20,6 +20,48 @@ import { useNavigate } from "react-router-dom";
 import { logout } from "../api/auth";
 import { queryKeys } from "../api/queryKeys";
 
+/**
+ * localStorage key prefixes holding ONE USER's unsent work: the offline shopping-tick queue
+ * (`quitsies.shopping.queue.<listId>`, features/shopping/queue.ts) and the expense-form draft
+ * (`quitsies.expense-draft.v<n>.<tripId>`, features/add-expense/formDraft.ts).
+ *
+ * `quitsies.theme` is deliberately NOT here: the theme belongs to the phone, not to the account.
+ */
+const PER_USER_STORAGE_PREFIXES = ["quitsies.shopping.queue.", "quitsies.expense-draft."];
+
+/**
+ * Forget everything the departing user left in this browser's storage.
+ *
+ * localStorage is keyed by ORIGIN, so a store written under one account is handed straight to the
+ * next one to sign in on the same phone — and the queue is not passive data: a pending tick is
+ * re-applied to the list the next session opens (a row shown ticked with no «нет сети» banner to
+ * explain it), and the next `online` event SENDS it under the new session's cookies. The server
+ * takes authorship from the actor of the REQUEST (apps/shopping/services.set_item_checked), so the
+ * app then reports a tap by someone who never made it. The cache wipe below never touched any of
+ * this — it only knows about TanStack's in-memory queries.
+ *
+ * Exported so the sign-IN path can run it too: a session that ended by cookie expiry (or by a tab
+ * that died mid-flush) never reaches the sign-out handler, and clearing on entry closes that
+ * window. See AuthPage.onAuthSuccess.
+ */
+export function clearPerUserLocalState(): void {
+  try {
+    const store = window.localStorage;
+    const doomed: string[] = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key && PER_USER_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+        doomed.push(key);
+      }
+    }
+    // Collected first, removed after: removing during the walk reindexes the store underneath it.
+    for (const key of doomed) store.removeItem(key);
+  } catch {
+    // A private-mode browser throws on localStorage access. There is then nothing persisted to
+    // leak either, and taking the sign-out down over it would strand the user in a live session.
+  }
+}
+
 export interface UseLogout {
   /** Fire the sign-out. Safe to call twice; the second call is a no-op while pending. */
   run: () => void;
@@ -47,6 +89,7 @@ export function useLogout(): UseLogout {
     // trip screens still mounted for one more tick fire requests whose cookies are already gone —
     // each 401 goes through the axios refresh-once path, the refresh fails too, and the client
     // hard-navigates to /login. Removing them fires nothing; the screens are unmounting anyway.
+      clearPerUserLocalState();
       queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
       void queryClient.resetQueries({ queryKey: queryKeys.me() });
       navigate("/login", { replace: true });

@@ -64,6 +64,22 @@ const DEPOSIT_TOAST = "Залог отмечен возвращённым";
 // accountable enable that requires a non-blank reason server-side).
 const RESTORE_REASON = "Восстановлено из карточки расхода";
 
+/** The HTTP status carried by an axios-style error, if there is a response at all. */
+function statusOf(error: unknown): number | undefined {
+  return (error as { response?: { status?: number } } | null | undefined)?.response?.status;
+}
+
+/** A 404/403 — the server ANSWERED; repeating the question cannot change the answer. */
+function isClientAnswer(error: unknown): boolean {
+  const status = statusOf(error);
+  return status === 404 || status === 403;
+}
+
+/** True for the 404 the active-only `retrieve` returns once a row is soft-deleted. */
+function isNotFound(error: unknown): boolean {
+  return statusOf(error) === 404;
+}
+
 
 /** A calm Money kind for the header total — settled (grey) at €0.00, else the neutral base. */
 function headerTotalIsZero(total: string): boolean {
@@ -109,6 +125,15 @@ export function ExpenseDetailPage() {
   // BLANK page. Guard it so a bad deep-link shows the existing «Расход не найден» banner instead.
   const validExpenseId = Number.isFinite(expenseId);
 
+  // «We hid this row ourselves, just now.» The server's `retrieve` is ACTIVE-ONLY, so the re-fetch
+  // the soft-delete fires comes back 404 — and the error rung of the screen ladder outranks data,
+  // which turned the card the user was reading into the red «Расход не найден … или у вас нет
+  // доступа к этой поездке»: an access-denial reading for an action they had just taken on purpose,
+  // with the «Восстановить» the sheet promised unreachable on this screen. When the backend starts
+  // serving the disabled row (adding `retrieve` to the all-objects actions), the query answers 200
+  // with status:"disabled", this flag never comes into play, and the normal disabled branch renders
+  // instead — so the two fixes compose rather than collide.
+  const [selfDeleted, setSelfDeleted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [settleOpen, setSettleOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -118,6 +143,10 @@ export function ExpenseDetailPage() {
     queryKey: queryKeys.expense(tripId, expenseId),
     queryFn: () => getExpense(expenseId),
     enabled: Number.isFinite(tripId) && Number.isFinite(expenseId),
+    // A 404/403 is an ANSWER, not a blip: retrying it three times with backoff only delays the
+    // reading by seconds (which is exactly what the post-delete re-fetch spent doing). Server
+    // faults and network drops keep the default retries.
+    retry: (failureCount, error) => !isClientAnswer(error) && failureCount < 3,
   });
 
   // The trip's categories (Plan 06-03) — to render the REAL category name instead of a bare id.
@@ -134,10 +163,15 @@ export function ExpenseDetailPage() {
     onSuccess: async () => {
       // The ledger/balances are server-owned — invalidate so the detail re-fetches as active and the
       // dependent views update. Never recompute.
+      // `reminders` rides along for the same reason the delete path invalidates it: a restore puts
+      // an open booking BACK into GET /trips/:id/reminders/, and that key is deliberately separate
+      // from `balances`, so nothing else brings the banner back.
+      setSelfDeleted(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
       ]);
       setToast(RESTORED_TOAST);
@@ -214,6 +248,29 @@ export function ExpenseDetailPage() {
         showSkeleton ? (
           <DetailSkeleton />
         ) : null
+      ) : selfDeleted && isNotFound(query.error) ? (
+        // We hid it; the detail is gone from the active manager. Say so calmly, and keep the undo
+        // in reach — the row is one restore away and its reason is already in the audit log.
+        <div className="page-narrow">
+          <Banner
+            kind="info"
+            title="Расход скрыт"
+            action={
+              <Button
+                as="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => restore.mutate()}
+                disabled={restore.isPending}
+              >
+                {restore.isPending ? "Восстанавливаем…" : "Восстановить расход"}
+              </Button>
+            }
+          >
+            Расход удалён и не участвует в балансах. Причина записана в историю правок — его можно
+            восстановить.
+          </Banner>
+        </div>
       ) : state === "error" ? (
         <DetailError
           error={query.isError ? query.error : tripError}
@@ -235,7 +292,10 @@ export function ExpenseDetailPage() {
           deleteOpen={deleteOpen}
           onOpenDelete={() => setDeleteOpen(true)}
           onCloseDelete={() => setDeleteOpen(false)}
-          onDeleted={() => setToast(DELETED_TOAST)}
+          onDeleted={() => {
+            setSelfDeleted(true);
+            setToast(DELETED_TOAST);
+          }}
           onRestore={() => restore.mutate()}
           restoring={restore.isPending}
           settleOpen={settleOpen}

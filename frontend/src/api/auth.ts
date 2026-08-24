@@ -15,7 +15,7 @@
 
 import type { AxiosError } from "axios";
 
-import { api } from "./client";
+import { api, ensureRefreshed } from "./client";
 import { Jwt, User } from "./dto";
 import type { JwtT, UserT } from "./dto";
 
@@ -43,25 +43,42 @@ export async function getUser(): Promise<UserT> {
  *
  * `/auth/user/` is deliberately excluded from the axios REACTIVE refresh path (excluding it stops
  * the window.location reload loop — commit 6854655). So we refresh EXPLICITLY here, client-side:
- * on a 401 from the probe, POST `/auth/token/refresh/` ONCE, then retry the probe. If the refresh
- * ALSO fails the session is truly gone — rethrow so ProtectedRoute renders a client-side
- * `<Navigate to="/login">` (NOT a hard `window.location.assign`, so no reload loop is reintroduced).
+ * on a 401 from the probe, refresh ONCE, then retry the probe. If the refresh ALSO fails the
+ * session is truly gone — rethrow so ProtectedRoute renders a client-side `<Navigate to="/login">`
+ * (NOT a hard `window.location.assign`, so no reload loop is reintroduced).
+ *
+ * IT MUST BE `ensureRefreshed`, NOT `refresh()`. Refreshing here with a request of our own opened a
+ * SECOND refresh path in the same tab, and the backend rotates + blacklists the refresh token, so
+ * two refreshes carrying the same cookie cannot both win. On a reconnect TanStack wakes every
+ * stale query at once, this probe and a screen query 401 together, and the loser of that race got
+ * a 401 "Token is blacklisted" from a session that had just been renewed — which the interceptor
+ * then acted on by hard-navigating to /login. `ensureRefreshed` joins the one in-flight refresh
+ * instead of starting a rival one.
  */
 export async function bootstrapUser(): Promise<UserT> {
   try {
     return await getUser();
   } catch (err) {
     if ((err as AxiosError)?.response?.status === 401) {
-      await refresh(); // throws if the refresh cookie is missing/expired -> truly unauthenticated
+      // Throws if the refresh cookie is missing/expired -> truly unauthenticated.
+      await ensureRefreshed();
       return await getUser(); // retry the probe with the freshly-minted access cookie
     }
     throw err;
   }
 }
 
-/** POST /api/auth/token/refresh/ — mint a fresh access cookie from the refresh cookie. */
+/**
+ * POST /api/auth/token/refresh/ — mint a fresh access cookie from the refresh cookie.
+ *
+ * A THIN ALIAS OF `ensureRefreshed`, and it must stay one. It used to POST on its own, which is
+ * exactly how this tab grew a second refresh path: the backend rotates and blacklists the refresh
+ * token, so two refreshes carrying the same cookie cannot both win, and the loser's 401 was read
+ * as "session over" while the session had just been renewed. Delegating means a caller cannot
+ * reopen that hole by reaching for the older-looking name.
+ */
 export async function refresh(): Promise<void> {
-  await api.post("/auth/token/refresh/");
+  await ensureRefreshed();
 }
 
 /**

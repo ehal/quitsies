@@ -622,9 +622,29 @@ def _apply_booking(expense, booking_data, exponent):
     child row, and it is recoverable for the same reason: ``_serialize_children`` puts the whole
     booking into the edit audit's ``before`` snapshot before this runs.
 
+    THE DEPOSIT IS THE ONE EDITABLE FIELD WITH A LIFECYCLE ATTACHED, and that is why it gets its
+    own guard. ``deposit_returned_at``/``deposit_returned_by`` belong to «вернули залог», exactly
+    like the fields the paragraph above protects — but the AMOUNT and the HOLDER they depend on
+    arrive on the edit payload, so an edit could (and did) rewrite half of one fact. Two failures,
+    both real, both closed here:
+
+    * dropping the deposit from a RETURNED booking left ``returned_at`` pointing at a NULL amount,
+      which is precisely ``ck_booking_return_needs_deposit`` — an unhandled ``IntegrityError``, a
+      500, and the whole edit rolled back with it;
+    * moving or resizing a RETURNED deposit rewrote a settled fact about one named person's own
+      money — «Толе вернули €200» silently becoming «Тимофею вернули €150».
+
+    So once a deposit is returned it is FROZEN: an edit may carry it unchanged (that is the
+    ordinary «поправил название» path and it must keep working), and anything else is
+    ``DEPOSIT_ALREADY_RETURNED`` — the same code, and the same 409, the double-tap on «Вернули»
+    already gets. An UNRETURNED deposit stays freely editable, including removable: that is the
+    correction path, it moves no settled money, and the audit's ``before`` snapshot holds the old
+    pair.
+
     Raises:
         DomainValidationError: ``BOOKING_OVERPAID`` when the payments already recorded exceed the
-            full price being set — the guard that keeps ``remaining`` from ever going negative.
+            full price being set — the guard that keeps ``remaining`` from ever going negative; or
+            ``DEPOSIT_ALREADY_RETURNED`` when the edit would rewrite a deposit already returned.
     """
     existing = Booking.objects.filter(expense=expense).first()
 
@@ -640,6 +660,25 @@ def _apply_booking(expense, booking_data, exponent):
         to_minor(booking_data["full_price"], exponent), to_minor(expense.total, exponent)
     )
 
+    new_deposit_amount = booking_data.get("deposit_amount")
+    new_deposit_holder = booking_data.get("deposit_holder")
+    if existing is not None and existing.deposit_returned_at is not None:
+        # Compare in MINOR UNITS, never as Decimals: "200.00" and "200.0" are the same money and
+        # must not read as an edit (CLAUDE.md — integer minor units are the comparison currency).
+        unchanged = (
+            new_deposit_amount is not None
+            and existing.deposit_amount is not None
+            and to_minor(new_deposit_amount, exponent)
+            == to_minor(existing.deposit_amount, exponent)
+            and new_deposit_holder == existing.deposit_holder_id
+        )
+        if not unchanged:
+            raise DomainValidationError(
+                DEPOSIT_ALREADY_RETURNED,
+                "this deposit is already marked as returned; it can no longer be changed or "
+                "removed by an edit.",
+            )
+
     booking = existing or Booking(expense=expense)
     booking.full_price = booking_data["full_price"]
     booking.due_date = booking_data.get("due_date")
@@ -647,8 +686,15 @@ def _apply_booking(expense, booking_data, exponent):
     booking.check_out = booking_data.get("check_out")
     booking.address = (booking_data.get("address") or "").strip()
     booking.listing_url = (booking_data.get("listing_url") or "").strip()
-    booking.deposit_amount = booking_data.get("deposit_amount")
-    booking.deposit_holder_id = booking_data.get("deposit_holder")
+    booking.deposit_amount = new_deposit_amount
+    booking.deposit_holder_id = new_deposit_holder
+    if new_deposit_amount is None:
+        # Belt and braces behind the guard above: the return pair may never outlive the deposit it
+        # describes (``ck_booking_return_needs_deposit``). Unreachable while the guard stands —
+        # which is the point: if a future edit path ever gets here with a returned deposit, it
+        # clears a stale timestamp rather than raising an IntegrityError out of ``save()``.
+        booking.deposit_returned_at = None
+        booking.deposit_returned_by = None
     if booking.status != Booking.STATUS_CANCELLED:
         booking.status = Booking.STATUS_PAID if remaining == 0 else Booking.STATUS_BOOKED
     booking.save()
@@ -1376,12 +1422,29 @@ def restore_expense(*, expense, actor, reason):
     can question. An expense that was never hidden is untouched (the field is not even in
     ``update_fields``).
 
+    A RESTORE UN-CANCELS A REFUNDED BOOKING (Ф6), and it is the ONLY thing that can. «Отменить
+    бронь · Вернули» does not write a reversing row — it takes the money out of the balances by
+    SOFT-DELETING the expense (see ``cancel_booking``), so the soft-delete IS the refund. Undo the
+    soft-delete without undoing the cancellation and the row asserts both halves at once: the card
+    says «отменено · вернули €60» while the balances again charge everybody their share of it, and
+    neither «Внести остаток» nor «Отменить» can reach the booking any more (both 409 BOOKING_CLOSED
+    on a cancelled row) — an ACTIVE ledger row moving real money with no way back to a coherent
+    state. So the booking returns to the status its payments imply (``paid`` when nothing is left
+    to pay, ``booked`` otherwise) and its outcome is cleared, inside THIS transaction and inside
+    THIS audit entry — ``_apply_booking``'s docstring already names restore as the un-cancel path.
+
+    ``burned`` is deliberately NOT undone. A burnt booking leaves its expense ACTIVE (the loss is
+    real and stays split), so a soft-delete of one is an ORDINARY deletion that happened to land on
+    a cancelled row — undoing it says nothing about whether the money came back. Only the outcome
+    whose cancellation performed the delete is reversed by undoing the delete.
+
     CONCURRENCY (WR-05, parity with ``disable_expense``): the check-then-act guard re-reads the
     row ``all_objects.select_for_update()`` INSIDE the atomic block, so two concurrent restores
     cannot both pass the ``status == DISABLED`` guard and write a duplicate ``enable`` audit row
     (the loser re-reads ACTIVE -> ``NOT_DISABLED`` 409). A no-op lock on sqlite-fast; correct on
     the Postgres target. The re-read uses ``all_objects`` because a disabled row is invisible to
-    the default manager; membership scoping was already enforced by the view's lookup.
+    the default manager; membership scoping was already enforced by the view's lookup. The booking
+    is re-read ``select_for_update`` too, for the same reason ``_locked_booking`` does it.
     """
     locked = Expense.all_objects.select_for_update().get(pk=expense.pk)
     if locked.status != locked.Status.DISABLED:
@@ -1389,7 +1452,10 @@ def restore_expense(*, expense, actor, reason):
             NOT_DISABLED,
             "only a disabled expense can be restored.",
         )
-    before = serialize_snapshot(locked)
+    # ``_booking_before``, not ``serialize_snapshot``: the un-cancel below lives in the CHILD rows,
+    # and a snapshot of the parent alone would record "nothing changed" for it (the same reasoning
+    # ``_audit_booking_edit`` is factored out for).
+    before = _booking_before(locked)
     locked.status = locked.Status.ACTIVE
     update_fields = ["status"]
     if locked.hidden_from_feed:
@@ -1398,7 +1464,9 @@ def restore_expense(*, expense, actor, reason):
         locked.hidden_from_feed = False
         update_fields.append("hidden_from_feed")
     locked.save(update_fields=update_fields)
+    _reopen_refunded_booking(locked)
     after = serialize_snapshot(locked)
+    after["_children"] = _serialize_children(locked)
     write_audit(
         trip=locked.trip,
         actor=actor,
@@ -1409,6 +1477,38 @@ def restore_expense(*, expense, actor, reason):
         reason=reason,
     )
     return locked
+
+
+def _reopen_refunded_booking(expense):
+    """Undo a ``cancelled/refunded`` booking on an expense that has just been restored.
+
+    Called ONLY from ``restore_expense`` and only after the status flip — see its docstring for why
+    the refund and the soft-delete are one act, and why ``burned`` is left alone.
+
+    The reopened status is DERIVED from the payments (``remaining == 0`` -> ``paid``), never
+    remembered: a cancellation may have been preceded by a «Внести остаток», and guessing ``booked``
+    would resurrect a fully-paid booking as one that still owes €0. This is the same derivation
+    ``_apply_booking`` and ``settle_booking`` use, for the same reason — one rule, three call sites.
+
+    Returns the reopened booking, or ``None`` when there was nothing to reopen.
+    """
+    booking = Booking.objects.select_for_update().filter(expense=expense).first()
+    if (
+        booking is None
+        or booking.status != Booking.STATUS_CANCELLED
+        or booking.cancel_outcome != Booking.OUTCOME_REFUNDED
+    ):
+        return None
+    exponent = _exponent_for(expense.trip)
+    remaining = remaining_minor(
+        to_minor(booking.full_price, exponent), to_minor(expense.total, exponent)
+    )
+    booking.status = Booking.STATUS_PAID if remaining == 0 else Booking.STATUS_BOOKED
+    booking.cancel_outcome = ""
+    booking.save(update_fields=["status", "cancel_outcome"])
+    # The reverse OneToOne is memoised, and the very next reader is the audit's "after" snapshot.
+    forget_cached_children(expense)
+    return booking
 
 
 # --------------------------------------------------------------------------- #
@@ -2057,18 +2157,45 @@ def assert_person_not_in_ledger(person):
     silently rewrite recorded money. Removing someone who is only in the roster is free and stays
     free — this only blocks removing someone the ledger still refers to.
 
-    Counts participations, payments and settlements (either direction). ACTIVE only, deliberately:
-    a soft-deleted expense contributes nothing to any balance, and refusing on its account would
-    make the roster permanently unpruneable after any correction. Restoring such an expense later
-    would reference a tombstoned person — the same class of tradeoff the alcohol guard resolves the
-    other way, and the difference is that a tombstoned PERSON still renders (the read paths resolve
-    names via the id), whereas a flipped alcohol flag silently re-splits.
+    Counts participations, payments, settlements (either direction) and UNRETURNED DEPOSITS. ACTIVE
+    only, deliberately: a soft-deleted expense contributes nothing to any balance, and refusing on
+    its account would make the roster permanently unpruneable after any correction. Restoring such
+    an expense later would reference a tombstoned person — the same class of tradeoff the alcohol
+    guard resolves the other way, and the difference is that a tombstoned PERSON still renders (the
+    read paths resolve names via the id), whereas a flipped alcohol flag silently re-splits.
+
+    "ACTIVE" IS THE EXPENSE'S STATUS, NOT THE CHILD ROW'S — and getting that wrong is what this
+    docstring used to describe while the code did the opposite. ``Participation`` and ``Payment``
+    are soft-delete models in their own right, so their default manager filters THEIR status; but
+    ``disable_expense`` flips the status of the EXPENSE alone and never cascades, so every child of
+    every deleted expense stayed 'active' and went on holding its people in the roster. The exact
+    state the docstring promised could not happen — «внесли Олю по ошибке, расход удалили, Олю не
+    убрать» — was the guaranteed one. Both filters now join through ``expense__status``.
+    ``Settlement`` needs no such join: it IS the top-level row, so its own manager is the answer.
+
+    THE FOURTH BRANCH IS THE DEPOSIT (Ф6). ``Booking.deposit_holder`` is the one reference to a
+    person that carries money and appears in NONE of the other three: a deposit is not in
+    ``expense.total``, not split, and not a payment — it is €200 of one named person's own cash that
+    the group owes them back. Removing that person left the villa card pointing at an id the roster
+    no longer resolves, and the card drops the «· у Толи» suffix ENTIRELY when the lookup fails, so
+    the question «кому возвращать двести евро» simply stopped having an answer on screen. A RETURNED
+    deposit releases its holder — the money is back in their pocket and the ledger is done with the
+    name.
     """
     in_ledger = (
-        Participation.objects.filter(person=person).exists()
-        or Payment.objects.filter(payer=person).exists()
+        Participation.objects.filter(
+            person=person, expense__status=Expense.Status.ACTIVE
+        ).exists()
+        or Payment.objects.filter(
+            payer=person, expense__status=Expense.Status.ACTIVE
+        ).exists()
         or Settlement.objects.filter(from_payer=person).exists()
         or Settlement.objects.filter(to_payer=person).exists()
+        or Booking.objects.filter(
+            deposit_holder=person,
+            deposit_returned_at__isnull=True,
+            expense__status=Expense.Status.ACTIVE,
+        ).exists()
     )
     if in_ledger:
         raise DomainValidationError(

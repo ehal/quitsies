@@ -18,8 +18,16 @@ Written RED-first (per Nyquist): the upload/serve endpoints (Wave 3) + the ``att
 are the executable spec the Wave 2/3 plans turn green.
 
 ALL assertions are UNMARKED (sqlite-fast) — correctness + security checks that MUST run on every
-default ``pytest`` (CLAUDE.md rule). Storage is overridden to ``InMemoryStorage`` so uploads
-never touch disk (callable-storage seam — 04-RESEARCH Pitfall 3).
+default ``pytest`` (CLAUDE.md rule).
+
+STORAGE ISOLATION — the fixture below patches the FIELD, and that distinction is load-bearing.
+This file used to ``override_settings(STORAGES=...)`` on the belief that ``ReceiptPhoto.file``'s
+callable storage re-resolves per access. It does not: ``FileField.__init__`` calls the callable
+once at import and keeps the instance, so the override never reached the field and this suite
+wrote real bytes into ``backend/media/receipts`` on every run for months (2000+ files by the time
+anyone counted). Patching ``field.storage`` is the thing the writes actually go through, so the
+tests are hermetic — and a fresh ``InMemoryStorage`` per test means no upload survives into the
+next one, which is what makes an "is it still in storage?" assertion mean anything at all.
 """
 
 import datetime
@@ -29,30 +37,23 @@ from apps.audit.models import AuditLogEntry
 from apps.expenses.models import Expense, ReceiptPhoto
 from apps.trips.models import Category, Person
 from apps.trips.services import create_trip
-from django.test import override_settings
+from django.core.files.storage import InMemoryStorage
 
 from tests.backend.factories import UserFactory, make_upload
 
 pytestmark = pytest.mark.django_db
 
-# In-memory receipt storage so uploads never hit the filesystem (callable-storage seam, Pitfall 3).
-_RECEIPTS_INMEMORY = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
-    "receipts": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
-}
-
 
 @pytest.fixture(autouse=True)
-def _inmemory_receipt_storage():
-    """Swap STORAGES['receipts'] to InMemoryStorage for every test in this module.
+def _inmemory_receipt_storage(monkeypatch):
+    """Point ``ReceiptPhoto.file`` at a fresh in-memory store for every test in this module.
 
-    Applied via an autouse fixture (not ``pytestmark``, which accepts only pytest marks) so the
-    ``setting_changed`` signal resets Django's storages registry and the callable
-    ``_receipt_storage()`` re-resolves to the in-memory backend (Pitfall 3).
+    The FIELD, not the ``STORAGES`` setting — see the module docstring for why the setting cannot
+    reach an already-constructed ``FileField``.
     """
-    with override_settings(STORAGES=_RECEIPTS_INMEMORY):
-        yield
+    field = ReceiptPhoto._meta.get_field("file")
+    monkeypatch.setattr(field, "storage", InMemoryStorage())
+    yield
 
 
 # --------------------------------------------------------------------------- #

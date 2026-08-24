@@ -174,12 +174,20 @@
 }
 
 /* ---- a signed amount reads as one number, not three ---------------------- */
+/* `color: inherit` is the whole fix: without it the sign, the symbol and the cents keep the
+   neutral --fg-subtle of the base `.money`, so «−€118.00» read as three colours.
+   Ф7 — AND WITHOUT THE ALPHA THAT USED TO SIT HERE. `opacity: 0.72` took a colour that passed on
+   its own (--debit measures 4.88:1 on a white card, --credit 6.82:1) down to 2.96:1 and 3.62:1,
+   under the 4.5:1 floor for text — so on the screens whose entire job is the exact amount, the
+   digits were legible and the currency symbol and the cents were not. There is no lighter variant
+   to reach for either: --debit already sits at 4.88 in light, so any «quieter» sibling would fail
+   the same floor. The subordination the heading asks for is carried by size and weight
+   (`.money.lg .cur/.minor` is 0.52em), never by dropping the ink. */
 .money.credit .cur,
 .money.credit .minor,
 .money.debit .cur,
 .money.debit .minor {
   color: inherit;
-  opacity: 0.72;
 }
 
 /* ---- the status word under an amount («ПОЛУЧАЕТ» / «ОТДАЁТ») -------------- */

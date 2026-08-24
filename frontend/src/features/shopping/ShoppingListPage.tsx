@@ -18,7 +18,7 @@
 // NO MONEY IS COMPUTED HERE. The checkout sheet takes a total the person reads off the receipt and
 // hands it to the server; this screen never adds anything up.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
@@ -108,7 +108,10 @@ export function ShoppingListPage() {
   }, [queryClient, listId, tripId]);
 
   const serverItems = detail.data?.items;
-  const ticks = useTickQueue(listId, serverItems, refresh);
+  // `dataUpdatedAt`, not the payload: a quiet poll returns the SAME items object (the 304 path in
+  // api/shopping.readList), and the queue's retry needs to know the network answered, not that
+  // somebody else edited a row.
+  const ticks = useTickQueue(listId, serverItems, refresh, detail.dataUpdatedAt);
 
   // ── presence heartbeat ────────────────────────────────────────────────────
   useEffect(() => {
@@ -133,7 +136,28 @@ export function ShoppingListPage() {
   const [held, setHeld] = useState<Map<number, boolean>>(new Map());
   const graceTimers = useRef(new Map<number, number>());
 
+  // ── the focus hand-over across the section boundary ───────────────────────
+  //
+  // Open rows and basket rows live in two different containers, so when the grace expires React
+  // does not MOVE the row — it unmounts one node and mounts another. The focus dies with the old
+  // node and lands on <body>, which on a screen whose whole job is ticking twenty rows in a row
+  // means a keyboard or a screen reader loses its place after every single tick.
+  //
+  // So the row that owns the focus when it crosses the boundary is remembered by id, and the focus
+  // is handed to its replacement in the same commit — before the browser paints, hence LAYOUT.
+  const rowNodes = useRef(new Map<number, HTMLButtonElement>());
+  const refocusId = useRef<number | null>(null);
+
+  const registerRow = useCallback((itemId: number, node: HTMLButtonElement | null) => {
+    // On a remount React detaches the old node (mutation phase) before attaching the new one
+    // (layout phase), so a plain delete-then-set keeps the map honest either way.
+    if (node) rowNodes.current.set(itemId, node);
+    else rowNodes.current.delete(itemId);
+  }, []);
+
   const releaseHold = useCallback((itemId: number) => {
+    const node = rowNodes.current.get(itemId);
+    if (node && document.activeElement === node) refocusId.current = itemId;
     setHeld((current) => {
       if (!current.has(itemId)) return current;
       const next = new Map(current);
@@ -141,6 +165,17 @@ export function ShoppingListPage() {
       return next;
     });
   }, []);
+
+  useLayoutEffect(() => {
+    const itemId = refocusId.current;
+    if (itemId === null) return;
+    refocusId.current = null;
+    const node = rowNodes.current.get(itemId);
+    // Only pick the focus up off the floor. If the person has moved on to something else in the
+    // meantime, yanking the focus back to a row they left would be worse than dropping it.
+    const active = document.activeElement;
+    if (node && (active === null || active === document.body)) node.focus({ preventScroll: true });
+  });
 
   const holdInPlace = useCallback(
     (itemId: number, wasInBasket: boolean) => {
@@ -338,6 +373,7 @@ export function ShoppingListPage() {
                       item={item}
                       persons={persons}
                       disabled={archived}
+                      registerRow={registerRow}
                       onToggle={() => {
                         ticks.toggle(item);
                         holdInPlace(item.id, false);
@@ -359,6 +395,7 @@ export function ShoppingListPage() {
                         item={item}
                         persons={persons}
                         disabled={archived}
+                        registerRow={registerRow}
                         onToggle={() => {
                           ticks.toggle(item);
                           holdInPlace(item.id, true);
@@ -429,11 +466,14 @@ function ItemRow({
   persons,
   onToggle,
   disabled,
+  registerRow,
 }: {
   item: ListItemT;
   persons: PersonT[];
   onToggle: () => void;
   disabled: boolean;
+  /** Lets the page hand the focus to this row's replacement when it changes section. */
+  registerRow: (itemId: number, node: HTMLButtonElement | null) => void;
 }) {
   const nameOf = (id: number | null) =>
     id == null ? undefined : persons.find((p) => p.id === id)?.display_name;
@@ -443,6 +483,7 @@ function ItemRow({
   return (
     <button
       type="button"
+      ref={(node) => registerRow(item.id, node)}
       className={`shop-row${item.is_checked ? " is-checked" : ""}`}
       role="checkbox"
       aria-checked={item.is_checked}

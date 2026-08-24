@@ -443,3 +443,88 @@ describe("ExpenseThread — «Обсуждение»", () => {
     expect(screen.queryByLabelText("Обсуждение")).not.toBeInTheDocument();
   });
 });
+
+// --------------------------------------------------------------------------- //
+// «Внести остаток» — what the sheet says when the server says no                //
+// --------------------------------------------------------------------------- //
+describe("SettleBookingSheet — a domain rejection speaks Russian", () => {
+  // The client deliberately does NOT do the amount-vs-remainder arithmetic (that is the server's
+  // BOOKING_OVERPAID), so this rejection is a designed, guaranteed-reachable path — and the raw
+  // `detail` it carries is an English sentence with the money printed in RAW MINOR UNITS. Putting
+  // it under the «Сумма» field showed a Russian-speaking user «paid 55000 > price 24000» about a
+  // €550 attempt on a €240 booking: two numbers a hundred times off, unlabelled.
+  it("translates BOOKING_OVERPAID instead of printing the server's English cents", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/api/expenses/:id/booking/settle/", () =>
+        HttpResponse.json(
+          {
+            code: "BOOKING_OVERPAID",
+            detail: "a booking cannot be paid beyond its full price (paid 55000 > price 24000)",
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderCard(greek.catamaranBookingDetail);
+    await user.click(await screen.findByRole("button", { name: /Внести остаток/ }));
+    await user.click(screen.getByRole("button", { name: "Внести" }));
+
+    expect(await screen.findByText(/больше, чем осталось внести/)).toBeInTheDocument();
+    const shown = document.body.textContent ?? "";
+    expect(shown).not.toContain("55000");
+    expect(shown).not.toContain("24000");
+    expect(shown).not.toContain("full price");
+  });
+
+  it("translates PAYMENT_AMOUNT_NOT_POSITIVE — «0» passes the client regex and reaches the server", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/api/expenses/:id/booking/settle/", () =>
+        HttpResponse.json(
+          { code: "PAYMENT_AMOUNT_NOT_POSITIVE", detail: "the amount paid must be greater than zero" },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderCard(greek.catamaranBookingDetail);
+    await user.click(await screen.findByRole("button", { name: /Внести остаток/ }));
+    const amount = screen.getByLabelText("Сумма");
+    await user.clear(amount);
+    await user.type(amount, "0");
+    await user.click(screen.getByRole("button", { name: "Внести" }));
+
+    expect(await screen.findByText(/больше нуля/)).toBeInTheDocument();
+    expect(document.body.textContent ?? "").not.toContain("greater than zero");
+  });
+});
+
+describe("SettleBookingSheet — a lost response is not an invitation to pay twice", () => {
+  // booking/settle carries no Idempotency-Key and the server does not dedupe, so a SECOND identical
+  // POST is a second Payment — €50 nobody handed over, split across everyone, with every invariant
+  // still satisfied (Σpayments == total, no overpay). A 5xx/lost response is indistinguishable from
+  // a committed write whose answer never arrived, so the sheet must not invite the blind repeat.
+  it("blocks the repeat after a 5xx and sends the user back to the card instead", async () => {
+    const user = userEvent.setup();
+    let posts = 0;
+    server.use(
+      http.post("*/api/expenses/:id/booking/settle/", () => {
+        posts += 1;
+        return new HttpResponse(null, { status: 500 });
+      }),
+    );
+    renderCard(greek.catamaranBookingDetail);
+    await user.click(await screen.findByRole("button", { name: /Внести остаток/ }));
+    await user.click(screen.getByRole("button", { name: "Внести" }));
+
+    await waitFor(() => expect(posts).toBe(1));
+    const dialog = await screen.findByRole("dialog");
+    // The banner no longer says «попробуйте ещё раз» — it says the money may already be recorded.
+    expect(dialog.textContent).not.toMatch(/попробуйте ещё раз/i);
+    expect(dialog.textContent).toMatch(/мог/i);
+    // And the repeat is not one tap away: «Внести» is gone, replaced by a re-read of the card.
+    expect(within(dialog).queryByRole("button", { name: "Внести" })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: /Обновить карточку/ }));
+    expect(posts).toBe(1);
+  });
+});

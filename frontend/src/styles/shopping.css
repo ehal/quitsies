@@ -236,6 +236,14 @@
 }
 .shop-row-who .avatar + .avatar {
   margin-left: -6px;
+}
+/* The separator ring is guarded, not bare: box-shadow is ONE property and this stack selector
+   (three classes) outranks `.avatar.payer` (two), so an unguarded shadow here would not sit beside
+   a payer's accent ring — it would DELETE it. Some members of a shopping stack can be the payer
+   and some cannot, so this is the `:not(.payer)` case of the rule stated in design-system.css,
+   the same idiom `.avatar-pair` uses. Latent until a `payer` prop reaches this stack, which is
+   exactly when it would have been hardest to explain. */
+.shop-row-who .avatar:not(.payer) {
   box-shadow: 0 0 0 2px var(--surface);
 }
 /* The basket section is quieter than the open one — «opacity ~0.8». */
@@ -441,7 +449,9 @@
   display: block;
   margin: var(--sp-3) 0 var(--sp-2);
 }
-/* The sheet is a scroll container on a phone; the CTA must not sit below the fold silently. */
+/* The sheet is a scroll container on a phone (design-system.css `.sheet` — capped height plus its
+   own `overflow-y`; it was NOT one when this comment was first written, which is how the checkout
+   sheet came to grow off the top of the screen). The CTA must not sit below the fold silently. */
 .sheet .card-pad > .btn {
   width: 100%;
   margin-top: var(--sp-3);

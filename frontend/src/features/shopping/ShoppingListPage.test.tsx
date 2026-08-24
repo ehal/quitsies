@@ -171,6 +171,42 @@ describe("ShoppingListPage — ticking", () => {
     expect(screen.getByRole("heading", { name: /В корзине · 7/ })).toBeInTheDocument();
   });
 
+  it("keeps the focus on the row after it moves to the basket", async () => {
+    // The row crosses a container boundary when the grace expires, so React unmounts it in the
+    // open list and mounts a NEW node in the basket. Without handing the focus over, every tick
+    // drops the focus onto <body>: a keyboard or a screen reader loses its place in the list after
+    // each of the twenty rows, which is the whole screen.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    server.use(http.patch("*/api/shopping/items/:id/", () => new Promise(() => {})));
+    renderList();
+
+    const olives = await screen.findByRole("checkbox", { name: /Оливки/ });
+    olives.focus();
+    await user.click(olives);
+    expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: /Оливки/ }));
+
+    await vi.advanceTimersByTimeAsync(MOVE_DELAY_MS + 50);
+    await waitFor(() => expect(rowNames()[0]).not.toContain("Оливки"));
+    expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: /Оливки/ }));
+  });
+
+  it("keeps the focus on the row after it moves back out of the basket", async () => {
+    // Symmetric: unticking sends the row the other way across the same boundary.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    server.use(http.patch("*/api/shopping/items/:id/", () => new Promise(() => {})));
+    renderList();
+
+    const bread = await screen.findByRole("checkbox", { name: /Хлеб/ });
+    bread.focus();
+    await user.click(bread);
+
+    await vi.advanceTimersByTimeAsync(MOVE_DELAY_MS + 50);
+    await waitFor(() => expect(rowNames().slice(0, 6).join(" ")).toContain("Хлеб"));
+    expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: /Хлеб/ }));
+  });
+
   it("does not flicker back when the poll in flight still says the row was unticked", async () => {
     // The GET keeps returning the PRE-tick payload (the default handler does exactly that), so if
     // an acknowledged tap were simply dropped from the queue the row would flip back on the next
@@ -293,6 +329,124 @@ describe("ShoppingListPage — ticking", () => {
     );
   });
 
+  // ── the three ways a queued tick used to be stranded forever ──────────────
+  //
+  // `online` fires only on an offline→online TRANSITION. Every failure mode below leaves the
+  // browser's own online flag true the whole time, so that event never comes — and it used to be
+  // the only thing in the codebase that could re-send a tap. The banner meanwhile promises «уйдут,
+  // когда связь вернётся», which made the promise false in exactly the cases it was written for.
+
+  /** One PATCH handler that can be switched between "the gateway is down" and "healthy". */
+  function tickHandler(state: { down: boolean; sent: { id: number; checked: boolean }[] }) {
+    return http.patch("*/api/shopping/items/:id/", async ({ params, request }) => {
+      if (state.down) return new HttpResponse(null, { status: 502 });
+      const body = (await request.json()) as { is_checked: boolean; state_at: string };
+      state.sent.push({ id: Number(params.id), checked: body.is_checked });
+      const existing = greek.supermarketItems.find((row) => row.id === Number(params.id))!;
+      return HttpResponse.json({
+        ...existing,
+        is_checked: body.is_checked,
+        checked_by_person: greek.PERSON_IDS.zhenya,
+        checked_at: body.state_at,
+        state_at: body.state_at,
+      });
+    });
+  }
+
+  /** Seed the queue the way a tab that died in a dead zone would have left it. */
+  function seedQueue(at = "2026-08-22T10:00:00.000Z") {
+    window.localStorage.setItem(
+      `quitsies.shopping.queue.${LIST_ID}`,
+      JSON.stringify([{ itemId: 7001, isChecked: true, at }]),
+    );
+  }
+
+  it("sends a tick restored from localStorage on mount, with no `online` event at all", async () => {
+    // The tab was closed in the supermarket with the tap still queued; the phone is back on wifi
+    // an hour later, so it was ALREADY online when the list opened and no transition happens. The
+    // row renders ticked from the overlay either way — if nothing sends it, the screen is asserting
+    // a fact the server has never heard of, and the other five phones show the row as open.
+    seedQueue();
+    const state = { down: false, sent: [] as { id: number; checked: boolean }[] };
+    server.use(tickHandler(state));
+
+    renderList();
+    await screen.findByRole("checkbox", { name: /Оливки/ });
+
+    await waitFor(() => expect(state.sent).toEqual([{ id: 7001, checked: true }]));
+
+    // …ONCE. The flush hangs off every list read, and a delivered entry lingers in the queue for a
+    // poll or two by design (the restamp that stops the row flickering back), so without the
+    // attempt bookkeeping this would become one PATCH every two seconds for as long as the screen
+    // is open. Three poll cycles is enough to see that happen.
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    expect(state.sent).toHaveLength(1);
+  }, 20_000);
+
+  it("says «Нет сети» again when the restored tick still cannot be sent", async () => {
+    // The other half of the same mount: if the network is still dead, the person must not be shown
+    // a ticked row with no warning on it. Before, the mount reset the flag and sent nothing, so a
+    // stranded tap became silent the moment the screen was reopened.
+    seedQueue();
+    const state = { down: true, sent: [] as { id: number; checked: boolean }[] };
+    server.use(tickHandler(state));
+
+    renderList();
+    await screen.findByRole("checkbox", { name: /Оливки/ });
+    expect(await screen.findByText(/Нет сети/)).toBeInTheDocument();
+  });
+
+  it("retries a tick lost to a 502 on the next successful poll, with no `online` event", async () => {
+    // The basement of a Greek supermarket: the radio is associated, the data is not moving, and
+    // `navigator.onLine` stays true — or nginx answers 502 through a deploy. Either way the retry
+    // has to hang off proof that the network works, and a list read that came back IS that proof.
+    const state = { down: true, sent: [] as { id: number; checked: boolean }[] };
+    server.use(tickHandler(state));
+    const user = userEvent.setup();
+    renderList();
+
+    await user.click(await screen.findByRole("checkbox", { name: /Оливки/ }));
+    expect(await screen.findByText(/Нет сети/)).toBeInTheDocument();
+    expect(state.sent).toEqual([]);
+
+    state.down = false; // the gateway comes back; the browser never left the online state
+
+    await waitFor(() => expect(state.sent).toEqual([{ id: 7001, checked: true }]), {
+      timeout: 8_000,
+    });
+    await waitFor(() => expect(screen.queryByText(/Нет сети/)).toBeNull());
+    expect(screen.getByRole("checkbox", { name: /Оливки/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  }, 15_000);
+
+  it("does not re-send a tick the group has already overruled", async () => {
+    // The retry must not become a resurrection machine. Someone else changed this row AFTER the
+    // stranded tap, so the server's clock wins and the entry is retired — re-sending it on every
+    // poll would undo their change instead.
+    seedQueue("2026-08-21T09:00:01.000Z"); // one second after the fixture's state_at
+    server.use(
+      http.get("*/api/shopping/lists/:id/", () =>
+        HttpResponse.json({
+          ...greek.supermarketDetail,
+          items: greek.supermarketItems.map((row) =>
+            row.id === 7001 ? { ...row, state_at: "2030-01-01T00:00:00.000Z" } : row,
+          ),
+        }),
+      ),
+    );
+    const state = { down: false, sent: [] as { id: number; checked: boolean }[] };
+    server.use(tickHandler(state));
+
+    renderList();
+    await screen.findByRole("checkbox", { name: /Оливки/ });
+    await waitFor(() =>
+      expect(window.localStorage.getItem(`quitsies.shopping.queue.${LIST_ID}`)).toBeNull(),
+    );
+    expect(state.sent).toEqual([]);
+  });
+
   it("drops a REJECTED tick and says why, instead of retrying it forever", async () => {
     server.use(
       http.patch("*/api/shopping/items/:id/", () =>
@@ -400,6 +554,11 @@ describe("ShoppingListPage — checkout", () => {
     await screen.findByRole("dialog", { name: "Мы на кассе" });
     return user;
   }
+
+  /** The seven ticked rows of the fixture, in list order — exactly what the basket holds. */
+  const BASKET_IDS = greek.supermarketItems
+    .filter((row) => row.is_checked)
+    .map((row) => row.id);
 
   /** The two chip rows name the SAME people for different reasons — always scope to one. */
   const payers = () => within(screen.getByRole("group", { name: "Кто платил на кассе" }));
@@ -566,6 +725,49 @@ describe("ShoppingListPage — checkout", () => {
     expect(sent!.date).toBe(localDay());
     expect(sent!.total).toBe("64.30");
     expect(sent!.alcohol_total).toBeNull();
+    // WHOSE money this was. `payer` is the only field that decides which wallet the receipt lands
+    // in, every balance in the trip follows from it, and the server cannot check it for us — any
+    // member of the trip is a legal payer. Вика was the chip that was tapped at the till.
+    expect(sent!.payer).toBe(greek.PERSON_IDS.vika);
+    // WHAT was on the receipt. These ids are frozen into the archived list; everything else on the
+    // list is what moves to the carry-over list. Sending the whole list instead of the basket
+    // would silently buy five things nobody bought and create no carry-over at all.
+    expect(sent!.item_ids).toEqual(BASKET_IDS);
+  });
+
+  it("leaves a row dropped at the till out of the receipt, so it carries over instead", async () => {
+    let sent: Record<string, unknown> | null = null;
+    server.use(
+      http.post("*/api/shopping/lists/:id/checkout/", async ({ request }) => {
+        sent = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          {
+            expense: greek.tavernaDetail,
+            list: {
+              ...greek.supermarketDetail,
+              state: "archived",
+              expense: greek.EXPENSE_IDS.taverna,
+            },
+            new_list: null,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    const user = await openCheckout();
+    await user.click(screen.getByRole("button", { name: /Купленное/ }));
+    const sheet = screen.getByRole("dialog", { name: "Мы на кассе" });
+    // «Хлеб» was ticked in the aisle and then put back at the till.
+    await user.click(within(sheet).getByRole("checkbox", { name: /Хлеб/ }));
+
+    await user.type(screen.getByLabelText("Сумма по чеку"), "64.30");
+    await user.click(payers().getByRole("switch", { name: "Вика" }));
+    await user.click(screen.getByRole("button", { name: /Создать расход/ }));
+
+    expect(await screen.findByText("карточка расхода")).toBeInTheDocument();
+    expect(sent!.item_ids).toEqual(BASKET_IDS.filter((id) => id !== 7007));
+    expect(sent!.payer).toBe(greek.PERSON_IDS.vika);
   });
 
   it("a list someone else already checked out is a conflict, not a second expense", async () => {

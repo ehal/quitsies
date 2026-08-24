@@ -27,6 +27,23 @@
 //
 // The offline banner therefore does NOT read "is the queue non-empty" (it briefly is, after every
 // successful tap). It reads a flag set only when a send actually failed on the network.
+//
+// WHEN A STRANDED TAP IS RE-SENT — and why `online` alone was never enough. The browser fires
+// `online` on an offline→ONLINE TRANSITION, and the three ways a tap actually gets stranded do not
+// produce one:
+//   - the phone is on a bar of dead 4G, or nginx answers 502 through a deploy: the browser never
+//     considered itself offline, so nothing transitions when the network heals;
+//   - the tab was closed in the dead zone and reopened later on wifi: the app STARTS online, so
+//     again there is no transition — and the queue read back off the disk renders the row ticked;
+//   - the screen was merely navigated away from and back.
+// So the queue is flushed from three places instead: on mount (whatever survived on disk), on every
+// list read that comes back (a poll that answered is proof the network works right now, which is
+// the one thing `navigator.onLine` cannot tell us), and still on `online` as a bonus.
+//
+// Two guards keep that from becoming a resurrection machine or a loop. An entry the server has
+// already overruled is not re-sent — `dropSettled` decides what to send exactly as it decides what
+// to render. And every attempt is remembered by row+moment, so the entry that lingers in the queue
+// after a successful send (the restamp above) is not sent again on each of the next polls.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -56,15 +73,25 @@ export interface TickQueue {
 
 const OFFLINE_HINT = "Нет сети — отметки сохранятся и уйдут, когда связь вернётся.";
 
+/** Identity of ONE attempt: which row, and which moment-of-tap it carries. */
+function attemptKey(entry: QueuedTick): string {
+  return `${entry.itemId}@${entry.at}`;
+}
+
 /**
  * @param listId       which list's queue to persist under (two open lists never share one)
  * @param serverItems  the last server payload, used to retire entries the server has answered
  * @param onApplied    called after a tick lands, so the caller can refresh its own query
+ * @param serverSyncedAt  the clock of the last SUCCESSFUL list read (React Query's
+ *   `dataUpdatedAt`). Watched rather than the payload because a quiet poll deliberately returns
+ *   the SAME items object (the 304 path in api/shopping.readList) — so the payload changes only
+ *   when somebody else edits the list, while this changes every time the network answers.
  */
 export function useTickQueue(
   listId: number,
   serverItems: readonly ListItemT[] | undefined,
   onApplied: () => void,
+  serverSyncedAt?: number,
 ): TickQueue {
   const [queue, setQueue] = useState<QueuedTick[]>(() => loadQueue(listId));
   const [failure, setFailure] = useState<string | null>(null);
@@ -76,6 +103,13 @@ export function useTickQueue(
   const onAppliedRef = useRef(onApplied);
   onAppliedRef.current = onApplied;
 
+  // Which attempts must not be made again, now that a flush can run on every poll.
+  //   delivered — the server answered it. The entry itself lingers in the queue for a poll or two
+  //     by design (the restamp), and re-sending it each time would be a request loop.
+  //   inFlight  — its request has not come back yet; a second copy would race its own ack.
+  const deliveredRef = useRef(new Set<string>());
+  const inFlightRef = useRef(new Set<string>());
+
   // Switching lists switches queues. Without this, opening a second list would inherit the first
   // list's pending taps and send them against rows that are not on it.
   useEffect(() => {
@@ -84,6 +118,9 @@ export function useTickQueue(
     setQueue(restored);
     setIsOffline(false);
     setFailure(null);
+    // A new list is a new set of attempts.
+    deliveredRef.current = new Set();
+    inFlightRef.current = new Set();
   }, [listId]);
 
   useEffect(() => {
@@ -104,8 +141,16 @@ export function useTickQueue(
 
   const send = useCallback(
     async (entry: QueuedTick) => {
+      const key = attemptKey(entry);
+      if (inFlightRef.current.has(key)) return;
+      inFlightRef.current.add(key);
       try {
         const applied = await setItemChecked(entry.itemId, entry.isChecked, entry.at);
+        deliveredRef.current.add(key);
+        // The success rewrites this entry with the SERVER's clock (see the header). That rewrite is
+        // a different attempt key, and it is delivered by definition — record it too, or the next
+        // poll would send the ack back to the server.
+        deliveredRef.current.add(`${entry.itemId}@${applied.state_at}`);
         setIsOffline(false);
         // Restamp THIS tap with what the server committed — but only if it is still the pending
         // one: the person may have tapped again while this request was in flight, and that newer
@@ -133,9 +178,30 @@ export function useTickQueue(
             : "Не удалось отметить пункт — обновите список и попробуйте ещё раз.",
         );
         onAppliedRef.current();
+      } finally {
+        inFlightRef.current.delete(key);
       }
     },
     [],
+  );
+
+  /**
+   * Send everything still pending that has not been sent already.
+   *
+   * `against` is the newest server payload when there is one: an entry the server has already
+   * OVERRULED must not be re-sent, or the retry would undo somebody else's later change. That is
+   * the same `dropSettled` rule that decides what to render, applied to what to send.
+   */
+  const flush = useCallback(
+    (against?: readonly ListItemT[]) => {
+      const pending = against ? dropSettled(queueRef.current, against) : queueRef.current;
+      pending.forEach((entry) => {
+        const key = attemptKey(entry);
+        if (deliveredRef.current.has(key) || inFlightRef.current.has(key)) return;
+        void send(entry);
+      });
+    },
+    [send],
   );
 
   const toggle = useCallback(
@@ -153,15 +219,31 @@ export function useTickQueue(
     [send],
   );
 
+  // THE FLUSH THAT ACTUALLY RUNS. A list read that came back is proof the network is alive at this
+  // moment — the one thing neither `navigator.onLine` nor the `online` event can tell us, because a
+  // dead-4G phone and a 502-ing gateway never leave the online state. It is also the first thing
+  // that happens on mount, which is what finally sends a queue read back off the disk: surviving a
+  // tab closed in a dead zone is the entire reason that queue was persisted, it is drawn onto the
+  // rows immediately either way, and nothing else would ever send it (`online` needs a transition,
+  // and a phone that reopens the app already online never makes one).
+  //
+  // Flushing HERE rather than on bare mount is deliberate: `flush` needs the server payload to know
+  // which entries the group has already overruled, and re-sending one of those would undo somebody
+  // else's later change instead of delivering our own.
+  useEffect(() => {
+    if (!serverItems) return;
+    flush(serverItems);
+  }, [serverSyncedAt, serverItems, flush]);
+
   // Reconnect: flush whatever is still waiting. `online` can fire spuriously, and sending an
   // already-settled tap is harmless — the server's last-write-wins comparison drops it.
   useEffect(() => {
-    function flush() {
-      queueRef.current.forEach((entry) => void send(entry));
+    function onOnline() {
+      flush();
     }
-    window.addEventListener("online", flush);
-    return () => window.removeEventListener("online", flush);
-  }, [send]);
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [flush]);
 
   return {
     queue,

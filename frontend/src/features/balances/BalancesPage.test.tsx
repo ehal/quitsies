@@ -30,6 +30,11 @@ import { SessionProvider } from "../../app/SessionProvider";
 import { ActiveTripProvider } from "../../app/ActiveTripProvider";
 import { BalancesPage } from "./BalancesPage";
 
+/** Escape a formatted money string so it can be matched literally inside a RegExp. */
+function escapeForRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /** A settle-route sentinel that echoes the router state the «Записать оплату» edge hands off. */
 function SettleSentinel() {
   const { state } = useLocation();
@@ -109,14 +114,28 @@ describe("BalancesPage — normal", () => {
     const card = container.querySelector(".transfer-card") as HTMLElement;
     expect(card).toBeTruthy();
     const rows = within(card).getAllByRole("button", {
-      name: /^Записать оплату: должник .+, получатель .+$/,
+      name: /^Записать оплату: должник .+, получатель .+, .+$/,
     });
     expect(rows.length).toBe(3);
 
-    // The first transfer (Толя → Женя, €100.00) names Толя as debtor and Женя as creditor.
-    expect(rows[0]).toHaveAccessibleName("Записать оплату: должник Толя, получатель Женя");
+    // The first transfer (Толя → Женя, €100.00) names Толя as debtor and Женя as creditor —
+    // AND says how much. `aria-label` on a <button> overrides its contents (accname step 2C) and
+    // a button is atomic to a screen reader, so the <Money> inside the row is not spoken at all
+    // unless the label carries it: without the amount this screen answers «кто кому должен» out
+    // loud and silently drops «и сколько», which is the other half of the product's whole claim.
+    expect(rows[0]).toHaveAccessibleName("Записать оплату: должник Толя, получатель Женя, €100.00");
     expect(rows[0]).toHaveTextContent("Толя");
     expect(rows[0]).toHaveTextContent("Женя");
+
+    // Not just the first row, and not a hardcoded string: what is SPOKEN must be what is SHOWN,
+    // so each row's accessible name has to end with that row's own visible amount. This is what
+    // stops the label drifting from the number once a second currency or a 0-minor-unit trip
+    // (JPY) arrives — a spelled-out «€100.00» in the label would be a second formatter.
+    for (const row of rows) {
+      const shown = row.querySelector(".tr-amt")?.textContent ?? "";
+      expect(shown).not.toBe("");
+      expect(row).toHaveAccessibleName(new RegExp(`, ${escapeForRegExp(shown)}$`));
+    }
 
     // The instruction is said ONCE under the list, not repeated on every row.
     expect(screen.getByText("Тап по строке — записать оплату")).toBeInTheDocument();

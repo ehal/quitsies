@@ -112,10 +112,42 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// --- Response interceptor: single 401 -> refresh-once -> retry, else /login. ------------------ //
+// --- The one refresh in this tab. ------------------------------------------------------------ //
 // One shared in-flight refresh promise dedupes concurrent 401s into a single refresh call.
 let refreshing: Promise<unknown> | null = null;
+/** Guards the /login eviction to ONCE per refresh cycle (see the interceptor). */
+let evictedThisCycle = false;
 
+/**
+ * Refresh the access cookie, JOINING the refresh already in flight if there is one.
+ *
+ * THIS IS THE ONLY WAY ANYTHING IN THE TAB MAY REFRESH. The backend runs SimpleJWT with
+ * ROTATE_REFRESH_TOKENS + BLACKLIST_AFTER_ROTATION (config/settings/base.py), so two refreshes
+ * carrying the same refresh cookie cannot both win: the first rotates and blacklists the token,
+ * the second comes back 401 "Token is blacklisted". A second refresh path in the same tab
+ * therefore does not merely waste a request — it MANUFACTURES a failed refresh out of a perfectly
+ * healthy session, and whichever caller loses the race then acts on it.
+ *
+ * `auth.bootstrapUser` is the second caller (the /auth/user/ GET probe is excluded from the
+ * interceptor's refresh path — see AUTH_NO_REFRESH_ON_READ — so it has to ask explicitly). It gets
+ * here, not to its own `api.post(REFRESH_PATH)`.
+ *
+ * Deliberately redirect-FREE: the eviction to /login belongs to the interceptor, which is the only
+ * caller that knows whether the original request can still be proven dead. Redirecting from here
+ * would hard-reload the SPA underneath the bootstrap probe — the reload loop AUTH_NO_REFRESH_ON_READ
+ * exists to prevent.
+ */
+export function ensureRefreshed(): Promise<unknown> {
+  if (!refreshing) {
+    evictedThisCycle = false;
+    refreshing = api.post(REFRESH_PATH).finally(() => {
+      refreshing = null;
+    });
+  }
+  return refreshing;
+}
+
+// --- Response interceptor: single 401 -> refresh-once -> retry, else /login. ------------------ //
 api.interceptors.response.use(undefined, async (error: AxiosError) => {
   const config = error.config as RetryableConfig | undefined;
   const status = error.response?.status;
@@ -123,23 +155,30 @@ api.interceptors.response.use(undefined, async (error: AxiosError) => {
   // Only a 401 from a NON-auth route, not already retried, is eligible for refresh.
   if (status === 401 && config && !config.__retried && !isAuthEndpoint(config.url, config.method)) {
     config.__retried = true;
-    // The redirect-on-failure lives INSIDE the shared refresh promise so it fires EXACTLY ONCE per
-    // refresh cycle (MON-3) — concurrent 401s all await the same promise, so a per-request redirect
-    // would call window.location.assign once per in-flight request (double navigation).
-    refreshing ??= api
-      .post(REFRESH_PATH)
-      .catch((e) => {
-        redirectToLogin(); // refresh failed -> session truly expired (once per cycle)
-        throw e;
-      })
-      .finally(() => {
-        refreshing = null;
-      });
+    let refreshed = true;
     try {
-      await refreshing;
-      return api(config as AxiosRequestConfig); // retry ONCE with the fresh access cookie
+      await ensureRefreshed();
     } catch {
-      return Promise.reject(error);
+      refreshed = false;
+    }
+
+    // RETRY EITHER WAY, AND LET THE RETRY DECIDE. A failed refresh is NOT proof that the session
+    // is over: `refreshing` is per-document, so a second TAB (or a poll in one) can have rotated
+    // the cookie a millisecond earlier — our POST then loses with "Token is blacklisted" while the
+    // freshly minted access cookie is already in this browser. Evicting on the refresh's word
+    // alone threw such a user onto the login form mid-trip, losing whatever screen they were on.
+    // One retry costs one request and turns a guess into evidence.
+    try {
+      return await api(config as AxiosRequestConfig);
+    } catch (retryError) {
+      // The retry failed too. If our own refresh also failed, the session really is gone -> /login.
+      // ONCE per refresh cycle (MON-3): concurrent 401s share the cycle, and a per-request redirect
+      // would call window.location.assign once per in-flight request (double navigation).
+      if (!refreshed && !evictedThisCycle) {
+        evictedThisCycle = true;
+        redirectToLogin();
+      }
+      return Promise.reject(refreshed ? retryError : error);
     }
   }
 

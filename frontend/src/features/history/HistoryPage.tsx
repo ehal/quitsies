@@ -160,10 +160,16 @@ export function HistoryPage() {
     onMutate: (expenseId: number) => setRestoringId(expenseId),
     onSettled: () => setRestoringId(null),
     onSuccess: async () => {
+      // `reminders` rides along (Ф6): compute_trip_reminders filters BOTH its lists by
+      // expense__status = ACTIVE, so restoring a booking puts it back into
+      // GET /trips/:id/reminders/. The key is deliberately separate from `balances`, so without
+      // this call the balances screen silently stops reminding the group about a remainder that is
+      // due again.
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) }),
       ]);
       setToast(RESTORED_TOAST);
     },

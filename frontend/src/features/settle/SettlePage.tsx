@@ -97,8 +97,23 @@ export function SettlePage() {
     });
   }, [payerNodes, prefill.from, prefill.to, prefill.amt, reset]);
 
-  // A retryable network/5xx banner inside the sheet (the typed draft stays under it).
-  const [networkError, setNetworkError] = useState(false);
+  /**
+   * A 5xx / network failure on the POST — the typed draft stays under the banner.
+   *
+   * It is called AMBIGUOUS, not "failed", and that word is the whole design of this branch. POST
+   * /api/settlements/ carries no Idempotency-Key and the server has no uniqueness rule for a
+   * transfer (two identical payments are legitimate — people really do pay the same person the
+   * same amount twice), so nothing downstream can tell a retry from a second payment. A request
+   * that got no answer may well have COMMITTED; re-sending it then writes a second €120 into the
+   * ledger and swings the edge by the full amount, and the only cure is for someone to notice and
+   * soft-delete it from История.
+   *
+   * So the sheet stops inviting the retry. While this is set the primary action is locked and the
+   * banner says what is actually known; re-sending stays possible — behind one explicit tap that
+   * says so. (The real fix is idempotency on the endpoint, which needs the server: IdempotencyKey
+   * is a NOT NULL FK to Expense today.)
+   */
+  const [ambiguous, setAmbiguous] = useState(false);
   const [showToast, setShowToast] = useState(false);
 
   const nameById = useMemo(() => new Map(persons.map((p) => [p.id, p.display_name])), [persons]);
@@ -146,13 +161,15 @@ export function SettlePage() {
         setError("to_payer", { message: ui.kind === "domain" ? ui.detail || "Не удалось записать платёж" : "Не удалось записать платёж" });
         return;
       }
-      // 5xx / network → retryable banner (the typed draft is preserved).
-      setNetworkError(true);
+      // 5xx / network → the write may or may not have landed (see `ambiguous`).
+      setAmbiguous(true);
     },
   });
 
   function submit(values: SettleFormValues) {
-    setNetworkError(false);
+    // Belt and braces: the CTA is disabled while `ambiguous`, and a submit that slipped through
+    // anyway (Enter in a field, an assistive click) must not send either.
+    if (ambiguous || mutation.isPending) return;
     mutation.mutate({
       trip: tripId,
       from_payer: values.from_payer,
@@ -278,14 +295,26 @@ export function SettlePage() {
           />
         </Field>
 
-        {networkError ? (
-          <Banner kind="error" title="Не удалось сохранить запись" className={styles.sheetErr}>
-            Проверьте соединение и попробуйте ещё раз.
+        {ambiguous ? (
+          <Banner kind="error" title="Сервер не ответил" className={styles.sheetErr}>
+            <p>
+              Платёж мог сохраниться, а мог и нет — узнать это отсюда нельзя. Откройте «Историю» и
+              посмотрите, есть ли там эта запись: если отправить ещё раз, в реестре окажутся два
+              перевода на одну сумму, и отличить их от настоящей двойной оплаты будет невозможно.
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setAmbiguous(false)}
+            >
+              Всё равно отправить ещё раз
+            </Button>
           </Banner>
         ) : null}
 
         <div className={styles.sheetActions}>
-          <Button type="submit" variant="primary" block disabled={mutation.isPending}>
+          <Button type="submit" variant="primary" block disabled={mutation.isPending || ambiguous}>
             {mutation.isPending ? "Записываю…" : "Записать оплату"}
           </Button>
           <Button type="button" variant="ghost" block onClick={close}>

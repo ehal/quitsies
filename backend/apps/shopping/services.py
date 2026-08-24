@@ -24,7 +24,13 @@ from django.utils import timezone
 
 from apps.audit.services import disable, serialize_snapshot, write_audit
 from apps.expenses.models import Expense
-from apps.expenses.services import create_expense
+from apps.expenses.services import (
+    create_expense,
+    # Module-private by name, imported deliberately: the checkout OWES its caller a body that
+    # describes the world AFTER the whole transaction, and this is the single place that shape
+    # is built. Rebuilding it here would be a second answer that can drift from the card's.
+    _serialize_expense_result as serialize_expense_result,
+)
 from apps.trips.services import create_category, update_category
 from domain.errors import DomainValidationError
 
@@ -183,8 +189,14 @@ def set_item_checked(*, item, actor, is_checked, state_at=None):
     resolve the same way on every replay, and "the one already committed" is the only tie-break
     that does not depend on arrival order.
 
-    A NO-OP (the state already matches) also returns early WITHOUT touching ``state_at`` — a
-    re-delivered queue entry must not steal authorship of a tick someone else already made.
+    A NO-OP (the state already matches) keeps AUTHORSHIP where it is — a re-delivered queue entry
+    must not steal a tick someone else already made — but still advances ``state_at`` when the
+    caller sent an explicit, NEWER client clock. Freezing the clock on a no-op breaks the very rule
+    this function exists to enforce: the queue collapses «tick, then untick» on one row into ONE
+    mutation carrying the LATE stamp, so that mutation routinely lands on a row that already holds
+    the requested state. Leave the clock in the past and a tick tapped EARLIER, delivered LATER,
+    passes the staleness check and wins — the outcome would then depend on whose phone reconnected
+    first, which is exactly what the timestamps are for.
     """
     _assert_writable(item.shopping_list)
     now = timezone.now()
@@ -195,7 +207,14 @@ def set_item_checked(*, item, actor, is_checked, state_at=None):
     if state_at is not None and item.state_at is not None and effective_at <= item.state_at:
         return item  # stale queued write — the stored state is newer and wins.
     if item.is_checked == is_checked:
-        return item  # already in the requested state; authorship and clock stay put.
+        # Already in the requested state: authorship stays put, the clock moves. Only an EXPLICIT
+        # client stamp advances it — a live tap (``state_at=None``) carries no evidence that the
+        # user acted after the stored change, and re-stamping the row from ``now`` on every
+        # re-delivery is what would steal the tick.
+        if state_at is not None and (item.state_at is None or effective_at > item.state_at):
+            item.state_at = effective_at
+            item.save(update_fields=["state_at"])
+        return item
 
     person = person_for(item.trip, actor)
     item.is_checked = is_checked
@@ -504,6 +523,16 @@ def checkout(
         reason=f"список закрыт чекаутом — расход #{expense.id}",
     )
 
+    # THE BODY IS RE-SERIALIZED HERE, and that is not a cosmetic re-run. ``create_expense``
+    # serialized the expense at the moment it was created — 60 lines above, BEFORE this list was
+    # attached to it — so that snapshot carries ``shopping: null`` while the very same response
+    # says ``list.expense == <that id>`` and ``list.state == "archived"``. A body that contradicts
+    # itself is a trap for the next reader: seeding a client cache from the 201 (the obvious
+    # optimisation — it is what every other Ф6 sheet does) would render a store bill with no
+    # «Что купили» at all. The order cannot be swapped — the FK needs an id that does not exist
+    # before ``create_expense`` — so the snapshot is retaken once the world is finished.
+    result = serialize_expense_result(expense)
+
     return {"expense": result, "list": shopping_list, "new_list": new_list}
 
 
@@ -538,14 +567,36 @@ def serialize_item(item):
     }
 
 
+def _expense_status(shopping_list):
+    """``"active"`` / ``"disabled"`` for the expense this list became — ``None`` if it never did.
+
+    Shopping is the ONE screen in the app that points at an expense without knowing its status,
+    and the expense detail endpoint is ACTIVE-only: delete the bill a checkout minted (the receipt
+    was voided at the till, the charge turned out to be personal) and the card keeps drawing an
+    arrow to a 404. The history feed already solved this — a disabled row is not navigable, it
+    offers «Восстановить» instead — so the status travels with the id and the card can do the same.
+
+    The list is NOT unarchived by that deletion, on purpose: it is the frozen composition of a bill
+    that still exists in history, and restoring the expense makes the link live again.
+
+    Read through the forward FK, whose descriptor uses the model's BASE manager, so a soft-deleted
+    expense resolves here rather than raising — which is precisely the case worth reporting.
+    """
+    if shopping_list.expense_id is None:
+        return None
+    return shopping_list.expense.status
+
+
 def serialize_list(shopping_list, *, counts=None, present=()):
     """The list CARD shape (Л1): identity, progress, freshness, presence, and the expense it became.
 
     ``counts`` lets the list endpoint pass annotated totals instead of re-querying per row.
     """
     if counts is None:
-        total_count = shopping_list.items.count()
-        open_count = shopping_list.items.filter(is_checked=False).count()
+        # A FRESH queryset, never ``shopping_list.items`` — see ``serialize_list_detail``.
+        rows = ListItem.objects.filter(shopping_list=shopping_list)
+        total_count = rows.count()
+        open_count = rows.filter(is_checked=False).count()
     else:
         total_count, open_count = counts
     return {
@@ -560,6 +611,8 @@ def serialize_list(shopping_list, *, counts=None, present=()):
             shopping_list.archived_at.isoformat() if shopping_list.archived_at else None
         ),
         "expense": shopping_list.expense_id,
+        # ... and whether that expense is still alive. NULL when there is none.
+        "expense_status": _expense_status(shopping_list),
         "total_count": total_count,
         "open_count": open_count,
         "updated_at": shopping_list.updated_at.isoformat(),
@@ -568,8 +621,17 @@ def serialize_list(shopping_list, *, counts=None, present=()):
 
 
 def serialize_list_detail(shopping_list, *, viewer=None, now=None):
-    """The list SCREEN shape (Л2): the card plus every row, plus who else is looking at it."""
-    items = list(shopping_list.items.all())
+    """The list SCREEN shape (Л2): the card plus every row, plus who else is looking at it.
+
+    ROWS ARE READ THROUGH A FRESH QUERYSET, never through ``shopping_list.items.all()``. The
+    checkout MOVES the unbought rows onto a carry-over list and then hands this function the very
+    ``ShoppingList`` instance the view fetched. ``items.all()`` answers from
+    ``_prefetched_objects_cache`` when one exists, so a single ``prefetch_related("items")`` added
+    to ``ShoppingListViewSet.get_queryset`` — the routine N+1 pass, and nothing about that line
+    looks dangerous — would make the archived list report the leftovers it no longer owns as part
+    of the receipt. Correctness here must not rest on an optimisation nobody has written yet.
+    """
+    items = list(ListItem.objects.filter(shopping_list=shopping_list))
     payload = serialize_list(
         shopping_list,
         counts=(len(items), sum(1 for i in items if not i.is_checked)),

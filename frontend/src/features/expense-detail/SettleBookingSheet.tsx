@@ -18,7 +18,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { settleBooking } from "../../api/expenses";
 import { queryKeys } from "../../api/queryKeys";
-import { toUiError } from "../../lib/errors";
+import { domainMessage, toUiError } from "../../lib/errors";
 import { Banner, Button, Field, Input, Select, Sheet } from "../../components";
 import type { BookingT, PersonT } from "../../api/dto";
 
@@ -58,6 +58,9 @@ export function SettleBookingSheet({
   const [paidOn, setPaidOn] = useState(today());
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  // «The answer never arrived» — see the onError branch below. Sticky until the sheet is re-opened:
+  // the whole point is that this attempt cannot be repeated blind.
+  const [unknownOutcome, setUnknownOutcome] = useState(false);
 
   // Re-seed on every open. Without this, closing after a failed attempt and re-opening would show
   // the previous attempt's edited amount — and after a PARTIAL settlement the pre-filled remainder
@@ -69,6 +72,7 @@ export function SettleBookingSheet({
     setPaidOn(today());
     setFieldError(null);
     setBannerError(null);
+    setUnknownOutcome(false);
   }, [open, booking.remaining, viewerPersonId, persons]);
 
   const mutation = useMutation({
@@ -96,16 +100,45 @@ export function SettleBookingSheet({
         return;
       }
       if (ui.kind === "domain") {
-        setFieldError(ui.detail || "Проверьте сумму — она больше, чем осталось внести.");
+        // Russian, and never the server's own sentence: its money is printed in RAW MINOR UNITS
+        // («paid 55000 > price 24000» for a €550 attempt on a €240 booking), so rendering it here
+        // put two numbers a hundred times off under the «Сумма» field. See lib/errors
+        // DOMAIN_MESSAGES.
+        setFieldError(
+          domainMessage(ui.code, "Проверьте сумму — она больше, чем осталось внести."),
+        );
         return;
       }
       if (ui.kind === "fields") {
         setFieldError("Проверьте сумму и кто внёс.");
         return;
       }
-      setBannerError("Сервер не ответил. Введённое сохранено — попробуйте ещё раз.");
+      // A 5xx or a lost response. THIS IS NOT A SAFE RETRY: booking/settle carries no
+      // Idempotency-Key and the server does not dedupe it, so a second identical POST writes a
+      // SECOND Payment — money nobody handed over, split across everyone, with every invariant
+      // still satisfied (Σpayments == total, and no overpay while 2×amount ≤ remaining). The user
+      // cannot tell a rolled-back 500 from a committed write whose answer was lost, so the sheet
+      // stops guessing for them: it says the money may already be in, and sends them back to the
+      // card to read the remainder instead of offering the tap again.
+      setUnknownOutcome(true);
+      setBannerError(
+        "Сервер не ответил, и взнос мог всё-таки записаться. Откройте карточку и посмотрите " +
+          "остаток — если он не изменился, внесите сумму заново.",
+      );
     },
   });
+
+  /** Re-read the card (and everything the settlement could have moved), then close. */
+  async function refreshCard() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.reminders(tripId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.history(tripId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.reports(tripId) }),
+    ]);
+    onClose();
+  }
 
   function confirm() {
     setFieldError(null);
@@ -181,24 +214,34 @@ export function SettleBookingSheet({
         ) : null}
 
         <div style={{ display: "flex", gap: "var(--sp-2)" }}>
-          <Button
-            type="button"
-            variant="ghost"
-            block
-            onClick={onClose}
-            disabled={mutation.isPending}
-          >
-            Отмена
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            block
-            onClick={confirm}
-            disabled={mutation.isPending}
-          >
-            {mutation.isPending ? "Вносим…" : "Внести"}
-          </Button>
+          {unknownOutcome ? (
+            // One way out, and it is a re-read — «Внести» is deliberately not on this screen any
+            // more, because the one thing that must not happen next is a duplicate payment.
+            <Button type="button" variant="primary" block onClick={() => void refreshCard()}>
+              Обновить карточку
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                block
+                onClick={onClose}
+                disabled={mutation.isPending}
+              >
+                Отмена
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                block
+                onClick={confirm}
+                disabled={mutation.isPending}
+              >
+                {mutation.isPending ? "Вносим…" : "Внести"}
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </Sheet>

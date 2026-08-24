@@ -9,7 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "../../test/handlers";
 import * as greek from "../../test/fixtures/greek-trip";
@@ -195,5 +195,58 @@ describe("freshness", () => {
 
   it("does not print a negative age when a clock is skewed", () => {
     expect(freshness("2026-08-22T12:05:00.000Z", now)).toBe("обновлено только что");
+  });
+});
+
+describe("freshness — the wire carries an INSTANT, the label is a CALENDAR DAY", () => {
+  // `updated_at` / `archived_at` are UTC instants (the server runs on UTC), and the day labels
+  // compare CALENDAR days. Reading the day straight off the front of the ISO string prints the UTC
+  // day, which in Athens — the trip this app exists for — is the previous day all night.
+  const originalTz = process.env.TZ;
+
+  afterEach(() => {
+    process.env.TZ = originalTz;
+    vi.useRealTimers();
+  });
+
+  it("calls a list touched at 02:00 in Athens «Сегодня», not «Вчера»", () => {
+    process.env.TZ = "Europe/Athens";
+    // 21 Aug 23:00 UTC is already 22 Aug, 02:00 in Athens.
+    const now = new Date("2026-08-22T06:00:00.000Z"); // 09:00 the same local morning
+    expect(freshness("2026-08-21T23:00:00.000Z", now)).toBe("обновлено Сегодня");
+  });
+
+  it("does not push an evening in New York into tomorrow", () => {
+    process.env.TZ = "America/New_York";
+    // West of Greenwich the error flips sign: 23 Aug 00:30 UTC is 22 Aug, 20:30 in New York, so
+    // the UTC day printed off the string is TOMORROW.
+    const now = new Date("2026-08-23T03:00:00.000Z"); // 23:00 the same local evening
+    expect(freshness("2026-08-23T00:30:00.000Z", now)).toBe("обновлено Сегодня");
+  });
+});
+
+describe("the archived line's «куплено …» day", () => {
+  const originalTz = process.env.TZ;
+
+  afterEach(() => {
+    process.env.TZ = originalTz;
+    vi.useRealTimers();
+  });
+
+  it("dates a checkout by the shopper's calendar day, not by UTC", async () => {
+    process.env.TZ = "Europe/Athens";
+    // The till was closed at 02:00 on 22 August in Athens; the server recorded 21 Aug 23:00 UTC.
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-08-22T06:00:00.000Z") });
+    server.use(
+      http.get("*/api/shopping/lists/", () =>
+        HttpResponse.json([
+          { ...greek.shoppingListCards[2], archived_at: "2026-08-21T23:00:00.000Z" },
+        ]),
+      ),
+    );
+    renderLists();
+
+    const row = await screen.findByRole("link", { name: /Рынок/ });
+    expect(within(row).getByText(/куплено Сегодня/)).toBeInTheDocument();
   });
 });

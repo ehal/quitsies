@@ -185,6 +185,30 @@ describe("HistoryPage — normal (paginated, day-grouped)", () => {
   });
 });
 
+describe("HistoryPage — a cancelled booking in the feed", () => {
+  it("marks a burned booking «(отменено)» all the way through the zod boundary", () => {
+    // The row-level reading is asserted in HistoryRow.test; this one proves the `booking` summary
+    // SURVIVES the feed parse (it is `.optional()` for deploy skew, so a drift there would silently
+    // strip it and put an ordinary-looking excursion bill back in the feed).
+    server.use(
+      http.get("*/api/expenses/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [greek.burnedBookingRow] }),
+      ),
+      http.get("*/api/settlements/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
+    renderHistory();
+
+    return screen.findByText("Катамаран (отменено)").then((name) => {
+      expect(name).toBeInTheDocument();
+      // The money stays the server's own total — the marker replaces no number.
+      const row = name.closest('[data-row="expense"]') as HTMLElement;
+      expect(row.querySelector(".money")?.textContent).toContain("50");
+    });
+  });
+});
+
 describe("HistoryPage — empty (distinct from loading)", () => {
   it("shows the no-expenses empty state when both feeds are empty", async () => {
     server.use(
@@ -271,6 +295,11 @@ describe("HistoryPage — soft-deleted row + restore", () => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["history", greek.TRIP_ID] }),
     );
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["balances", greek.TRIP_ID] });
+    // …and `reminders` with them (Ф6). A restore puts an open booking BACK into
+    // GET /trips/:id/reminders/ (compute_trip_reminders filters by expense__status = ACTIVE), and
+    // the key is deliberately separate from `balances` — so without its own call the balances
+    // screen silently stops reminding the group about a remainder that is due again.
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["reminders", greek.TRIP_ID] });
 
     // A success toast confirms the restore.
     expect(await screen.findByText("Операция восстановлена")).toBeInTheDocument();

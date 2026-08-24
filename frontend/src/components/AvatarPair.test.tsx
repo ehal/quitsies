@@ -105,3 +105,48 @@ describe("AvatarPair", () => {
     expect(container.querySelector(".avatar-more")).toBeNull();
   });
 });
+
+// --------------------------------------------------------------------------- //
+// The «+N» counter is a disc in the row, so it is a disc of the ROW's size.     //
+// --------------------------------------------------------------------------- //
+describe("AvatarPair — the counter is sized like the stack it closes", () => {
+  it("gives «+N» the same size class as the avatars beside it", () => {
+    // `.avatar` alone means --avatar-size: 38px (design-system.css). In a size="sm" row every real
+    // disc is 30px, so a counter built by hand — «avatar avatar-more», no size class — came out
+    // 38px: taller than its own row, spilling above and below the line, with the -5px overlap that
+    // was MEASURED for 30px discs applied to it anyway. Invisible on a trip of couples (one
+    // dependent per wallet, so `hidden` is always 0) and unmissable on the 7/8/9-person trips the
+    // config is explicitly built for.
+    const { container } = render(
+      <AvatarPair
+        size="sm"
+        payerName="Отец"
+        payerId={11}
+        dependents={[
+          { id: 12, name: "Мать" },
+          { id: 14, name: "Сын" },
+          { id: 16, name: "Дочь" },
+        ]}
+      />,
+    );
+    const more = container.querySelector(".avatar-more");
+    expect(more?.textContent).toBe("+1");
+    expect(more?.className.split(" ")).toContain("sm");
+  });
+
+  it("adds no size class when the stack has none (the 38px default is then correct)", () => {
+    const { container } = render(
+      <AvatarPair
+        payerName="Отец"
+        payerId={11}
+        dependents={[
+          { id: 12, name: "Мать" },
+          { id: 14, name: "Сын" },
+          { id: 16, name: "Дочь" },
+        ]}
+      />,
+    );
+    const more = container.querySelector(".avatar-more");
+    expect(more?.className).toBe("avatar avatar-more");
+  });
+});

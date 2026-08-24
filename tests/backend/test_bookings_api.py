@@ -132,6 +132,31 @@ class TestBookingSharesFromPayments:
         assert body["booking"]["status"] == "booked"
         assert body["booking"]["projected_per_head"] == "40.00"
 
+    def test_the_card_reports_the_deadline_with_the_right_SIGN(
+        self, authenticated_client, trip, people, excursion
+    ):
+        """``days_left`` on the CARD, which nothing asserted — only the reminders banner did.
+
+        ``days_left(due, today)`` takes two arguments of the same type, so swapping them is a
+        one-character regression the compiler cannot see and the whole suite used to survive: the
+        card would read «просрочено на 4 дня» about a booking due on Tuesday, and «осталось 2 дня»
+        about one that lapsed on Saturday. Both directions are pinned, and the expectation is
+        computed rather than written down, so the assertion cannot drift with the fixture dates.
+        """
+        future = timezone.localdate() + datetime.timedelta(days=4)
+        body = book_catamaran(
+            authenticated_client, trip, people, excursion, due=future
+        ).json()
+        assert body["booking"]["due_date"] == str(future)
+        assert body["booking"]["days_left"] == 4
+
+        past = timezone.localdate() - datetime.timedelta(days=3)
+        overdue = book_catamaran(
+            authenticated_client, trip, people, excursion, due=past
+        ).json()
+        # NEGATIVE, not zero and not 3: an overdue deadline must read as overdue.
+        assert overdue["booking"]["days_left"] == -3
+
     def test_balances_move_by_exactly_the_deposit(
         self, authenticated_client, trip, people, excursion
     ):
