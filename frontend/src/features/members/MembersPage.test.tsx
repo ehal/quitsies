@@ -211,6 +211,64 @@ describe("MembersPage", () => {
     expect(screen.getAllByText("без аккаунта").length).toBe(greek.persons.length - 1);
   });
 
+  it("does not answer an EMPTY roster with «все участники уже заняты»", async () => {
+    // Zero participants and «все участники уже заняты» are opposite facts, and the screen printed
+    // the second for the first: `unclaimed.length === 0` is true both when every row is taken and
+    // when there are no rows at all. On a trip whose roster has not been filled in yet, the one
+    // screen that exists to get you INTO the roster tells you it is full — twice, since the
+    // invitations card says «все участники уже привязаны к аккаунтам» from the same test — and
+    // both readings sound final, so the reader stops.
+    server.use(
+      http.get("*/api/persons/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
+    renderMembers();
+
+    expect(await screen.findByText(/В поездке пока нет участников/)).toBeInTheDocument();
+    expect(screen.queryByText(/Все участники уже заняты/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Все участники уже привязаны/)).not.toBeInTheDocument();
+    // Nothing failed — an empty roster is a state, not an error.
+    expect(screen.queryByText("Участники не загрузились")).not.toBeInTheDocument();
+  });
+
+  it("does not answer a FAILED roster with «все участники уже заняты» either", async () => {
+    // The harsher half of the same bug: this screen never read the trip context's error at all, so
+    // a 500 on /api/persons/ produced the same empty array as an empty trip — and the same three
+    // false statements («все заняты», «0 участников», «все привязаны») over a roster that exists
+    // and simply did not arrive. An invitee reading that concludes there is no row for them.
+    server.use(http.get("*/api/persons/", () => new HttpResponse(null, { status: 500 })));
+    renderMembers();
+
+    expect(await screen.findByText("Участники не загрузились")).toBeInTheDocument();
+    expect(screen.queryByText(/Все участники уже заняты/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Все участники уже привязаны/)).not.toBeInTheDocument();
+    // …and it is not silently reported as an empty trip either.
+    expect(screen.queryByText(/В поездке пока нет участников/)).not.toBeInTheDocument();
+  });
+
+  it("re-requests the roster when «Повторить» is pressed", async () => {
+    let calls = 0;
+    server.use(
+      http.get("*/api/persons/", () => {
+        calls += 1;
+        return calls === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json({ next: null, previous: null, results: greek.persons });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderMembers();
+
+    await user.click(await screen.findByRole("button", { name: "Повторить" }));
+
+    // A real refetch: the roster arrives and the false claim never appears.
+    expect(await screen.findByText(/Вы —/)).toHaveTextContent("Женя");
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText("Участники не загрузились")).not.toBeInTheDocument();
+  });
+
   it("offers sign-out in the shell", async () => {
     renderMembers();
     expect(await screen.findByRole("button", { name: "Выйти" })).toBeInTheDocument();

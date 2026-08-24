@@ -13,12 +13,14 @@ on detail/write, and overriding ``get_object`` without calling
 override is ever added, it MUST call ``self.check_object_permissions(request, obj)``.
 """
 
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework import status as http_status
 from rest_framework import viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -30,7 +32,7 @@ from apps.common.mixins import (
     SoftDeleteDestroyMixin,
     TripScopedQuerysetMixin,
 )
-from apps.common.permissions import IsTripMember
+from apps.common.permissions import IsTripMember, assert_trip_owner, is_trip_owner
 from apps.common.queryparams import coerce_trip_pk_or_404, parse_optional_trip_filter
 from domain.errors import DomainValidationError
 
@@ -46,6 +48,7 @@ from .serializers import (
 )
 from .services import _UNSET as _UNSET_SETTLED_BY
 from .services import (
+    NOT_DISABLED,
     PAYER_HAS_DEPENDENTS,
     accept_invitation,
     claim_person,
@@ -54,27 +57,116 @@ from .services import (
     create_trip,
     rename_trip,
     resolve_invitation,
+    restore_trip,
+    unclaim_person,
     update_person,
 )
 
 
-class TripViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.ModelViewSet):
-    """CRUD over the requesting user's trips only.
+def _not_disabled_is_a_409(exc):
+    """Map ``NOT_DISABLED`` to a 409 ``{code, detail}``; re-raise anything else.
 
-    ``queryset`` uses the default (active-only) manager — disabled trips are already hidden.
-    ``trip_lookup = "memberships__user"`` scopes the list/detail to trips the user is a
-    member of. ``perform_create`` delegates to the ``create_trip`` service so a new trip and
-    its owner Membership are created atomically (TRIP-01/TRIP-04) — the creator is never left
-    without membership of their own trip.
+    The local twin of ``apps.expenses.views._conflict_or_reraise`` — same body shape, same status,
+    same rule that a NON-conflict ``DomainValidationError`` (a blank reason, say) is re-raised so
+    the global handler still turns it into its 400. It is duplicated rather than imported because
+    ``apps.trips`` must not depend on ``apps.expenses`` (the dependency runs the other way), and
+    eleven lines of view glue is a cheaper price than that edge.
+    """
+    if exc.code == NOT_DISABLED:
+        return Response(
+            {"code": exc.code, "detail": str(exc)},
+            status=http_status.HTTP_409_CONFLICT,
+        )
+    raise exc
+
+
+class TripViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.ModelViewSet):
+    """CRUD over the requesting user's trips only — plus the owner-gated remove/restore pair.
+
+    ``perform_create`` delegates to the ``create_trip`` service so a new trip and its OWNER
+    Membership are created atomically (TRIP-01/TRIP-04) — the creator is never left without
+    membership of their own trip, and that Membership is what ``perform_destroy`` and ``restore``
+    below now read.
+
+    ``get_queryset`` is overridden rather than inherited from ``TripScopedQuerysetMixin`` (see it
+    for why); the mixin stays in the bases because it is this project's stated pairing with
+    ``IsTripMember`` and because ``trip_lookup`` documents the scope path in one place. The
+    membership filter it stands for is applied in every branch of the override.
     """
 
-    # Deterministic default ordering so page boundaries are stable across requests (the membership
-    # scope is applied on top by TripScopedQuerysetMixin.get_queryset).
+    # ``queryset``/``trip_lookup`` are kept as the declared contract (and are what a reader greps
+    # for), but the live scoping is ``get_queryset`` below, which has to pick a manager per action.
     queryset = Trip.objects.all().order_by("id")
     serializer_class = TripSerializer
     trip_lookup = "memberships__user"
     permission_classes = [IsAuthenticated, IsTripMember]
     pagination_class = TripListPagination  # {next,previous,results} envelope (page_size 50)
+
+    #: The ONE action that must resolve a DISABLED trip: ``restore`` operates on one by definition,
+    #: so with the active-only manager ``get_object`` would 404 before ``restore_trip`` could run.
+    #: Everything else — list, retrieve, update, destroy — stays on the active-only manager, so a
+    #: disabled trip is still invisible and a re-DELETE still 404s. Mirrors
+    #: ``ExpenseViewSet._ALL_OBJECTS_ACTIONS``, and like it the widening touches STATUS only: the
+    #: membership filter is applied in the same expression, so a stranger still gets [] / 404.
+    _ALL_OBJECTS_ACTIONS = frozenset({"restore"})
+
+    def get_queryset(self):
+        """Membership scope (the IDOR guard), with ``restore`` alone seeing disabled rows.
+
+        This deliberately does not go through ``TripScopedQuerysetMixin``: the mixin filters
+        ``self.queryset``, which is bound to ONE manager, and the restore action needs the other
+        one. The membership filter is spelled out here so it is impossible to take the
+        ``all_objects`` branch without it — the same shape ``ExpenseViewSet`` uses.
+        """
+        base = (
+            Trip.all_objects
+            if getattr(self, "action", None) in self._ALL_OBJECTS_ACTIONS
+            else Trip.objects
+        )
+        return (
+            base.filter(memberships__user=self.request.user).distinct().order_by("id")
+        )
+
+    def perform_destroy(self, instance):
+        """Disabling a trip is the OWNER's call — the first line in this codebase to READ the role.
+
+        ``Membership.role`` has carried "owner"/"member" since 02-03 and was never consulted, so
+        one ``DELETE /api/trips/{id}/`` from ANY member returned 204 and took the trip away from
+        everyone in it: their list empties, ``/balances/`` 404s, and no expense can be filed
+        against it any more. Nothing was destroyed (the delete has always been the audited
+        soft-delete), but nothing could be brought back either until ``restore`` below existed.
+
+        A member gets 403, not 404: they have already passed the membership-scoped queryset, so
+        the trip's existence is not a secret from them — see ``assert_trip_owner``. A non-member
+        never reaches this line.
+        """
+        assert_trip_owner(self.request.user, instance)
+        super().perform_destroy(instance)
+
+    # ----------------------------------------------------------------------- #
+    # Restore (POST /{id}/restore/) — the inverse of the DELETE above.
+    # ----------------------------------------------------------------------- #
+    # ``request=AuditReasonSerializer``: a restore takes ``{reason}`` and nothing else. Inheriting
+    # the viewset's serializer would document the whole Trip row as the body and never mention the
+    # one field that is actually required (the same fix ``ExpenseViewSet.restore`` carries).
+    @extend_schema(request=AuditReasonSerializer, responses={200: TripSerializer})
+    @action(detail=True, methods=["post"])
+    def restore(self, request, pk=None):
+        """Bring a disabled trip back, owner-only, audited ``enable``.
+
+        Restoring a trip that is not disabled raises ``NOT_DISABLED`` -> 409 (guarded no-op,
+        symmetric with the expense and settlement restores). A blank reason is a 400
+        ``AUDIT_ACTOR_REASON_REQUIRED`` and the status flip rolls back with it — re-activating a
+        trip is exactly as accountable as removing one.
+        """
+        trip = self.get_object()
+        assert_trip_owner(request.user, trip)
+        try:
+            restore_trip(trip=trip, actor=request.user, reason=request.data.get("reason", ""))
+        except DomainValidationError as exc:
+            return _not_disabled_is_a_409(exc)
+        trip.refresh_from_db()
+        return Response(TripSerializer(trip).data, status=http_status.HTTP_200_OK)
 
     def perform_create(self, serializer):
         trip = create_trip(
@@ -209,6 +301,20 @@ class PersonViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.Mo
     def perform_destroy(self, instance):
         """Refuse to disable a payer with ACTIVE dependents, or anyone still in the ACTIVE ledger.
 
+        THE WHOLE THING IS ONE TRANSACTION, AND THE ROW IS LOCKED FIRST (review-3 finding 18).
+        Both guards below are check-then-act: they ask "does the ledger name this person?", and the
+        answer was read outside any transaction while ``disable()`` opened its own afterwards. Two
+        requests arriving together — «записать счёт» naming Оля, and «убрать Олю» — could therefore
+        both pass: the delete reads a ledger that does not mention her yet, the create writes a
+        Participation charging her a share, and the trip is left with an ACTIVE expense whose share
+        belongs to somebody the roster no longer has. That is exactly the state
+        ``assert_person_not_in_ledger`` exists to make impossible, reached by timing rather than by
+        logic. Re-reading the row ``select_for_update()`` inside one atomic block closes the window
+        on the deploy target: an FK insert takes a KEY SHARE lock on the person row it references,
+        which this FOR UPDATE conflicts with, so the two requests serialise instead of interleaving.
+        On sqlite-fast the lock is a no-op — what is testable there is that the check and the flip
+        now happen in ONE transaction, which is what the test next door pins.
+
         ``validate_overlay``/``Person.clean`` already block *demoting* a payer-with-dependents on
         the PATCH path; this is the symmetric DELETE guard. Disabling such a payer would leave its
         active dependents pointing at a now-disabled, roster-invisible payer node that the ledger
@@ -218,12 +324,6 @@ class PersonViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.Mo
         The ``DomainValidationError`` maps to a clean 400 via the global handler (same contract as
         ``OVERLAY_INVALID``); only then do we delegate to the audited soft-delete.
         """
-        if instance.dependents.exists():
-            raise DomainValidationError(
-                PAYER_HAS_DEPENDENTS,
-                "Cannot disable a payer that still has dependents; "
-                "re-home or self-settle each dependent first.",
-            )
         # UX-05 made this one tap away on the settings screen, which turned a latent hole into a
         # reachable one: the roster is active-only but the LEDGER is not, so a removed participant
         # keeps appearing in the balances as a bare id, and the edit screen — which rebuilds
@@ -232,16 +332,27 @@ class PersonViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.Mo
         # apps.trips must not import apps.expenses at module scope.
         from apps.expenses.services import assert_person_not_in_ledger
 
-        assert_person_not_in_ledger(instance)
-        super().perform_destroy(instance)
+        with transaction.atomic():
+            # ``all_objects``: the row is active by construction (the scoped queryset found it),
+            # but a guard must not depend on the manager that fetched its argument.
+            locked = Person.all_objects.select_for_update().get(pk=instance.pk)
+            if locked.dependents.exists():
+                raise DomainValidationError(
+                    PAYER_HAS_DEPENDENTS,
+                    "Cannot disable a payer that still has dependents; "
+                    "re-home or self-settle each dependent first.",
+                )
+            assert_person_not_in_ledger(locked)
+            super().perform_destroy(locked)
 
     @action(detail=True, methods=["post"])
     def claim(self, request, pk=None):
         """``POST /api/persons/{id}/claim/`` — "this participant is me" (MEMBER-02).
 
-        The ONLY route that sets ``Person.user``, and it can only ever attach the CALLING
-        account: consent is structural, not checked. This replaces the old writable ``user``
-        serializer field, which let any member attach a stranger's account to their roster.
+        The ONLY route that SETS ``Person.user`` (``unclaim`` below is the only one that clears
+        it), and it can only ever attach the CALLING account: consent is structural, not
+        checked. This replaces the old writable ``user`` serializer field, which let any member
+        attach a stranger's account to their roster.
 
         Membership is enforced by the scoped queryset behind ``get_object`` (a non-member 404s
         before this body runs). ``claim_person`` refuses a participant someone else already
@@ -254,6 +365,42 @@ class PersonViewSet(SoftDeleteDestroyMixin, TripScopedQuerysetMixin, viewsets.Mo
         """
         person = self.get_object()
         claim_person(person=person, user=request.user)
+        person.refresh_from_db()
+        return Response(PersonSerializer(person).data, status=http_status.HTTP_200_OK)
+
+    @extend_schema(request=None, responses={200: PersonSerializer})
+    @action(detail=True, methods=["post"])
+    def unclaim(self, request, pk=None):
+        """``POST /api/persons/{id}/unclaim/`` — «это всё-таки не я» (review-3 finding 15).
+
+        The undo ``claim`` shipped without. ``Person.user`` was set by ``claim_person`` or by
+        accepting an invite and cleared by NOTHING, so tapping the wrong face on the roster bound
+        that participant to your account for the rest of the trip — and a claimed participant that
+        the ledger already names cannot be removed either, so the mistake had no exit at all.
+
+        WHO MAY: the account currently holding the claim (undo your own mis-tap), or the trip
+        OWNER (the escape hatch for when the holder cannot or will not undo it — the first role
+        check on the person surface, and the reason the role exists). Any other member gets 403;
+        a non-member 404s on the scoped queryset before this body runs, as everywhere else. It
+        takes no body: the audit reason is supplied by the service, exactly as the claim's is.
+
+        Idempotent on an already-free participant (200, nothing written), mirroring
+        ``claim_person``'s no-op when you claim what you already hold.
+
+        It does NOT touch Membership: releasing the participant slot says who is who on the
+        roster, not who may see the trip. Removing a member is a different operation, and one this
+        API still does not have.
+        """
+        person = self.get_object()
+        if (
+            person.user_id is not None
+            and person.user_id != request.user.pk
+            and not is_trip_owner(request.user, person.trip)
+        ):
+            raise PermissionDenied(
+                "Only the person holding this participant, or the trip owner, can release it."
+            )
+        unclaim_person(person=person, actor=request.user)
         person.refresh_from_db()
         return Response(PersonSerializer(person).data, status=http_status.HTTP_200_OK)
 

@@ -27,9 +27,10 @@ def _avatar_storage():
     What it does NOT do is make ``@override_settings(STORAGES=...)`` reach this field: the field
     resolved its storage at import, long before any test ran. Tests that must not touch the disk
     therefore swap the FIELD's storage directly — see the ``_isolated_avatar_storage`` fixture in
-    tests/backend/test_profile_photo_api.py. (``apps.expenses.models._receipt_storage`` carries the
-    older, mistaken version of this comment and its tests do write receipt bytes to
-    ``backend/media/receipts`` for real; that is out of Ф4's scope but worth knowing.)
+    tests/backend/test_profile_photo_api.py. ``apps.expenses.models._receipt_storage`` now says the
+    same thing on its own field, and every receipt test patches it that way, so the receipt suite is
+    hermetic too — an older version of this paragraph accused it of writing real bytes into
+    ``backend/media/receipts``, which stopped being true when that fixture landed.
     """
     return storages["avatars"]
 

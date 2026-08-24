@@ -105,4 +105,16 @@ describe("sharePercent — the «53% трат» clause", () => {
   it("clamps a row that somehow exceeds the total, instead of printing «112% трат»", () => {
     expect(sharePercent("500.00", "450.20")).toBe(100);
   });
+
+  it("drops the clause when rounding would print «0% трат» over a REAL amount", () => {
+    // The one case the docstring promised and the code did not deliver: a row that is genuinely
+    // tiny next to the trip (a €0.10 plastic bag in a €450.20 trip) rounds to 0, and «0% трат»
+    // printed under «€0.10» contradicts the amount right above it — the reader has to decide
+    // which of the two numbers on one line is lying. Neither: the clause simply has nothing to
+    // say at this scale, and CategoryCaption already knows how to drop it.
+    expect(sharePercent("0.10", "450.20")).toBeNull();
+    expect(sharePercent("0.01", "450.20")).toBeNull();
+    // The boundary stays reported: 0.5% of 450.20 rounds UP to 1%, which is a true statement.
+    expect(sharePercent("2.26", "450.20")).toBe(1);
+  });
 });

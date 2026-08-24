@@ -584,9 +584,17 @@ def test_detail_carries_components_rows_and_receipt():
 
     # 3. payments echo the stored payer rows; amount is a STRING (CC-38), field name "payer".
     # Ф6 widened the echoed payment row with `paid_on` — NULL for an ordinary bill, where the
-    # expense's own date already answers "when". Asserted as the whole row so a future field is
-    # caught here rather than silently sailing past a subset check.
-    assert {"payer": a.id, "amount": "30.00", "paid_on": None} in result["payments"]
+    # expense's own date already answers "when". Review-3 widened it again with `recorded_by`: the
+    # ACCOUNT that filed the row, as distinct from `payer`, the WALLET it credits — «Внести
+    # остаток» lets any member name any payer, so those two are genuinely different facts and only
+    # the second was ever visible. Asserted as the whole row so a future field is caught here
+    # rather than silently sailing past a subset check.
+    assert {
+        "payer": a.id,
+        "amount": "30.00",
+        "paid_on": None,
+        "recorded_by": {"user": owner.id, "name": None},
+    } in result["payments"]
 
     # 4. alcohol_lines echo the stored line; unit_price + qty are STRINGS (CC-38 / CC-47b). qty is a
     #    4-dp DecimalField -> "1.0000" (cosmetic width; the frontend qty is z.string()).
@@ -597,8 +605,10 @@ def test_detail_carries_components_rows_and_receipt():
     assert isinstance(line["qty"], str)
     assert Decimal(line["qty"]) == Decimal("1")
 
-    # 5. receipt is None at create time (no ReceiptPhoto exists yet).
+    # 5. receipt is None at create time (no ReceiptPhoto exists yet), and the review-3 list it is
+    #    now the head of is empty. The two never disagree — the singular field is DERIVED.
     assert result["receipt"] is None
+    assert result["receipts"] == []
 
     # --- receipt lifecycle: attach -> present, detach -> null (RCPT-02) ---
     expense = Expense.objects.get(trip=trip)
@@ -612,12 +622,15 @@ def test_detail_carries_components_rows_and_receipt():
         assert attached["receipt"] is not None
         assert attached["receipt"]["id"] is not None
         assert "/api/receipts/" in attached["receipt"]["url"]
+        # ...and it is exactly the head of the list (review-3 findings 17/25).
+        assert attached["receipts"] == [attached["receipt"]]
 
         # detach (soft-delete) -> the ACTIVE manager no longer surfaces it -> receipt is None again.
         receipt = expense.receipts.get(pk=attached["receipt"]["id"])
         services.detach_receipt(receipt=receipt, actor=owner, reason="wrong photo")
         detached = services._serialize_expense_result(expense)
         assert detached["receipt"] is None
+        assert detached["receipts"] == []
 
 
 # --------------------------------------------------------------------------- #

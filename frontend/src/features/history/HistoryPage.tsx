@@ -279,6 +279,34 @@ export function HistoryPage() {
         </Banner>
       ) : null}
 
+      {/* The category NAMES are a third request, and `categoryResolver` falls back to «#id» when
+          it has no name for an id. That fallback is right for ONE unknown id among named rows —
+          and a disguise when the request failed and it is EVERY row: the feed then reads as a
+          ledger of «#1»/«#3», a shape that looks like data rather than like a gap, with no retry
+          anywhere and nothing to remount (returning to the screen re-reads the same cache). Same
+          rule as the transfers above: name the missing half, offer the retry, keep the rows that
+          did load. Not a full-page error — a bill you can read by title and amount is still worth
+          reading. */}
+      {state !== "loading" && state !== "error" && categoriesQuery.isError ? (
+        <Banner
+          kind="error"
+          title="Категории не загрузились"
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => categoriesQuery.refetch()}
+              disabled={categoriesQuery.isFetching}
+            >
+              {categoriesQuery.isFetching ? "Обновляю…" : "Повторить"}
+            </Button>
+          }
+        >
+          Строки без своего названия показаны номером категории («#3»), а значки — общим. Суммы,
+          даты и всё остальное не затронуты.
+        </Banner>
+      ) : null}
+
       {state === "loading" ? (
         showSkeleton ? (
           <LedgerSkeleton />

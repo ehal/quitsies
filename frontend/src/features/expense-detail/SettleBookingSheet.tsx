@@ -146,9 +146,13 @@ export function SettleBookingSheet({
       // Any answer at all closes the ambiguity a previous attempt may have left open.
       if (ui.kind !== "retry") setRepeatable(false);
       if (ui.kind === "conflict") {
-        setBannerError(
-          "Кто-то уже внёс остаток по этой брони — обновите карточку, повторять не нужно.",
-        );
+        // THE CARD IS RE-READ HERE, NOT ASKED FOR BY HAND. This line used to say «обновите
+        // карточку» — the screen telling the user to go and fetch what the screen had just
+        // learned it needed. The 409 IS the news that the booking on screen is out of date, so the
+        // ledger and this card are invalidated and the sentence only has to state the fact.
+        void invalidateLedger(queryClient, tripId);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) });
+        setBannerError("Кто-то уже внёс остаток по этой брони — повторять не нужно.");
         return;
       }
       if (ui.kind === "domain") {

@@ -28,6 +28,47 @@ models exist. The concrete membership check is exercised in 02-04's isolation te
 
 from django.http import Http404
 from rest_framework import permissions
+from rest_framework.exceptions import PermissionDenied
+
+#: The Membership role stamped on whoever created the trip (``trips.services.create_trip``).
+#: Duplicated as a bare string rather than imported, for the same reason the model lookups below
+#: go through ``apps.get_model``: this module must import cleanly before ``apps.trips`` exists.
+ROLE_OWNER = "owner"
+
+
+def is_trip_owner(user, trip) -> bool:
+    """True when ``user`` holds the ``owner`` Membership of ``trip``.
+
+    THE ROLE WAS MODELLED IN 02-03 AND READ NOWHERE. ``create_trip`` has always stamped
+    ``role="owner"`` on the creator and ``accept_invitation`` ``role="member"`` on everyone else,
+    but until this function a grep for ``"owner"`` across the whole backend returned exactly one
+    line — the one that writes it. So «кто здесь главный» was recorded and never asked, and the
+    destructive trip-level operations were open to every member of the trip.
+
+    Ownership is read from the Membership row and from nothing else. ``Trip.created_by`` looks
+    like a second answer, and deliberately is not consulted: two sources for one fact drift, and
+    the Membership is the row every access decision in this codebase already turns on.
+    """
+    from django.apps import apps
+
+    Membership = apps.get_model("trips", "Membership")
+    return Membership.objects.filter(trip=trip, user=user, role=ROLE_OWNER).exists()
+
+
+def assert_trip_owner(user, trip):
+    """Raise DRF ``PermissionDenied`` (403) unless ``user`` owns ``trip``.
+
+    403, NOT 404 — and that is not a slip of the no-existence-leak contract (T-03-17). The caller
+    reaching this line has ALREADY passed the membership-scoped queryset, so they are a member and
+    already know the trip exists; there is nothing left to hide from them, and answering 404 would
+    tell a member their own trip had vanished. A stranger never gets here at all: the scoped
+    queryset 404s them first, which is exactly why this check belongs after ``get_object()`` and
+    not in a ``has_permission`` hook.
+    """
+    if not is_trip_owner(user, trip):
+        raise PermissionDenied(
+            "Only the trip owner can do this. Ask whoever created the trip."
+        )
 
 
 class IsTripMember(permissions.BasePermission):

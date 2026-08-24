@@ -26,9 +26,15 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
+from apps.audit.services import disable
 from apps.expenses import services as expense_services
 from apps.trips import services as trip_services
-from apps.trips.models import Person, Trip
+from apps.trips.models import Membership, Person, Trip
+
+#: The audit reason a ``--reset`` records on the fixture it retires. The command is not a user, so
+#: it cannot be prompted for one — but «зачем эта поездка в disabled» must still have an answer in
+#: the log, and «a QA re-seed did it» is the true and useful one.
+RESET_REASON = "retired by seed_qa_trip --reset"
 
 # FNV-1a/32 — the frozen hash behind `frontend/src/lib/avatarDuet.ts`. Duplicated here on purpose:
 # the point of this command is to tell a tester what the BROWSER will render, so it has to be the
@@ -140,15 +146,20 @@ class Command(BaseCommand):
             )
 
         name = opts["name"]
-        # `Trip.objects` is the SoftDeleteManager — active rows only, so a disabled trip with the
-        # same name is correctly not a collision.
-        existing = list(Trip.objects.filter(name=name))
+        existing = self._owned_fixtures(owner, name)
         if existing and opts["reset"]:
-            retired = Trip.objects.filter(name=name).update(status="disabled")
+            # ONE ``disable()`` PER ROW, NOT A QUERYSET ``.update()``. The old line flipped
+            # ``status`` straight in SQL, which made this the single place in the whole backend
+            # where a row went to disabled with no audit entry, no actor and no reason — the exact
+            # thing CLAUDE.md's «every create/edit/disable writes an append-only AuditLogEntry»
+            # rule forbids, in a command whose job is to produce the fixture the correctness story
+            # is demonstrated on. ``disable`` is the same primitive the API's DELETE uses.
+            for trip in existing:
+                disable(trip, actor=owner, reason=RESET_REASON)
             self.stdout.write(
                 self.style.WARNING(
                     "--reset: отправлено в disabled прежних поездок с этим именем: {} (id {})".format(
-                        retired, ", ".join(str(t.id) for t in existing)
+                        len(existing), ", ".join(str(t.id) for t in existing)
                     )
                 )
             )
@@ -204,6 +215,31 @@ class Command(BaseCommand):
                 "Готово. Поездка {!r}, id={}. Открыть: "
                 "http://localhost:5173/trips/{}/balances".format(trip.name, trip.id, trip.id)
             )
+        )
+
+    # ----------------------------------------------------------------- fixtures
+
+    def _owned_fixtures(self, owner, name):
+        """The LIVE trips named ``name`` THIS owner owns — the set ``--reset`` may retire.
+
+        Scoped to ``owner``'s own ``owner`` Membership, and that scoping is the fix rather than a
+        tidy-up. The previous version matched on the NAME ALONE, so on any shared database — the
+        staging box, the tunnelled dev box two people are pointed at — ``--reset`` disabled every
+        trip called «Греция QA» including one belonging to somebody else, and the duplicate guard
+        refused to seed because of a trip the caller could not even see. A fixture command may
+        retire its own fixtures; it may not touch another account's ledger.
+
+        ``Trip.objects`` is the SoftDeleteManager — active rows only, so an already-retired trip
+        with the same name is correctly not a collision.
+        """
+        return list(
+            Trip.objects.filter(
+                name=name,
+                memberships__user=owner,
+                memberships__role=Membership.ROLE_OWNER,
+            )
+            .distinct()
+            .order_by("id")
         )
 
     # ----------------------------------------------------------------- reporting

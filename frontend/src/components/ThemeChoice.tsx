@@ -4,9 +4,10 @@
 // people never touch it and want the app to follow the phone, and the ones who do touch it
 // usually want ONE app to disagree with the phone rather than to stop following it forever.
 //
-// It lives on the trip-settings screen for now and belongs in the profile, because it is a
-// property of the device and the person, not of the trip — Ф4 moves it there. Nothing about the
-// control is trip-aware, so that move is a change of parent and nothing else.
+// It lives in the PROFILE (features/profile/ProfilePage), which is where Ф4 moved it from trip
+// settings: the choice is a property of the device and the person, not of the trip. Nothing about
+// the control is trip-aware, and the move was a change of parent and nothing else — which is why
+// this file did not change when it happened, and why nothing here should be read as pending.
 //
 // The whole effect is one attribute on <html> plus one localStorage key (lib/theme.ts). No
 // context, no re-render of the tree, no palette in JS: the resolving is done by CSS, so the

@@ -715,6 +715,47 @@ describe("AddExpensePage — a corrected total, and the notice that names what i
     expect(amountField().value).toBe("50.00");
   });
 
+  it("a PASTED «€186.40» costs the alcohol nothing, and is refused at the amount card", async () => {
+    // The whole loss, end to end, in the order it actually happens: the bill is entered, the person
+    // goes back to the amount field and pastes the figure out of a notes app WITH THE SYMBOL, then
+    // touches something else. The parser cannot read «€186.40», and the commit used to take that
+    // as a €0.00 bill and zero the €54.00 alcohol — two sections below the field being looked at.
+    const user = userEvent.setup();
+    let posted = 0;
+    server.use(
+      http.post("*/api/expenses/", () => {
+        posted += 1;
+        return HttpResponse.json(greek.tavernaDetail, { status: 201 });
+      }),
+    );
+    renderPage();
+    await waitForForm();
+    await waitForCategories();
+
+    await user.keyboard("186.40");
+    await user.click(screen.getByRole("button", { name: "Алкоголь — нет" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Кто пил" })).getByRole("switch", { name: "Женя" }),
+    );
+    await user.type(screen.getByLabelText("Сумма алкоголя из счёта"), "54.00");
+
+    await user.clear(amountField());
+    await user.paste("€186.40");
+    await user.tab();
+
+    // NOTHING MOVED. The alcohol is where the person put it, and no notice claims otherwise.
+    expect((screen.getByLabelText("Сумма алкоголя из счёта") as HTMLInputElement).value).toBe(
+      "54.00",
+    );
+    expect(reconcileNotice()).toBeNull();
+
+    // And the unreadable total is refused LOUDLY, in Russian, at the field it belongs to — not
+    // quietly turned into a €0.00 bill that posts.
+    await user.click(cta());
+    expect(await screen.findByText(/Введите сумму числом/)).toBeInTheDocument();
+    expect(posted).toBe(0);
+  });
+
   it("commits the pending total on SUBMIT, where no blur ever happens", async () => {
     const user = userEvent.setup();
     let captured: { total?: string; alcohol?: unknown } | null = null;

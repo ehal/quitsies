@@ -23,6 +23,7 @@ from decimal import Decimal
 
 import pytest
 from apps.trips.models import Person, Trip
+from apps.trips.services import create_trip
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
@@ -253,3 +254,52 @@ def test_seeding_is_atomic_when_an_expense_cannot_be_written(monkeypatch):
         )
 
     assert not Trip.all_objects.filter(name="Греция QA").exists()
+
+
+# =========================================================================== #
+# review-3 finding 20 — ``--reset`` retired a row THROUGH the audit, and only its own
+#
+# This command was the ONE place in the backend where a row reached ``status="disabled"`` without
+# an AuditLogEntry: ``Trip.objects.filter(name=name).update(status="disabled")``. A queryset
+# ``.update()`` writes SQL directly — no ``disable()``, no actor, no reason — so the fixture the
+# whole correctness story is demonstrated on was produced by breaking the project's own
+# accountability rule. And it matched on the NAME ALONE, so on any shared database it retired
+# somebody else's trip of the same name too.
+# =========================================================================== #
+def test_reset_retires_the_previous_fixture_through_the_audited_soft_delete():
+    """The retirement is an ordinary audited ``disable``: actor + reason on an append-only row."""
+    from apps.audit.models import AuditLogEntry
+    from apps.trips.management.commands.seed_qa_trip import RESET_REASON
+
+    _seed()
+    first = Trip.objects.get(name="Греция QA")
+    owner = first.created_by
+
+    call_command("seed_qa_trip", "--reset", i_am_sure=True, no_color=True, stdout=io.StringIO())
+
+    assert Trip.all_objects.get(pk=first.id).status == "disabled"
+    entry = AuditLogEntry.objects.get(
+        target_type="trips.trip", target_id=first.id, action="disable"
+    )
+    assert entry.actor_id == owner.id
+    assert entry.reason == RESET_REASON
+    assert entry.before["status"] == "active"
+    assert entry.after["status"] == "disabled"
+
+
+def test_reset_does_not_touch_a_same_named_trip_belonging_to_someone_else():
+    """A fixture command may retire ITS OWN fixtures. Somebody else's ledger is not its business.
+
+    Reachable on any database two people share — the staging box, or the tunnelled dev box the
+    team is pointed at. Before the owner scoping, this test's ``stranger`` lost their trip to a
+    re-seed they never ran, and the duplicate guard then complained about a trip the caller could
+    not even see.
+    """
+    stranger = UserFactory(email="stranger@example.com")
+    theirs = create_trip(name="Греция QA", created_by=stranger)
+
+    _seed()
+    call_command("seed_qa_trip", "--reset", i_am_sure=True, no_color=True, stdout=io.StringIO())
+
+    theirs.refresh_from_db()
+    assert theirs.status == "active"

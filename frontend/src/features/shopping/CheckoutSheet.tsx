@@ -22,7 +22,7 @@ import { useNavigate } from "react-router-dom";
 import { checkoutList } from "../../api/shopping";
 import { queryKeys } from "../../api/queryKeys";
 import type { ListItemT, PersonT, ShoppingListDetailT } from "../../api/dto";
-import { toUiError } from "../../lib/errors";
+import { domainMessage, toUiError } from "../../lib/errors";
 import { itemsWord, naCollective, pluralRu } from "../../lib/plural";
 import { Banner, Button, Chip, Icon, Money, Sheet } from "../../components";
 import { dot, toMinorUnits } from "./minorUnits";
@@ -158,7 +158,11 @@ export function CheckoutSheet({
       }
       setError(
         ui.kind === "domain"
-          ? ui.detail
+          ? // NEVER `ui.detail` — the engine's own English («nothing was bought — there is no
+            // receipt to record.»), printed at somebody standing at a till. `domainMessage` maps
+            // the CODE to Russian and falls back to this sheet's own line. Same rule as
+            // `useTickQueue` and the two list screens.
+            domainMessage(ui.code, "Не удалось создать расход по чеку. Попробуйте ещё раз.")
           : ui.kind === "fields"
             ? "Проверьте сумму и плательщика."
             : "Сервер не ответил. Попробуйте ещё раз.",

@@ -177,6 +177,68 @@ describe("BalancesPage — normal", () => {
   });
 });
 
+// --------------------------------------------------------------------------- //
+// Day one of the trip: a wallet that is not in a single bill yet.               //
+// --------------------------------------------------------------------------- //
+describe("BalancesPage — a wallet the ledger has not touched yet", () => {
+  // `compute_trip_balances` folds ONLY the active ledger, so `per_payer` is keyed by the wallets
+  // some expense or settlement actually moved money on. On day one that is a strict SUBSET of the
+  // trip's wallets — and a wallet missing from the payload is not a wallet with no answer, it is a
+  // wallet whose answer is zero. Dropping it deletes a person from the screen that exists to tell
+  // them whether they owe anything.
+  const firstNight = {
+    per_payer: [
+      { payer: greek.PERSON_IDS.tolya, balance: "-30.00" },
+      { payer: greek.PERSON_IDS.timofey, balance: "30.00" },
+    ],
+    edges: [
+      { debtor: greek.PERSON_IDS.tolya, creditor: greek.PERSON_IDS.timofey, amount: "30.00" },
+    ],
+  };
+
+  function serveFirstNight() {
+    server.use(http.get("*/api/trips/:id/balances/", () => HttpResponse.json(firstNight)));
+  }
+
+  it("keeps that wallet on screen at zero instead of leaving the person out", async () => {
+    serveFirstNight();
+    const { container } = renderBalances();
+
+    const payerNet = (await waitFor(() => {
+      const el = container.querySelector(".payer-net");
+      expect(el).toBeTruthy();
+      return el;
+    })) as HTMLElement;
+
+    // All THREE wallets, not the two the ledger happens to have touched.
+    expect(payerNet.querySelectorAll(".pn")).toHaveLength(3);
+    const cells = Array.from(payerNet.querySelectorAll(".pn")) as HTMLElement[];
+    const zhenya = cells.find((c) => (c.textContent ?? "").includes("Женя")) as HTMLElement;
+    expect(zhenya).toBeTruthy();
+    // …and the untouched one reads as SETTLED (calm grey + the word), never as a gap or a dash.
+    expect(within(zhenya).getByText("в расчёте")).toBeInTheDocument();
+    expect((zhenya.querySelector(".money") as HTMLElement).textContent).toContain("0");
+    expect((zhenya.querySelector(".money") as HTMLElement).className).not.toContain("debit");
+    expect((zhenya.querySelector(".money") as HTMLElement).className).not.toContain("credit");
+    // The section caption counts the wallets it actually shows.
+    expect(screen.getByText(/^3 кошель/)).toBeInTheDocument();
+  });
+
+  it("still answers «Ваш итог» for a viewer who is not in a single bill yet", async () => {
+    // The hero is READ from the viewer's per_payer row. When that row does not exist yet the card
+    // used to vanish — so the one reader the screen is FOR («должна я или нет?») got no answer at
+    // all, and no explanation of the silence either.
+    serveFirstNight();
+    renderBalances();
+
+    expect(await screen.findByText("Ваш итог · Женя")).toBeInTheDocument();
+    expect(screen.getByText("вы в расчёте")).toBeInTheDocument();
+    expect(screen.getByLabelText("в расчёте")).toBeInTheDocument();
+    // Not the «мы не знаем, кто вы» banner: the viewer IS resolved, they simply owe nothing.
+    expect(screen.queryByText("Отметьте, кто вы")).not.toBeInTheDocument();
+  });
+});
+
 describe("BalancesPage — all-settled", () => {
   it("fills the transfers section with «Все в расчёте» and keeps the wallets on screen", async () => {
     server.use(
@@ -231,6 +293,31 @@ describe("BalancesPage — all-settled", () => {
       await screen.findByRole("heading", { name: "Пока никто никому не должен" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Все в расчёте" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Добавить расход/ })).toBeInTheDocument();
+  });
+
+  it("does not claim the trip has never had a bill — it cannot know that", async () => {
+    // An empty `per_payer` means the ACTIVE ledger moved no money. It does NOT mean nothing was
+    // ever recorded: a bill that was entered and then deleted leaves this payload empty while the
+    // row itself sits in История behind «Восстановить», and a €0.00 comped entry with no
+    // participants (CC-55 permits exactly that) leaves it empty while Отчёты count the bill. In
+    // both cases «Добавьте ПЕРВЫЙ счёт» told the reader something the screen has no way to know,
+    // and contradicted the neighbouring screen. The invitation stands; the claim about the past
+    // goes.
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => HttpResponse.json({ per_payer: [], edges: [] })),
+    );
+
+    renderBalances();
+
+    expect(
+      await screen.findByRole("heading", { name: "Пока никто никому не должен" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/первый счёт/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Балансы посчитаются сами, как только в поездке появится расход."),
+    ).toBeInTheDocument();
+    // The way forward is still one tap away — this is a wording fix, not a removed action.
     expect(screen.getByRole("button", { name: /Добавить расход/ })).toBeInTheDocument();
   });
 });

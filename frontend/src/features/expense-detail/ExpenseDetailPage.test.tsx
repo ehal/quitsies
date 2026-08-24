@@ -687,6 +687,95 @@ describe("ExpenseDetailPage — right after our own soft-delete", () => {
   });
 });
 
+// --------------------------------------------------------------------------- //
+// A 409 IS NEWS ABOUT THE ROW ON SCREEN                                        //
+//                                                                              //
+// Every «повторять не нужно» banner in this feature is the server saying THE THING YOU ARE   //
+// LOOKING AT IS OUT OF DATE — somebody else already did it, or your own earlier   //
+// attempt did and lost its answer. The screens said so and then left the stale   //
+// card exactly where it was: the delete sheet still offering «Удалить», the      //
+// booking still open, the deposit still un-returned. Telling the user the data   //
+// is stale and keeping it on screen is worse than either half alone.            //
+// --------------------------------------------------------------------------- //
+describe("ExpenseDetailPage — a 409 re-reads what it just learned is stale", () => {
+  it("re-reads the card when the delete is refused because it is already deleted", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.delete("*/api/expenses/:id/", () =>
+        HttpResponse.json(
+          { code: "ALREADY_DISABLED", detail: "expense is already disabled." },
+          { status: 409 },
+        ),
+      ),
+    );
+    const { invalidateSpy } = renderDetail();
+
+    await user.click(await screen.findByRole("button", { name: "Удалить расход" }));
+    const sheet = await screen.findByRole("dialog");
+    await user.type(within(sheet).getByLabelText("Причина удаления"), "дубль");
+    await user.click(within(sheet).getByRole("button", { name: "Удалить расход" }));
+
+    expect(await screen.findByText("Расход уже скрыт")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["expense", greek.TRIP_ID, greek.EXPENSE_IDS.taverna],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["balances", greek.TRIP_ID] });
+    });
+  });
+
+  it("re-reads the card when the restore is refused because it is already active", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("*/api/expenses/:id/", () =>
+        HttpResponse.json({
+          ...greek.tavernaDetail,
+          expense: { ...greek.tavernaDetail.expense, status: "disabled" },
+        }),
+      ),
+      http.post("*/api/expenses/:id/restore/", () =>
+        HttpResponse.json(
+          { code: "NOT_DISABLED", detail: "expense is not disabled." },
+          { status: 409 },
+        ),
+      ),
+    );
+    const { invalidateSpy } = renderDetail();
+
+    await user.click(await screen.findByRole("button", { name: "Восстановить расход" }));
+
+    expect(await screen.findByText(/уже активен/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["expense", greek.TRIP_ID, greek.EXPENSE_IDS.taverna],
+      }),
+    );
+  });
+
+  it("re-reads the card when the deposit was already marked returned", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("*/api/expenses/:id/", () => HttpResponse.json(greek.villaStayDetail)),
+      http.post("*/api/expenses/:id/booking/deposit-return/", () =>
+        HttpResponse.json(
+          { code: "DEPOSIT_ALREADY_RETURNED", detail: "deposit is already returned." },
+          { status: 409 },
+        ),
+      ),
+    );
+    const { invalidateSpy } = renderDetail(greek.EXPENSE_IDS.villa);
+
+    await user.click(await screen.findByRole("button", { name: "Вернули" }));
+
+    expect(await screen.findByText(/Залог уже отмечен возвращённым/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["expense", greek.TRIP_ID, greek.EXPENSE_IDS.villa],
+      }),
+    );
+  });
+});
+
 describe("ExpenseDetailPage — restoring", () => {
   it("invalidates the reminders key too — the banner has to come BACK", async () => {
     const user = userEvent.setup();

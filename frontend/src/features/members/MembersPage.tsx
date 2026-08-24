@@ -57,7 +57,22 @@ function shareUrl(invitePath: string): string {
 }
 
 export function MembersPage() {
-  const { tripId, trip, persons, currency, isLoading } = useActiveTrip();
+  const {
+    tripId,
+    trip,
+    persons,
+    currency,
+    isLoading,
+    // THE ROSTER'S OWN FAILURE. This screen used to read only `persons`, and a failed
+    // GET /api/persons/ hands it the same `[]` an empty trip does — so a 500 was rendered as
+    // three confident statements about a roster nobody had seen: «все участники уже заняты»,
+    // «0 участников», «все участники уже привязаны к аккаунтам». For the reader this screen is
+    // FOR — an invitee looking for their own row — that reads as «there is no row for you», it
+    // reads final, and it offered no retry.
+    isError: rosterFailed,
+    retry: retryRoster,
+    isRetrying: rosterRetrying,
+  } = useActiveTrip();
   const { user } = useSession();
   const queryClient = useQueryClient();
   const signOut = useLogout();
@@ -159,6 +174,28 @@ export function MembersPage() {
     >
       {error ? <Banner kind="error">{error}</Banner> : null}
 
+      {/* The roster is this screen's subject, not a decoration on it — so when it fails to arrive,
+          say so once at the top and offer the retry, instead of letting three separate cards
+          describe an empty array as a fact about the trip. */}
+      {rosterFailed ? (
+        <Banner
+          kind="error"
+          title="Участники не загрузились"
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={retryRoster}
+              disabled={rosterRetrying}
+            >
+              {rosterRetrying ? "Обновляю…" : "Повторить"}
+            </Button>
+          }
+        >
+          Список участников не пришёл — это не значит, что их нет. Ничего не потеряно.
+        </Banner>
+      ) : null}
+
       {/* ── 1. Who am I ─────────────────────────────────────────────────────── */}
       <section className={styles.block}>
         <div className="section-label">
@@ -175,6 +212,21 @@ export function MembersPage() {
             // them claim their row — and it reads as final, so they stop.
             <div className="card-pad t-caption" role="status" aria-live="polite">
               Загружаем участников…
+            </div>
+          ) : rosterFailed ? (
+            // …and the same sentence over a FAILED roster is the identical lie, just louder: the
+            // banner above owns the failure, this card only refuses to claim anything about a list
+            // it has not seen.
+            <div className="card-pad t-caption">
+              Пока список не загрузится, отметить себя нельзя.
+            </div>
+          ) : persons.length === 0 ? (
+            // `unclaimed.length === 0` is true for BOTH «every row is taken» and «there are no
+            // rows» — opposite facts, one condition. An empty roster gets its own sentence, and
+            // points at the screen that can fix it.
+            <div className="card-pad">
+              В поездке пока нет участников — добавьте их в настройках поездки, и тогда сможете
+              отметить, кто из них вы.
             </div>
           ) : unclaimed.length === 0 ? (
             <div className="card-pad">
@@ -221,6 +273,17 @@ export function MembersPage() {
           </span>
         </div>
         <Card>
+          {/* An empty <Card> is not a reading. Whatever the reason the list is empty, the card
+              says which reason it is rather than presenting a blank frame under «0 участников». */}
+          {persons.length === 0 ? (
+            <div className="card-pad t-caption">
+              {isLoading
+                ? "Загружаем участников…"
+                : rosterFailed
+                  ? "Список не загрузился."
+                  : "Участников пока нет."}
+            </div>
+          ) : null}
           {persons.map((p) => (
             <Row
               key={p.id}
@@ -267,7 +330,21 @@ export function MembersPage() {
             Создайте ссылку для участника — тот, кто её откроет, зарегистрируется и сразу
             увидит свой баланс.
           </div>
-          {unclaimed.length === 0 ? (
+          {/* Same trap as the «Кто вы» card, and it used to answer it the same wrong way: an empty
+              `unclaimed` means «everyone is linked» ONLY when the roster is known and non-empty.
+              While it is loading, failed, or genuinely empty there is simply nobody to invite yet,
+              and each of those is a different sentence. */}
+          {isLoading ? (
+            <div className="card-pad t-caption">Загружаем участников…</div>
+          ) : rosterFailed ? (
+            <div className="card-pad t-caption">
+              Пока список участников не загрузится, приглашать некого.
+            </div>
+          ) : persons.length === 0 ? (
+            <div className="card-pad t-caption">
+              Приглашать пока некого: в поездке нет участников.
+            </div>
+          ) : unclaimed.length === 0 ? (
             <div className="card-pad t-caption">Все участники уже привязаны к аккаунтам.</div>
           ) : (
             unclaimed.map((p) => (

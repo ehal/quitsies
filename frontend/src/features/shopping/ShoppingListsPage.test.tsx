@@ -136,6 +136,28 @@ describe("ShoppingListsPage", () => {
     expect(screen.queryByText("Списков пока нет")).toBeNull();
   });
 
+  it("never prints the server's English at a shopper when a create is refused", async () => {
+    // The engine's sentences are written for a log, in English, and some of them carry money in
+    // raw minor units. `domainMessage` maps the CODE — the part that is a contract — and an
+    // unmapped code degrades to this screen's own true Russian line, never to the raw `detail`.
+    server.use(
+      http.post("*/api/shopping/lists/", () =>
+        HttpResponse.json(
+          { code: "SHOPPING_SOME_FUTURE_RULE", detail: "trip 4001 already has 20 lists" },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderLists();
+
+    await user.type(await screen.findByLabelText("Своё имя списка"), "Пляж");
+    await user.click(screen.getByRole("button", { name: /Новый список/ }));
+
+    expect(await screen.findByText(/Не удалось создать список/)).toBeInTheDocument();
+    expect(screen.queryByText(/already has 20 lists/)).toBeNull();
+  });
+
   it("«Новый список» stays disabled until a name is typed", async () => {
     const user = userEvent.setup();
     renderLists();

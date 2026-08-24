@@ -28,9 +28,14 @@ AUDIT SCOPE (a deliberate narrowing of the project-wide "audit every write" rule
     no change is noise in the one log that has to stay readable" argument
     ``trips.services.update_category`` makes). So the audited actions here are exactly the ones
     that are accountable or money-adjacent — creating a list, soft-deleting a list or an item,
-    and the CHECKOUT (which archives the list and mints an expense; the expense itself is audited
-    by ``create_expense``). Adding an item and ticking a box are not audited. Soft-delete still
-    applies everywhere: nothing in this app is ever hard-deleted.
+    REWRITING an item's text, and the CHECKOUT (which archives the list and mints an expense; the
+    expense itself is audited by ``create_expense``). Adding an item and ticking a box are not
+    audited. Soft-delete still applies everywhere: nothing in this app is ever hard-deleted.
+
+    The narrowing is about VOLUME, not about accountability, which is why the item EDIT is on the
+    audited side: a tick is one bit that the row itself already attributes and that a shopper flips
+    dozens of times an hour, while rewriting somebody else's line changes what the group believes
+    it agreed to buy and happens a handful of times a trip.
 
 LAST-WRITE-WINS (the offline-queue contract): ``ListItem.state_at`` is the CLOCK for the check
 state — set on every check-state change, never cleared. A mutation arriving from an offline queue
@@ -119,6 +124,11 @@ class ListItem(SoftDeleteModel):
     # that always exists), while the PERSON is what the design renders — the duet avatar. A viewer
     # who has not claimed a participant yet has no Person, so the person columns are nullable and
     # the row simply shows no avatar rather than borrowing someone else's colour.
+    #
+    # «ADDED» IS «AUTHORED»: whoever REWRITES the row's text takes this pair over
+    # (``services.update_item``), because the avatar sits next to the words and must not attribute
+    # a stranger's «Вода · 1 бут» to the person who typed «Вино · 3 бут». The original author is
+    # not lost — that edit writes an audit row whose ``before`` snapshot still names them.
     added_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="added_list_items"
     )

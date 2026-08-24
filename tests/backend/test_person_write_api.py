@@ -681,3 +681,57 @@ def test_a_participant_with_no_ledger_rows_can_still_be_removed(api_client):
     assert resp.status_code == 204, resp.content
     typo.refresh_from_db()
     assert typo.status == Person.Status.DISABLED
+
+
+# =========================================================================== #
+# review-3 finding 18 — the roster guard was check-then-act with nothing holding the row
+#
+# ``assert_person_not_in_ledger`` asks "does any ACTIVE expense name this person?" and the answer
+# was read with no transaction open at all: ``disable()`` opened its own, afterwards. So two
+# requests arriving together — «записать счёт» naming Оля and «убрать Олю» — could both pass. The
+# delete reads a ledger that does not mention her yet; the create writes a Participation charging
+# her a share; the trip is left with an ACTIVE expense whose share belongs to somebody the roster
+# no longer has. Exactly the state the guard exists to make impossible, reached by timing.
+#
+# The row lock that closes it is a Postgres effect and a no-op on sqlite-fast, so what is pinned
+# here is the half that IS observable everywhere and that the fix is built on: the check and the
+# status flip now happen inside ONE transaction, on a row re-read under that transaction. Without
+# that, no lock anywhere could help — there would be no transaction to hold one in.
+# =========================================================================== #
+@pytest.mark.django_db(transaction=True)
+def test_the_roster_guard_and_the_status_flip_happen_in_one_transaction(api_client, monkeypatch):
+    """``transaction=True`` on purpose: the ordinary ``db`` fixture wraps every test in an atomic
+    block of its own, which would make ``in_atomic_block`` True no matter what the view does."""
+    from django.db import connection
+
+    from apps.expenses import services as expense_services
+
+    owner = UserFactory()
+    trip = _trip_owned_by(owner)
+    keep = Person.objects.create(trip=trip, display_name="Женя")
+    typo = Person.objects.create(trip=trip, display_name="Тимофйе")
+    _expense_with(trip, owner, keep)
+    api_client.force_authenticate(user=owner)
+
+    seen = {}
+    real_guard = expense_services.assert_person_not_in_ledger
+
+    def spy(person):
+        # The view imports the name INSIDE perform_destroy, so it resolves this attribute at call
+        # time and the patch is seen.
+        seen["in_atomic_block"] = connection.in_atomic_block
+        seen["pk"] = person.pk
+        return real_guard(person)
+
+    monkeypatch.setattr(expense_services, "assert_person_not_in_ledger", spy)
+
+    resp = api_client.delete(f"/api/persons/{typo.id}/", {"reason": "опечатка"}, format="json")
+
+    assert resp.status_code == 204, resp.content
+    assert seen["pk"] == typo.id
+    assert seen["in_atomic_block"] is True, (
+        "the ledger guard ran outside a transaction — the window between the check and the "
+        "status flip is exactly the one a concurrent expense write slips through"
+    )
+    typo.refresh_from_db()
+    assert typo.status == Person.Status.DISABLED

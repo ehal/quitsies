@@ -512,7 +512,13 @@ function PersonPanel({
           // «#id», exactly as the balances screen does, rather than dropping its money.
           const walletName = person?.display_name ?? `#${walletId}`;
           const charge = chargeByPayer.get(walletId) ?? "0.00";
-          const net = netByPayer.get(walletId);
+          // A wallet ABSENT from a payload that DID arrive is a wallet the whole active ledger was
+          // folded without naming — its net is zero, and the server saying so by omission is an
+          // answer, not a gap. «—» stays reserved for the case it was invented for: no payload at
+          // all (`balances === undefined` — the request failed or is still in flight), which the
+          // banner above already announces. Reading zero out of an absence is structural, not
+          // arithmetic; the server's own string is still used verbatim wherever it sent one.
+          const net = netByPayer.get(walletId) ?? (balances ? "0" : undefined);
           // Dependents are a TODAY fact about a node; a retired wallet simply has none to show.
           const deps = dependentsByPayer.get(walletId) ?? [];
           const kind = net ? netKind(net) : "settled";

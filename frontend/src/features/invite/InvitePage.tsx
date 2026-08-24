@@ -29,6 +29,11 @@ const DEAD_LINK_BODY =
   "Приглашение могло быть отозвано, уже использовано или просрочено. Попросите новую ссылку.";
 const NETWORK_ERROR = "Не удалось связаться с сервером. Проверьте связь и попробуйте ещё раз.";
 const ALREADY_MEMBER = "Вы уже участник этой поездки.";
+const MAYBE_JOINED_TITLE = "Проверьте список поездок";
+const MAYBE_JOINED_BODY =
+  "Первая попытка не получила ответа, а сейчас сервер говорит, что ссылка уже использована — " +
+  "возможно, вы уже присоединились ею сами. Откройте список поездок и посмотрите, появилась ли " +
+  "поездка, прежде чем просить новую ссылку.";
 
 /**
  * True only when the SERVER rejected the token. Every invalidity — revoked, expired, already
@@ -46,7 +51,16 @@ export function InvitePage() {
   const { user, isLoading: sessionLoading } = useSession();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [failure, setFailure] = useState<"dead" | "already" | "network" | null>(null);
+  const [failure, setFailure] = useState<"dead" | "already" | "network" | "maybe-joined" | null>(
+    null,
+  );
+  // A PREVIOUS ATTEMPT WHOSE ANSWER NEVER CAME BACK. `acceptInvitation` is not retried
+  // automatically, so the only way a second POST goes out is a human tapping again — and the only
+  // reason to tap again is the network banner. That makes this flag an exact record of "a write
+  // may already have committed under this token", which is the one thing that changes what a
+  // subsequent refusal MEANS. It is deliberately not cleared by a successful-looking anything:
+  // only an answer that settles the question (a 200, or ALREADY_MEMBER) ends the ambiguity.
+  const [answerLost, setAnswerLost] = useState(false);
 
   const preview = useQuery({
     queryKey: queryKeys.invitePreview(token),
@@ -71,13 +85,26 @@ export function InvitePage() {
     onError: (e) => {
       const ui = toUiError(e);
       if (ui.kind === "domain" && ui.code === "INVITATION_ALREADY_MEMBER") {
+        setAnswerLost(false);
         setFailure("already");
         return;
       }
       if (ui.kind === "domain" || ui.kind === "conflict") {
-        setFailure("dead");
+        // A REFUSED TOKEN AFTER A LOST ANSWER IS NOT NEWS ABOUT THE LINK — it is very likely news
+        // about the FIRST tap. `accept_invitation` stamps `accepted_at` inside the same
+        // transaction as the Membership, and `resolve_invitation` checks that stamp BEFORE the
+        // already-member branch, so a write that committed and lost its response answers the
+        // repeat with the same INVITATION_INVALID an expired link gets. The screen cannot tell
+        // those apart, and «Ссылка больше не действует» told a person who had just become a
+        // member to go and ask for a link they do not need. So it stops asserting and names the
+        // one action that settles it — the trip list, where the answer actually is.
+        setFailure(answerLost ? "maybe-joined" : "dead");
         return;
       }
+      // A 5xx or a dropped connection: from here, indistinguishable from a write that committed
+      // and whose answer never arrived. Remember that, because it changes what the NEXT refusal
+      // means (above).
+      setAnswerLost(true);
       setFailure("network");
     },
   });
@@ -155,6 +182,18 @@ export function InvitePage() {
               ) : failure === "dead" ? (
                 <Banner kind="error" title={DEAD_LINK_TITLE}>
                   {DEAD_LINK_BODY}
+                </Banner>
+              ) : failure === "maybe-joined" ? (
+                <Banner
+                  kind="info"
+                  title={MAYBE_JOINED_TITLE}
+                  action={
+                    <Button as="a" href="/trips" variant="secondary" size="sm">
+                      К поездкам
+                    </Button>
+                  }
+                >
+                  {MAYBE_JOINED_BODY}
                 </Banner>
               ) : failure === "network" ? (
                 <Banner kind="error">{NETWORK_ERROR}</Banner>

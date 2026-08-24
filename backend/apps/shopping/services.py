@@ -28,7 +28,7 @@ from apps.expenses.models import Expense
 # ``serialize_expense_result`` is the single place that shape is built; rebuilding it here would
 # be a second answer free to drift from the card's.
 from apps.expenses.services import create_expense, serialize_expense_result
-from apps.trips.services import create_category, update_category
+from apps.trips.services import CATEGORY_NAME_TAKEN, create_category, update_category
 from domain.errors import DomainValidationError
 
 from .models import ListItem, ListPresence, ShoppingList
@@ -124,7 +124,17 @@ def update_list(*, shopping_list, actor, name=None, is_alcohol=None):
 
 
 def disable_list(*, shopping_list, actor, reason):
-    """Soft-delete a list (audited, reason required). Its items stay, hidden with it."""
+    """Soft-delete a list (audited, reason required). Its items stay, hidden with it.
+
+    REFUSED on an archived list, exactly like every other write here. That is not symmetry for its
+    own sake: an archived list IS the frozen composition of a created expense, and the «Что купили»
+    panel reads its rows LIVE through the ACTIVE-only manager
+    (``expenses.services._serialize_shopping_composition``). So a soft-delete does not merely hide
+    a list — it removes the composition from a bill that still points at it, which is the one
+    outcome the freeze exists to prevent. Without this line the freeze had a door: the three writes
+    below answer «cannot change» while DELETE quietly took the whole thing away.
+    """
+    _assert_writable(shopping_list)
     return disable(shopping_list, actor=actor, reason=reason)
 
 
@@ -239,8 +249,25 @@ def set_item_checked(*, item, actor, is_checked, state_at=None):
 
 @transaction.atomic
 def update_item(*, item, actor, title=None, qty_text=None, is_alcohol=None):
-    """Edit a row's text / quantity / alcohol flag. Nothing written when nothing changes."""
+    """Edit a row's text / quantity / alcohol flag. Nothing written when nothing changes.
+
+    AUDITED, and the ONE write on this surface that is — which is not a hole in the Ф5 narrowing
+    but the case that narrowing never covered. Ticking a box stays unaudited on purpose (a
+    six-person trip taps hundreds a week, and the row itself records whose tick won); REWRITING a
+    row is a different act. «Вино · 3 бут» becoming «Вода · 1 бут» is a claim about what the group
+    agreed to buy, made over somebody else's line, and an unlogged one is unanswerable.
+
+    THE FACE MOVES WITH THE TEXT. ``added_by_person`` is what the row renders, and after a rewrite
+    it was still the ORIGINAL author's avatar sitting next to a stranger's words — the row was not
+    merely changed without a trace, it was attributed to the wrong person. So a content edit by
+    somebody else takes authorship of the row: the avatar answers "whose line is this now", and
+    the person who first added it survives exactly where the accountable history belongs — in the
+    ``before`` snapshot of the audit row written here. An editor who has not claimed a participant
+    yet leaves the row with NO avatar, which is the same choice ``add_items`` makes: better a blank
+    than somebody else's colour.
+    """
     _assert_writable(item.shopping_list)
+    before = serialize_snapshot(item)
     changed = []
     if title is not None and title != item.title:
         item.title = title
@@ -253,7 +280,22 @@ def update_item(*, item, actor, title=None, qty_text=None, is_alcohol=None):
         changed.append("is_alcohol")
     if not changed:
         return item
-    item.save(update_fields=changed)
+
+    fields = [*changed]
+    if actor is not None and actor.pk != item.added_by_id:
+        item.added_by = actor
+        item.added_by_person = person_for(item.trip, actor)
+        fields += ["added_by", "added_by_person"]
+    item.save(update_fields=fields)
+    write_audit(
+        trip=item.trip,
+        actor=actor,
+        action="edit",
+        target=item,
+        before=before,
+        after=serialize_snapshot(item),
+        reason=f"строка списка изменена: {', '.join(changed)}",
+    )
     item.shopping_list.touch()
     return item
 
@@ -320,6 +362,30 @@ def present_person_ids_by_list(lists, *, exclude_user=None, now=None):
 # --------------------------------------------------------------------------- #
 # Checkout — the one transaction that turns a list into money.
 # --------------------------------------------------------------------------- #
+def _find_store_category(trip):
+    """The trip's ACTIVE «Магазин» category, matched by MEANING rather than by bytes.
+
+    Case is folded in PYTHON, deliberately, and not with ``name__iexact``: the two databases this
+    project runs on disagree about what ``iexact`` means for Cyrillic. Postgres folds it (via
+    ``UPPER()``), SQLite's built-in ``LIKE`` folds ASCII only — so the same query answers
+    differently on the fast test database and in production, and a bug that lives in the gap
+    between them cannot be caught by the suite that is supposed to prove this correct.
+
+    The gap is reachable with two ordinary taps in trip settings: remove «Магазин», create
+    «магазин». Both are allowed, because the name-collision guard compares against ACTIVE rows only
+    and the removed one is a tombstone. An EXACT lookup then missed the live category and the
+    checkout tried to create its own — refused on Postgres (``CATEGORY_NAME_TAKEN`` -> a 400 on a
+    perfectly valid receipt), silently duplicated on SQLite. Folding here answers the same way on
+    both.
+
+    A trip carries a handful of categories, so this reads them rather than asking the database to
+    fold: correctness that does not depend on a collation is worth one small query.
+    """
+    folded = STORE_CATEGORY_NAME.casefold()
+    # ``Category.Meta.ordering = ["id"]`` — the oldest match wins, deterministically.
+    return next((c for c in trip.categories.all() if c.name.casefold() == folded), None)
+
+
 def _store_category(*, trip, actor, needs_alcohol):
     """Resolve (or create) the trip's «Магазин» category, enabling alcohol when the receipt has it.
 
@@ -331,11 +397,15 @@ def _store_category(*, trip, actor, needs_alcohol):
     (``assert_alcohol_flag_removable``) and is not reachable from here.
 
     The create is savepointed: two people at two different tills, in a trip that has no «Магазин»
-    category yet, would both try to create it and the second would hit
-    ``uq_category_trip_name_active``. Without the savepoint that IntegrityError poisons the whole
-    checkout transaction and the second person gets a 500 on a receipt that is perfectly valid.
+    category yet, would both try to create it and the second would lose the race. It loses it in
+    one of TWO ways depending on where the winner's commit landed — before the loser's name check
+    (``CATEGORY_NAME_TAKEN``) or after it (``uq_category_trip_name_active`` -> ``IntegrityError``)
+    — and both are the same event: the category now exists. Without the savepoint the
+    IntegrityError poisons the whole checkout transaction and the second person gets a 500 on a
+    receipt that is perfectly valid; without catching the rejection too, they get a 400 instead.
+    Either way the recovery is to look again and use what the winner made.
     """
-    category = trip.categories.filter(name=STORE_CATEGORY_NAME).first()
+    category = _find_store_category(trip)
     if category is None:
         try:
             with transaction.atomic():
@@ -345,8 +415,12 @@ def _store_category(*, trip, actor, needs_alcohol):
                     name=STORE_CATEGORY_NAME,
                     supports_alcohol=needs_alcohol,
                 )
-        except IntegrityError:
-            category = trip.categories.get(name=STORE_CATEGORY_NAME)
+        except (IntegrityError, DomainValidationError) as exc:
+            if isinstance(exc, DomainValidationError) and exc.code != CATEGORY_NAME_TAKEN:
+                raise
+            category = _find_store_category(trip)
+            if category is None:
+                raise
     if needs_alcohol and not category.supports_alcohol:
         return update_category(category=category, actor=actor, supports_alcohol=True)
     return category

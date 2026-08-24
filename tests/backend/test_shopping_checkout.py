@@ -115,9 +115,18 @@ def test_the_payer_is_whoever_stood_at_the_till_even_if_they_settle_through_some
     ).json()
 
     # Ф6 widened the echoed payment row with `paid_on` (a booking's payments land on different
-    # days). NULL here — a checkout is one payment on the expense's own date.
+    # days). NULL here — a checkout is one payment on the expense's own date. Review-3 widened it
+    # again with `recorded_by`: the ACCOUNT that filed the row, next to `payer`, the WALLET it
+    # credits — at a checkout those really are two different people, which is the whole point.
     assert body["expense"]["payments"] == [
-        {"payer": people["vika"].id, "amount": "30.00", "paid_on": None}
+        {
+            "payer": people["vika"].id,
+            "amount": "30.00",
+            "paid_on": None,
+            # Женя is the ROSTER name of the account that pressed «Мы на кассе» — Вика's money,
+            # Женя's keystroke, Толя's wallet. Three different people in one row.
+            "recorded_by": {"user": user.id, "name": "Женя"},
+        }
     ]
     paid = {row["payer"]: row["amount"] for row in body["expense"]["breakdown"]["per_payer_paid"]}
     assert paid[people["tolya"].id] == "30.00", "the wallet that fronted it is Толя's"
@@ -746,3 +755,89 @@ def test_a_list_that_never_became_an_expense_carries_no_expense_status(
     )
     assert card["expense"] is None
     assert card["expense_status"] is None
+
+
+# --------------------------------------------------------------------------- #
+# The freeze has FOUR doors (round-3 finding 5).
+# --------------------------------------------------------------------------- #
+def test_an_archived_list_cannot_be_deleted_either(authenticated_client, user):
+    """Three writes are refused «cannot change» and the fourth used to remove the whole thing.
+
+    An archived list IS the frozen composition of a created expense — the «Что купили» panel reads
+    its rows LIVE (``expenses.services._serialize_shopping_composition``) through the ACTIVE-only
+    manager. So a soft-delete of the list is not a tidy-up, it is the composition disappearing from
+    a bill that still claims to have one: Женя, who cannot rename the archived list and cannot
+    untick a row on it, could still make the evidence vanish with one DELETE.
+    """
+    trip, people = _trip_with_roster(user)
+    shopping_list, _rows, basket = _stocked_list(trip, user, left=())
+    body = _checkout(
+        authenticated_client,
+        shopping_list,
+        total="40.00",
+        payer=people["tolya"].id,
+        item_ids=[r.id for r in basket],
+    ).json()
+    expense_id = body["expense"]["expense"]["id"]
+
+    resp = authenticated_client.delete(
+        f"{LISTS}{shopping_list.id}/",
+        {"reason": "спорим о том, что покупали"},
+        format="json",
+    )
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "SHOPPING_LIST_ARCHIVED_READONLY"
+    assert ShoppingList.objects.filter(pk=shopping_list.pk).exists()
+
+    # ... and the bill still shows what it contained.
+    detail = authenticated_client.get(f"/api/expenses/{expense_id}/").json()
+    assert detail["shopping"] is not None
+    assert [row["title"] for row in detail["shopping"]["items"]] == ["Хлеб", "Фета"]
+
+
+def test_an_active_list_is_still_deletable(authenticated_client, user):
+    """The freeze must not become a ban: a live list is somebody's mistake to remove."""
+    trip, _people = _trip_with_roster(user)
+    shopping_list, _rows, _basket = _stocked_list(trip, user)
+
+    resp = authenticated_client.delete(
+        f"{LISTS}{shopping_list.id}/", {"reason": "создал по ошибке"}, format="json"
+    )
+    assert resp.status_code == 204
+    assert not ShoppingList.objects.filter(pk=shopping_list.pk).exists()
+    assert ShoppingList.all_objects.get(pk=shopping_list.pk).status == "disabled"
+
+
+# --------------------------------------------------------------------------- #
+# «магазин» vs «Магазин» — the store category is resolved by MEANING (round-3 finding 12).
+# --------------------------------------------------------------------------- #
+def test_the_store_category_is_resolved_case_insensitively(authenticated_client, user):
+    """Two ordinary taps in settings — remove «Магазин», create «магазин» — must not break a till.
+
+    Both taps are allowed today: ``_assert_category_name_free`` compares against ACTIVE rows only,
+    and the removed «Магазин» is a tombstone. The checkout then looked its category up by an EXACT
+    name and found nothing, so it tried to CREATE a second «Магазин» next to the live «магазин».
+    On Postgres that create is refused (``CATEGORY_NAME_TAKEN``) and the receipt dies with a 400;
+    on sqlite the ``iexact`` guard does not fold Cyrillic at all, so it silently succeeds and the
+    trip ends up with two active categories meaning the same thing — which is what this unmarked
+    test pins. The fix folds case in PYTHON, so both backends answer the same way.
+    """
+    trip, people = _trip_with_roster(user)
+    # The settings round-trip, exactly as a person does it.
+    removed = Category.objects.create(trip=trip, name="Магазин")
+    removed.status = Category.Status.DISABLED
+    removed.save(update_fields=["status"])
+    lowercase = Category.objects.create(trip=trip, name="магазин")
+
+    shopping_list, _rows, basket = _stocked_list(trip, user, left=())
+    resp = _checkout(
+        authenticated_client,
+        shopping_list,
+        total="40.00",
+        payer=people["tolya"].id,
+        item_ids=[r.id for r in basket],
+    )
+
+    assert resp.status_code == 201, resp.json()
+    assert resp.json()["expense"]["expense"]["category"] == lowercase.id
+    assert Category.objects.filter(trip=trip).count() == 1

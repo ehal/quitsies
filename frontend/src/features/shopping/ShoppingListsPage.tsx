@@ -19,7 +19,7 @@ import type { PersonT, ShoppingListT } from "../../api/dto";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
 import { formatDayCompact, localDayOf } from "../../lib/dates";
-import { toUiError } from "../../lib/errors";
+import { domainMessage, toUiError } from "../../lib/errors";
 import { itemsWord, participantsWord, pluralRu } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { tripHrefFor } from "../../lib/tripNav";
@@ -61,6 +61,8 @@ const ALCOHOL_PRESET = "Винный магазин";
 
 const CREATED_TOAST = "Список создан";
 const NETWORK_ERROR = "Сервер не ответил. Попробуйте ещё раз.";
+/** The Russian fallback for a rejection code `DOMAIN_MESSAGES` has no line for yet. */
+const CREATE_FAILED = "Не удалось создать список. Попробуйте ещё раз.";
 
 export function ShoppingListsPage() {
   const {
@@ -103,7 +105,11 @@ export function ShoppingListsPage() {
     },
     onError: (e: unknown) => {
       const ui = toUiError(e);
-      setError(ui.kind === "domain" ? ui.detail : NETWORK_ERROR);
+      // NEVER `ui.detail`. That is the ENGINE's sentence — English, written for a log — and this
+      // screen is read in a supermarket. `domainMessage` maps the CODE (the part that is a
+      // contract) to Russian; an unmapped code is a line to add to DOMAIN_MESSAGES, not a licence
+      // to print English at a shopper. Same rule as `useTickQueue`.
+      setError(ui.kind === "domain" ? domainMessage(ui.code, CREATE_FAILED) : NETWORK_ERROR);
     },
   });
 

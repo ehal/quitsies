@@ -18,7 +18,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { server } from "../../test/handlers";
 import * as greek from "../../test/fixtures/greek-trip";
@@ -26,7 +26,8 @@ import { ReceiptPanel } from "./ReceiptPanel";
 
 function renderPanel() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+  const utils = render(
     <QueryClientProvider client={queryClient}>
       <ReceiptPanel
         expenseId={greek.EXPENSE_IDS.taverna}
@@ -35,6 +36,7 @@ function renderPanel() {
       />
     </QueryClientProvider>,
   );
+  return { ...utils, invalidateSpy };
 }
 
 /** Open the detach sheet from the ATTACHED state. */
@@ -114,7 +116,7 @@ describe("ReceiptPanel — «Открепить» is an audited soft delete, and
         ),
       ),
     );
-    renderPanel();
+    const { invalidateSpy } = renderPanel();
 
     await openSheet(user);
     await user.type(screen.getByLabelText("Причина"), "дубль");
@@ -122,6 +124,14 @@ describe("ReceiptPanel — «Открепить» is an audited soft delete, and
 
     expect(await screen.findByText("Чек уже откреплён")).toBeInTheDocument();
     expect(screen.getByText(/повторять не нужно/)).toBeInTheDocument();
+    // …and the card the panel sits on is RE-READ. The receipt is off the bill server-side — that
+    // is what the 409 says — so the detail that still carries it is stale by the panel's own
+    // account. Announcing that and leaving it on screen is the half-fix.
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["expense", greek.TRIP_ID, greek.EXPENSE_IDS.taverna],
+      }),
+    );
   });
 
   it("mirrors the server's REASON_REQUIRED onto the FIELD, in this sheet's own words", async () => {

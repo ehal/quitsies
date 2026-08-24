@@ -206,7 +206,15 @@ export function BalancesPage() {
               </Button>
             }
           >
-            {EMPTY_NO_BALANCES.body}
+            {/* NOT `EMPTY_NO_BALANCES.body` («Добавьте ПЕРВЫЙ счёт — балансы посчитаются сами»).
+                An empty `per_payer` says the ACTIVE ledger moved no money; it says nothing about
+                whether a bill was ever recorded. Two ordinary paths reach this screen with one on
+                the books: a bill entered and then deleted (it is in История behind «Восстановить»)
+                and a €0.00 comped entry with no participants (domain/split.py CC-55 permits it,
+                and it folds to an empty balance map) — in both, Отчёты and История show the bill
+                this screen was calling non-existent. The invitation is kept; only the claim about
+                the past is dropped, so the sentence is true in every case that reaches it. */}
+            Балансы посчитаются сами, как только в поездке появится расход.
           </EmptyState>
         </section>
       ) : query.data ? (
@@ -248,13 +256,42 @@ function BalancesNormal({
 }) {
   const nameOf = nameResolver(persons);
 
+  // THE WALLET SET IS THE UNION OF THE SERVER'S KEYS AND TODAY'S NODES — never the payload alone.
+  //
+  // `per_payer` is keyed by the wallets the ACTIVE ledger actually moved money on: the server folds
+  // `trip.expenses` + `trip.settlements` and reports whatever keys came out. On day one that is a
+  // strict SUBSET of the trip's wallets, and the two sets also drift when «Оплата через» changes
+  // for someone already in the ledger (a frozen snapshot keeps charging a wallet the roster no
+  // longer calls one).
+  //
+  // Iterating the payload alone drops a person from the screen ENTIRELY — no cell, and, if they
+  // are the viewer, no «Ваш итог» either. That is the one reader this screen exists for («должна я
+  // или нет?») getting no answer at all on the first evening of the trip, with nothing on screen
+  // to explain the silence. A wallet missing from `per_payer` is not a wallet with no answer; the
+  // server having folded the whole ledger without naming it IS the answer, and the answer is zero.
+  //
+  // The zero is a structural fact READ off an absence, not arithmetic: nothing is summed, netted
+  // or compared, and the server's own strings are still passed through verbatim wherever it sent
+  // one. «Оплата через»-drift (a payer key the roster no longer has) keeps working exactly as
+  // before — it comes from the payload and is named «#id» by `nameResolver`. ReportsPage's
+  // PersonPanel builds its row set the same way, for the same reason (CC-18/CC-61).
+  //
+  // The payload's order is preserved (the server sorts by id); wallets it never mentioned are
+  // appended in roster order, which on a real payload is the same ascending run.
+  const ZERO_BALANCE = "0";
+  const serverNet = new Map(balances.per_payer.map((row) => [row.payer, row.balance]));
+  const walletIds = [
+    ...balances.per_payer.map((row) => row.payer),
+    ...payerNodes.map((p) => p.id).filter((id) => !serverNet.has(id)),
+  ];
+
   // The per-payer grid — server strings, viewer-flagged (READ, never computed).
-  const perPayer: PayerNet[] = balances.per_payer.map((row) => ({
-    payer: row.payer,
-    name: nameOf(row.payer),
-    dependents: dependentsOf(persons, row.payer),
-    balance: row.balance,
-    isViewer: viewerPayer != null && row.payer === viewerPayer,
+  const perPayer: PayerNet[] = walletIds.map((id) => ({
+    payer: id,
+    name: nameOf(id),
+    dependents: dependentsOf(persons, id),
+    balance: serverNet.get(id) ?? ZERO_BALANCE,
+    isViewer: viewerPayer != null && id === viewerPayer,
   }));
 
   // The viewer's hero row is the per_payer entry matching their payer node (or null → no hero).

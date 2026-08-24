@@ -583,6 +583,35 @@ describe("ShoppingListPage — quick add", () => {
     expect(screen.getByRole("button", { name: "Добавить 2 пункта" })).toBeEnabled();
   });
 
+  it("speaks Russian when the list was closed at the till while these lines were being typed", async () => {
+    // Two phones, one list: А closes it with a receipt, Б taps «Добавить» in the same second. The
+    // server refuses with SHOPPING_LIST_ARCHIVED_READONLY — a code DOMAIN_MESSAGES already has a
+    // line for — and the screen used to print the engine's own English sentence instead.
+    server.use(
+      http.post("*/api/shopping/lists/:id/items/", () =>
+        HttpResponse.json(
+          {
+            code: "SHOPPING_LIST_ARCHIVED_READONLY",
+            detail: "this list is archived; it records what an expense contained and cannot change.",
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderList();
+
+    const box = await screen.findByLabelText(/Добавить в/);
+    await user.type(box, "молоко");
+    await user.click(screen.getByRole("button", { name: "Добавить" }));
+
+    expect(await screen.findByText(/Список уже закрыт чеком/)).toBeInTheDocument();
+    expect(screen.queryByText(/this list is archived/)).toBeNull();
+    // The typed lines survive — a refusal is not a reason to empty the box (already pinned above
+    // for the network case; the domain case must behave the same).
+    expect(box).toHaveValue("молоко");
+  });
+
   it("asks nothing on an «алкоголь» list — everything there is alcohol already", async () => {
     const user = userEvent.setup();
     renderList(greek.SHOPPING_LIST_IDS.wine);
@@ -853,6 +882,30 @@ describe("ShoppingListPage — checkout", () => {
     await user.click(screen.getByRole("button", { name: /Мы на кассе/ }));
     await screen.findByRole("dialog", { name: "Мы на кассе" });
     expect(screen.getByLabelText("Сумма по чеку")).toHaveValue("");
+  });
+
+  it("speaks Russian when the checkout itself is refused — not the engine's own sentence", async () => {
+    // A 400 domain refusal from the till (here: nothing ticked by the time the POST landed,
+    // because the other phone un-ticked the basket). DOMAIN_MESSAGES has the line; the sheet used
+    // to print `detail` verbatim.
+    server.use(
+      http.post("*/api/shopping/lists/:id/checkout/", () =>
+        HttpResponse.json(
+          {
+            code: "SHOPPING_CHECKOUT_NO_ITEMS",
+            detail: "nothing was bought — there is no receipt to record.",
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = await openCheckout();
+    await user.type(screen.getByLabelText("Сумма по чеку"), "64.30");
+    await user.click(payers().getByRole("switch", { name: "Вика" }));
+    await user.click(screen.getByRole("button", { name: /Создать расход/ }));
+
+    expect(await screen.findByText(/Нечего проводить/)).toBeInTheDocument();
+    expect(screen.queryByText(/there is no receipt to record/)).toBeNull();
   });
 
   it("a list someone else already checked out is a conflict, not a second expense", async () => {

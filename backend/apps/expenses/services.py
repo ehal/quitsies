@@ -30,6 +30,7 @@ import json
 from datetime import timedelta
 from decimal import Decimal
 
+from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
@@ -192,6 +193,66 @@ CATEGORY_KIND_LOCKED = "CATEGORY_KIND_LOCKED"
 #: compression ratios are unbounded. 40 megapixels is ~8000x5000: far beyond any phone photo of a
 #: taverna bill, and ~2 GB short of what Pillow would otherwise happily decode into RAM.
 MAX_RECEIPT_PIXELS = 40_000_000
+
+
+# --------------------------------------------------------------------------- #
+# «Кто это сделал» — the one way an ACTOR (a User account) reaches a read surface.
+#
+# The ledger's actors are Users; everything the card renders is named after a Person. Those are
+# not the same set — a member can hold a login and no roster row, and a roster row can have no
+# login at all (MEMBER-01 managed people) — so an actor is put on the wire as BOTH: the id, which
+# is always true, and a name, which is the best the trip can do and may be ``None``.
+#
+# THE NAME IS NEVER THE E-MAIL. A trip member's address is not exposed to the other members
+# anywhere else in this API (``/api/accounts/me/`` serves it to its owner alone), and «кто внёс
+# €190» is not a reason to start. An unnamed actor travels as ``{"user": 7, "name": null}`` and the
+# card says what it can.
+# --------------------------------------------------------------------------- #
+def _actor_names(trip, user_ids) -> dict:
+    """Map ``user_id -> display name`` for this trip, for the ids actually asked about.
+
+    The ROSTER name wins over the account's own: the card's whole vocabulary is «Женя», «Толя» —
+    the names the group chose for each other when they built the trip — and an account that also
+    named itself something else would otherwise print a second, unfamiliar label next to the first.
+    Falls back to the account's ``display_name``, then to ``None``.
+
+    ONE query per read (two when an account-level fallback is actually needed), keyed by a set that
+    is at most the number of payment rows on one expense.
+    """
+    wanted = {uid for uid in user_ids if uid is not None}
+    if not wanted:
+        return {}
+    names = {
+        uid: name
+        for uid, name in Person.all_objects.filter(
+            trip=trip, user_id__in=wanted
+        ).values_list("user_id", "display_name")
+        if name
+    }
+    missing = wanted - set(names)
+    if missing:
+        User = get_user_model()
+        names.update(
+            {
+                uid: name
+                for uid, name in User.objects.filter(pk__in=missing).values_list(
+                    "pk", "display_name"
+                )
+                if name
+            }
+        )
+    return names
+
+
+def _actor_ref(user_id, names) -> dict | None:
+    """The wire shape of an actor: ``{"user": id, "name": str|None}``, or ``None`` when unrecorded.
+
+    ``None`` means the row predates the column that records it (see the ``Payment.recorded_by``
+    migration) — an honest gap, never a guessed author.
+    """
+    if user_id is None:
+        return None
+    return {"user": user_id, "name": names.get(user_id)}
 
 
 # --------------------------------------------------------------------------- #
@@ -405,10 +466,16 @@ def _booking_snapshot(booking) -> dict | None:
         "deposit_returned_at": (
             booking.deposit_returned_at.isoformat() if booking.deposit_returned_at else None
         ),
+        # Finding 16 — the claimant, alongside the timestamp. The audit ENTRY already names the
+        # actor of the return itself; this keeps the pair legible in the before/after of every
+        # LATER edit too, so the trail never shows a returned deposit with no name against it.
+        "deposit_returned_by_id": booking.deposit_returned_by_id,
     }
 
 
-def _serialize_booking(expense, booking, exponent: int, members: int, today) -> dict | None:
+def _serialize_booking(
+    expense, booking, exponent: int, members: int, today, actor_names=None
+) -> dict | None:
     """The wire shape of a booking — every derived reading computed HERE, none on the client.
 
     ``None`` for an ordinary expense, so a client can branch on presence alone. Everything else is
@@ -451,6 +518,12 @@ def _serialize_booking(expense, booking, exponent: int, members: int, today) -> 
             "returned_at": (
                 booking.deposit_returned_at.isoformat() if booking.deposit_returned_at else None
             ),
+            # WHO CLAIMED IT (review-3 finding 16). The column was written from the day «Вернули»
+            # existed (``return_deposit`` sets ``deposit_returned_by``) and reached no screen, so
+            # the €200 nobody watched come back was also the one fact with no name on it — and any
+            # member can assert it in one tap. ``None`` both before the claim and for a booking
+            # whose claim predates this field.
+            "returned_by": _actor_ref(booking.deposit_returned_by_id, actor_names or {}),
         }
 
     return {
@@ -516,22 +589,42 @@ def serialize_expense_result(expense) -> dict:
       (``{person, title, amount}``), plus ``breakdown.personal_component``. Both are ADDITIVE:
       an expense with no dishes returns ``[]`` and ``"0.00"``, so every pre-Ф2 client keeps
       parsing the shape unchanged (zod strips unknown keys).
-    * ``receipt`` -- the FULL ``ReceiptReadSerializer(active_receipt).data`` shape for the ACTIVE
-      receipt (the first row off the ``objects`` ACTIVE-only manager via ``related_name="receipts"``),
-      or ``None`` when there is no active receipt. It is ``None`` at create time (no receipt yet),
-      populated after ``attach_receipt``, and ``None`` again after ``detach_receipt`` (a detached/
-      soft-deleted receipt drops out of the ACTIVE manager). The ``url`` inside it is the auth-gated
-      ``reverse("receipt-detail")`` endpoint (never a raw storage/media-root path -- T-06-11).
+    * ``receipts`` -- EVERY active receipt as the full ``ReceiptReadSerializer`` shape, newest
+      first. RCPT-01 is 0..N by design (a multi-page bill), and publishing only one of them was a
+      real defect: a retried upload left a receipt no surface mentioned, and detaching the visible
+      one put the twin on the card instead of clearing it (review-3 findings 17/25).
+    * ``receipt`` -- the HEAD of ``receipts`` (or ``None``), kept as the singular field every
+      existing client already parses. DERIVED from the list, never picked separately. It is
+      ``None`` at create time (no receipt yet), populated after ``attach_receipt``, and ``None``
+      again once the last active receipt is detached (a soft-deleted receipt drops out of the
+      ACTIVE manager). The ``url`` inside it is the auth-gated ``reverse("receipt-detail")``
+      endpoint (never a raw storage/media-root path -- T-06-11).
+    * ``payments[].recorded_by`` / ``booking.deposit.returned_by`` -- ``{"user": id, "name":
+      str|None}`` or ``None``: WHO filed the money fact, as opposed to whose money it was
+      (review-3 findings 8 and 16). Both were recorded only in the audit log, which no endpoint
+      serves. See ``_actor_names`` for how a User account becomes a name the card can print.
     """
     exponent = _exponent_for(expense.trip)
     e = _build_expense_input(expense, exponent)
     breakdown = compute_expense_breakdown(e, _overlay_from_snapshot(expense.overlay_snapshot))
-    # The ACTIVE receipt only: ``ReceiptPhoto.objects`` (the SoftDeleteModel ACTIVE-only manager)
-    # via ``related_name="receipts"`` -> a detached (soft-deleted) receipt is invisible here -> None.
-    # ``order_by("-id")`` makes the pick DETERMINISTIC (WR-02): v1 attaches at most one active
-    # receipt, but if a future multi-receipt epoch ever leaves two active, this deterministically
-    # returns the most-recently-attached one rather than an arbitrary DB-ordered row.
-    active_receipt = expense.receipts.order_by("-id").first()
+    # EVERY ACTIVE receipt: ``ReceiptPhoto.objects`` (the SoftDeleteModel ACTIVE-only manager) via
+    # ``related_name="receipts"`` -> a detached (soft-deleted) receipt is invisible here.
+    #
+    # AN EXPENSE REALLY CAN HAVE SEVERAL (review-3 findings 17/25), and the comment that used to
+    # sit here claimed the opposite («v1 attaches at most one active receipt»). Nothing enforces
+    # one — not a constraint, not the upload view — and nothing should: RCPT-01 is 0..N ON PURPOSE
+    # (a taverna bill runs to three photographed pages), which ``test_multiple_receipts_per_expense``
+    # has pinned since Phase 4. What was wrong was the READ: this path published exactly one of
+    # them, so a retried upload after a timeout left a receipt no surface ever mentioned, and
+    # «Открепить» removed the visible one and put the invisible twin on the card in its place —
+    # a detach that looks like it did nothing.
+    #
+    # So the list is the answer and ``receipt`` is its HEAD, not a second, independent pick: one
+    # rule, and the singular field stays exactly what every existing client already parses.
+    # ``order_by("-id")`` — newest first, DETERMINISTIC (WR-02); the relation carries no
+    # ``Meta.ordering``, so without it the card would wobble between reads.
+    active_receipts = list(expense.receipts.order_by("-id"))
+    active_receipt = active_receipts[0] if active_receipts else None
     # The two layer memberships, counted off the STORED participation rows (never inferred from
     # the post-split shares -- a comped eater has share 0 but ate=True, Pitfall 5).
     #
@@ -542,6 +635,15 @@ def serialize_expense_result(expense) -> dict:
     # has to divide by exactly what the engine divided by.
     eater_count = len({p.person_id for p in e.participations if p.ate})
     drinker_count = len({p.person_id for p in e.participations if p.drank})
+    # «Кто это сделал» — resolved ONCE for every actor this payload will name (findings 8 + 16):
+    # the author of each payment row, and whoever claimed the deposit back. See ``_actor_names``.
+    booking_row = booking_of(expense)
+    payment_rows = list(expense.payments.all())
+    actor_names = _actor_names(
+        expense.trip,
+        {pay.recorded_by_id for pay in payment_rows}
+        | {booking_row.deposit_returned_by_id if booking_row is not None else None},
+    )
     return {
         "expense": {
             "id": expense.id,
@@ -594,8 +696,13 @@ def serialize_expense_result(expense) -> dict:
                 # «предоплату внёс Женя · 21.08» and «остаток внёс Толя · 25.08». NULL on an
                 # ordinary bill, where the expense's own date is the answer for every row.
                 "paid_on": str(pay.paid_on) if pay.paid_on else None,
+                # WHO FILED THE ROW (finding 8) — the account, next to ``payer``, which is the
+                # wallet. «Внести остаток» is open to any member and names the payer rather than
+                # assuming the caller, so these two genuinely differ, and only the first of them
+                # was ever visible. ``None`` for a payment recorded before the column existed.
+                "recorded_by": _actor_ref(pay.recorded_by_id, actor_names),
             }
-            for pay in expense.payments.all()
+            for pay in payment_rows
         ],
         "alcohol_lines": [
             {"kind": ln.kind, "unit_price": str(ln.unit_price), "qty": str(ln.qty)}
@@ -613,13 +720,18 @@ def serialize_expense_result(expense) -> dict:
             {"person": item.person_id, "title": item.title, "amount": str(item.amount)}
             for item in expense.personal_items.all().order_by("id")
         ],
-        # FULL ReceiptRead shape (auth-gated url) for the ACTIVE receipt, or None.
+        # EVERY active receipt, newest first (findings 17/25 — see ``active_receipts`` above for
+        # why an expense legitimately has several and why publishing one of them was the bug).
+        "receipts": [ReceiptReadSerializer(r).data for r in active_receipts],
+        # ...and the HEAD of that same list as the singular field every existing client parses.
+        # Derived from ``receipts``, never picked separately: two picks would be two rules, and
+        # they would disagree the first time one of them changed.
         "receipt": ReceiptReadSerializer(active_receipt).data if active_receipt else None,
         # Ф6 — the prepayment overlay, or None for an ordinary bill. Divided over the SAME set the
         # live per-head figure uses (``eater_count``), so «сейчас по ~€8.33» and «после полной
         # оплаты по €40.00» are two readings of one split rather than two different splits.
         "booking": _serialize_booking(
-            expense, booking_of(expense), exponent, eater_count, timezone.localdate()
+            expense, booking_row, exponent, eater_count, timezone.localdate(), actor_names
         ),
         # Ф5 — «Что купили»: the archived shopping list this expense came from, with the rows that
         # went through the till. None for every expense entered by hand. This is the receipt's
@@ -1223,6 +1335,8 @@ def _create_expense_atomic(
             payer_id=pay["payer"],
             amount=pay["amount"],
             paid_on=pay.get("paid_on"),
+            # WHO filed the row, as distinct from whose money it was (finding 8).
+            recorded_by=actor,
         )
     for part in participations:
         Participation.objects.create(
@@ -1301,7 +1415,16 @@ def _serialize_children(expense) -> dict:
     """
     return {
         "payments": [
-            {"payer_id": p.payer_id, "amount": str(p.amount), "paid_on": str(p.paid_on) if p.paid_on else None}
+            {
+                "payer_id": p.payer_id,
+                "amount": str(p.amount),
+                "paid_on": str(p.paid_on) if p.paid_on else None,
+                # Finding 8 — the row's author rides in the snapshot too, so an edit that
+                # re-stamps ``recorded_by`` onto the editor leaves the PREVIOUS author recoverable
+                # from the append-only log. Without it the re-stamp would be a silent overwrite of
+                # an accountability fact, which is the one thing this function exists to prevent.
+                "recorded_by_id": p.recorded_by_id,
+            }
             for p in expense.payments.all().order_by("id")
         ],
         "participations": [
@@ -1399,6 +1522,9 @@ def edit_expense(
             payer_id=pay["payer"],
             amount=pay["amount"],
             paid_on=pay.get("paid_on"),
+            # The EDITOR, not the original author: this row is what the editor just asserted, and
+            # the previous authors survive in the edit's own audit ``_children`` snapshot.
+            recorded_by=actor,
         )
     for part in participations:
         Participation.objects.create(
@@ -1694,25 +1820,51 @@ def _revive_named_persons(expense, *, actor):
     named = _person_ids_named_by(expense)
     overlay = {pid: payer for pid, payer in expense.overlay_snapshot}
     named |= {overlay[pid] for pid in named if pid in overlay}
-    # ``trip=`` on every lookup: the ids come from this expense's own rows, so they are this trip's
-    # by construction — the filter is the belt to that braces, and trip isolation is not a place to
-    # rely on construction.
+    return _revive_pruned_persons(expense.trip, named, actor=actor)
+
+
+def _revive_pruned_persons(trip, named, *, actor):
+    """Re-activate every PRUNED person in ``named``, plus the payer each of them settles through.
+
+    THE ONE RULE, FOR BOTH LEDGER ENTITIES: no ACTIVE row may name a person the roster does not
+    have. ``restore_expense`` has enforced it since f809680; ``restore_settlement`` did not, and a
+    transfer is exactly as capable of naming a pruned person as an expense is —
+    ``assert_person_not_in_ledger`` counts ACTIVE settlements only (the default manager), so a
+    soft-deleted transfer releases its people by design, and restoring it has to take them back.
+    Two restores answering that question differently would be two rules, and the second one would
+    be the one nobody remembered to write.
+
+    ``settled_by`` IS EXPANDED, one level (the overlay forbids chains), so a revived dependent
+    never points at a name the roster lacks. The expense caller adds its own frozen-overlay
+    wallets before calling in — those are an EXPENSE's names, and a transfer has none: it is
+    payer-to-payer by construction.
+
+    Each revival is its own append-only ``enable`` audit row with the acting user, mirroring the
+    ``disable`` that pruned them. Runs inside the caller's transaction — a failure anywhere rolls
+    the whole restore back. Returns the people actually brought back (possibly empty).
+    """
+    # ``trip=`` on every lookup: the ids come from the restored row's own columns, so they are this
+    # trip's by construction — the filter is the belt to that braces, and trip isolation is not a
+    # place to rely on construction.
+    named = {pid for pid in named if pid is not None}
+    if not named:
+        return []
     pruned = list(
         Person.all_objects.filter(
-            trip=expense.trip, pk__in=named, status=Person.Status.DISABLED
+            trip=trip, pk__in=named, status=Person.Status.DISABLED
         ).order_by("id")
     )
     named |= {p.settled_by_id for p in pruned if p.settled_by_id is not None}
 
     revived = []
     for person in Person.all_objects.filter(
-        trip=expense.trip, pk__in=named, status=Person.Status.DISABLED
+        trip=trip, pk__in=named, status=Person.Status.DISABLED
     ).order_by("id"):
         before = serialize_snapshot(person)
         person.status = Person.Status.ACTIVE
         person.save(update_fields=["status"])
         write_audit(
-            trip=expense.trip,
+            trip=trip,
             actor=actor,
             action="enable",
             target=person,
@@ -1922,6 +2074,17 @@ def restore_settlement(*, settlement, actor, reason):
     flips ``status`` back to active and writes the accountable enable audit (non-blank reason
     required). Returns the restored settlement.
 
+    A RESTORE BRINGS BACK THE PEOPLE IT PAYS (review-3 finding 10) — the same bargain
+    ``restore_expense`` strikes, and for the same reason. ``assert_person_not_in_ledger`` counts
+    ACTIVE settlements only, so while this transfer was a tombstone either of its two payers could
+    be pruned from the roster; that narrowing is deliberate (a mistaken transfer, corrected by
+    deleting it, must not pin its people for good). Re-activating the row without re-activating the
+    names is the other half of that bargain left undone, and the damage is identical to the expense
+    case: the balances print a bare id, ``SettlementSerializer`` validates against the ACTIVE roster
+    so the transfer that would clear the debt is a 400, and no screen can name who owes what. So
+    both payers come back, each with its own ``enable`` audit row, inside THIS transaction —
+    ``_revive_pruned_persons`` is the shared rule, not a second copy of it.
+
     CONCURRENCY (WR-05, parity with ``disable_settlement``): the check-then-act guard re-reads
     the row ``all_objects.select_for_update()`` INSIDE the atomic block so two concurrent restores
     cannot both pass the guard and write a duplicate ``enable`` audit (the loser re-reads ACTIVE
@@ -1936,6 +2099,10 @@ def restore_settlement(*, settlement, actor, reason):
     before = serialize_snapshot(locked)
     locked.status = locked.Status.ACTIVE
     locked.save(update_fields=["status"])
+    # The names the revived transfer moves money between — see the docstring.
+    _revive_pruned_persons(
+        locked.trip, {locked.from_payer_id, locked.to_payer_id}, actor=actor
+    )
     after = serialize_snapshot(locked)
     write_audit(
         trip=locked.trip,
@@ -2852,8 +3019,16 @@ def _settle_booking_atomic(
     # €190 is fine on a €50-paid €240 booking and a €10 overshoot on a €230-paid one).
     remaining = remaining_minor(to_minor(booking.full_price, exponent), to_minor(new_total, exponent))
 
+    # ``recorded_by`` is the CALLER; ``payer`` is whoever they named. Keeping both is the whole of
+    # finding 8: this endpoint credits a wallet the caller chooses, so a row that recorded only the
+    # wallet said nothing at all about who put €190 there.
     Payment.objects.create(
-        expense=expense, trip=expense.trip, payer=payer, amount=amount, paid_on=paid_on
+        expense=expense,
+        trip=expense.trip,
+        payer=payer,
+        amount=amount,
+        paid_on=paid_on,
+        recorded_by=actor,
     )
     expense.total = new_total
     expense.save(update_fields=["total"])

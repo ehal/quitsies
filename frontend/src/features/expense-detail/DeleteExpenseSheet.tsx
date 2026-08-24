@@ -68,6 +68,14 @@ export function DeleteExpenseSheet({ open, expenseId, tripId, onClose, onDeleted
       if (ui.kind === "conflict") {
         // Already disabled (a re-delete) → a calm conflict banner, not a field error.
         setConflict(true);
+      // A 409 IS NEWS ABOUT THE ROW ON SCREEN. The server has just said the thing this sheet is
+      // acting on is already in the state it was asked to reach — so the copy the user is
+      // looking at is, by that very answer, out of date. Saying «повторять не нужно» and
+      // leaving the stale card underneath is the half-fix: it tells the reader the data is
+      // wrong and then keeps it on screen. Not awaited — invalidation is a cache instruction,
+      // not a step of anything; the banner renders now and the fresh card lands behind it.
+        void invalidateLedger(queryClient, tripId);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) });
         return;
       }
       if (ui.kind === "domain") {

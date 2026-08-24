@@ -18,7 +18,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { server } from "../../test/handlers";
 import * as greek from "../../test/fixtures/greek-trip";
@@ -30,7 +30,8 @@ import { ExpenseDetailPage } from "./ExpenseDetailPage";
 function renderCard(detail: typeof greek.catamaranBookingDetail) {
   server.use(http.get("*/api/expenses/:id/", () => HttpResponse.json(detail)));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+  const utils = render(
     <QueryClientProvider client={queryClient}>
       <SessionProvider>
         <MemoryRouter
@@ -52,6 +53,7 @@ function renderCard(detail: typeof greek.catamaranBookingDetail) {
       </SessionProvider>
     </QueryClientProvider>,
   );
+  return { ...utils, invalidateSpy };
 }
 
 describe("BookingPanel — «€50.00 из €240.00»", () => {
@@ -379,6 +381,54 @@ describe("CancelBookingSheet — «Отменить бронь?»", () => {
 
     await waitFor(() => expect(body).not.toBeNull());
     expect(body).toEqual({ outcome: "burned", reason: "шторм" });
+  });
+});
+
+// A 409 on this card is the server saying the booking on screen is out of date. Saying so and
+// leaving the stale booking rendered — still open, still offering the same two buttons — is the
+// half-fix these two pin: the banner AND the re-read.
+describe("BookingCard — a 409 re-reads the booking it just called stale", () => {
+  it("re-reads after «Кто-то уже внёс остаток»", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/api/expenses/:id/booking/settle/", () =>
+        HttpResponse.json({ code: "BOOKING_CLOSED", detail: "closed" }, { status: 409 }),
+      ),
+    );
+    const { invalidateSpy } = renderCard(greek.catamaranBookingDetail);
+    await user.click(await screen.findByRole("button", { name: /Внести остаток/ }));
+    await user.click(screen.getByRole("button", { name: "Внести" }));
+
+    expect(await screen.findByText(/Кто-то уже внёс остаток/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["expense", greek.TRIP_ID, greek.EXPENSE_IDS.catamaran],
+      }),
+    );
+  });
+
+  it("re-reads after «Бронь уже отменена»", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/api/expenses/:id/booking/cancel/", () =>
+        HttpResponse.json(
+          { code: "BOOKING_CLOSED", detail: "booking is already closed." },
+          { status: 409 },
+        ),
+      ),
+    );
+    const { invalidateSpy } = renderCard(greek.catamaranBookingDetail);
+    await user.click(await screen.findByRole("button", { name: "Отменить бронь" }));
+    await user.type(screen.getByLabelText("Причина отмены"), "шторм");
+    const confirms = screen.getAllByRole("button", { name: "Отменить бронь" });
+    await user.click(confirms[confirms.length - 1]);
+
+    expect(await screen.findByText("Бронь уже отменена")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["expense", greek.TRIP_ID, greek.EXPENSE_IDS.catamaran],
+      }),
+    );
   });
 });
 

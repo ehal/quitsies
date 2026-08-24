@@ -28,7 +28,7 @@ import { queryKeys } from "../../api/queryKeys";
 import type { ListItemT, PersonT } from "../../api/dto";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
-import { toUiError } from "../../lib/errors";
+import { domainMessage, toUiError } from "../../lib/errors";
 import { participantsWord } from "../../lib/plural";
 import { screenState } from "../../lib/screenState";
 import { tripHrefFor } from "../../lib/tripNav";
@@ -64,6 +64,8 @@ export const MOVE_DELAY_MS = 1_500;
 
 const ADDED_TOAST = "Добавлено";
 const NETWORK_ERROR = "Сервер не ответил. Попробуйте ещё раз.";
+/** The Russian fallback for a rejection code `DOMAIN_MESSAGES` has no line for yet. */
+const ADD_FAILED = "Не удалось добавить пункты. Попробуйте ещё раз.";
 
 export function ShoppingListPage() {
   const {
@@ -218,7 +220,12 @@ export function ShoppingListPage() {
     },
     onError: (e: unknown) => {
       const ui = toUiError(e);
-      setError(ui.kind === "domain" ? ui.detail : NETWORK_ERROR);
+      // NEVER `ui.detail`. The commonest refusal here is a RACE — one phone closes the list at the
+      // till while another is still typing lines into it — and it arrived as
+      // «this list is archived; it records what an expense contained…», the engine's English, on a
+      // screen read in a supermarket. `domainMessage` maps the CODE; the typed lines stay in the
+      // box either way. Same rule as `useTickQueue`.
+      setError(ui.kind === "domain" ? domainMessage(ui.code, ADD_FAILED) : NETWORK_ERROR);
     },
   });
 

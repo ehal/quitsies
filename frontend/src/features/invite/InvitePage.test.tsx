@@ -132,6 +132,64 @@ describe("InvitePage", () => {
 });
 
 
+describe("InvitePage — a repeat after a LOST answer", () => {
+  it("does not tell a visitor who just joined that the link is dead", async () => {
+    // The metro tap. The POST arrives, the Membership commits, the 200 never comes back. The
+    // screen shows the network banner and the guest taps «Присоединиться» again — and this time the
+    // server refuses, because `resolve_invitation` checks `accepted_at` BEFORE the already-member
+    // branch: the token really is spent, by this very person, one second ago. Answering
+    // «Ссылка больше не действует» to somebody who IS a member is the one lie this screen
+    // must never tell: they will go and ask for a new link they do not need, and nothing on this
+    // screen can tell them otherwise.
+    let attempts = 0;
+    server.use(
+      http.post("*/api/invitations/accept/", () => {
+        attempts += 1;
+        // 1st: the answer is lost. 2nd: the token is spent — by the write that DID commit.
+        return attempts === 1
+          ? HttpResponse.error()
+          : HttpResponse.json(
+              { code: "INVITATION_INVALID", detail: "This invitation link is no longer valid." },
+              { status: 400 },
+            );
+      }),
+    );
+    const user = userEvent.setup();
+    renderInvite();
+
+    await user.click(await screen.findByRole("button", { name: "Присоединиться" }));
+    expect(await screen.findByText(/Не удалось связаться с сервером/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Присоединиться" }));
+
+    // Not the dead-link verdict — the screen cannot know, and says so, with the one action that
+    // settles it.
+    expect(await screen.findByText(/возможно, вы уже присоединились/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Ссылка больше не действует/)).toBeNull();
+    expect(screen.getByRole("link", { name: /К поездкам/ })).toBeInTheDocument();
+    expect(attempts).toBe(2);
+  });
+
+  it("still calls the link dead on a FIRST attempt — nothing was lost, so nothing is ambiguous", async () => {
+    // The positive control. Without a lost answer behind it, a refused accept means exactly what
+    // it says, and softening it everywhere would make the honest state unreachable.
+    server.use(
+      http.post("*/api/invitations/accept/", () =>
+        HttpResponse.json(
+          { code: "INVITATION_INVALID", detail: "This invitation link is no longer valid." },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderInvite();
+
+    await user.click(await screen.findByRole("button", { name: "Присоединиться" }));
+
+    expect(await screen.findByText(/Ссылка больше не действует/)).toBeInTheDocument();
+  });
+});
+
 describe("InvitePage — a server failure is not a dead link", () => {
   it("offers a retry on a 5xx instead of declaring the invitation expired", async () => {
     // Telling someone their link is dead when it is not is the one error on this screen that

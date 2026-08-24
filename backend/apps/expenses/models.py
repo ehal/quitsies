@@ -135,6 +135,31 @@ class Payment(SoftDeleteModel):
     # date recorded" — the reader falls back to the expense date, which is exactly right for an
     # ordinary one-shot bill.
     paid_on = models.DateField(null=True, blank=True)
+    # WHO FILED THIS ROW — the account, not the wallet (review-3 finding 8).
+    #
+    # ``payer`` is whose money it was; this is who told the app about it, and until now the two
+    # were indistinguishable on every surface. «Внести остаток» is open to ANY member and ASKS for
+    # the payer rather than assuming the caller, so Женя can book €190 onto Толя's wallet — money
+    # Толя may never have handed over — and a ``Payment`` row carrying only ``payer`` recorded that
+    # as though Толя had entered it himself. The audit log did carry the actor all along
+    # (``_audit_booking_edit``), so nothing was ever untraceable; but the audit log has NO read
+    # endpoint, so the fact was unreachable by the six people it exists for. This column is what
+    # puts it on the card.
+    #
+    # NULLABLE, so the migration is purely additive and every payment recorded before this stays
+    # valid — an unknown author is an honest "we did not record it then", never a guess.
+    #
+    # AN EDIT RE-STAMPS IT, deliberately. ``edit_expense`` replaces the child rows wholesale, so the
+    # row that exists after an edit was asserted by the editor: the answer to «кто это записал» is
+    # the last person who stood behind it. The earlier authors are not lost — every edit's audit
+    # entry carries the previous ``_children`` snapshot, actor and reason.
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="payments_recorded",
+        null=True,
+        blank=True,
+    )
     # Carry trip_id so the trip-scoped queryset / IsTripMember work uniformly across children.
     trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="payments")
 
@@ -505,6 +530,11 @@ class Booking(models.Model):
         related_name="deposits_held",
     )
     deposit_returned_at = models.DateTimeField(null=True, blank=True)
+    #: WHO said so. «Вернули» is one tap, open to every member, and it settles the single largest
+    #: money fact of the trip that nobody watched happen — the €200 is not in the ledger, so no
+    #: balance moves and no arithmetic can contradict a wrong claim. The claimant was recorded here
+    #: from day one and reached no screen at all (review-3 finding 16); ``_serialize_booking`` now
+    #: publishes it as ``deposit.returned_by``, so the card can name whoever pressed it.
     deposit_returned_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,

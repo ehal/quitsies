@@ -77,6 +77,7 @@
 //      so it holds the whole bill by derivation — but the property is the same one, and the
 //      hydrated half of it survives too: recorded payer amounts are FROZEN, never recomputed.
 
+import { isValidMoney } from "./addExpenseSchema";
 import { formatAutoTitle, mealForTime, nextOrdinal, parseLocalDay } from "./autoTitle";
 import type { Meal } from "./autoTitle";
 import {
@@ -640,7 +641,23 @@ export function commitTotalEdit(state: ExpenseFormState): ExpenseFormState {
   // bounds like any other total (headroom 0 zeroes every claim) and says so in the report. The old
   // `totalMinor <= 0` guard could not tell the two apart and let a comped bill POST an alcohol line
   // the engine rejects with ALCOHOL_EXCEEDS_TOTAL.
-  if (state.total.trim() === "") return state;
+  //
+  // AND A TOTAL NOBODY CAN READ IS NEITHER. `toMinorUnits` is deliberately forgiving — it answers 0
+  // for anything it cannot parse, so a half-typed row never reads NaN — and this seam used to take
+  // that 0 as a €0.00 BILL. The field is a plain text input (the OS decimal keypad is a hint, not a
+  // filter), so the everyday way in is a PASTE: «€186.40» out of a notes app, or «186.40 EUR» off a
+  // card statement. Both read 0, both reconciled, and the reconcilers zeroed the €54.00 alcohol and
+  // every «отдельное блюдо» against a bill of nothing — two sections BELOW the field the
+  // person was looking at, so the loss was invisible until they scrolled back.
+  //
+  // The parser stays as it is (it is shared with the payer rows, where 0-for-unreadable is the
+  // right answer mid-typing); what changes is that the COMMIT asks whether the string is an amount
+  // at all before deciding anything on its behalf. `isValidMoney` is the same predicate the submit
+  // guards use, so the two can never disagree about what counts as a bill: what it refuses is
+  // refused at submit too, with a Russian message on the amount card — loud, and with every number
+  // still on screen. «30,00» and « 30.00 » are amounts and still bound normally; «186.»,
+  // «€186.40» and «-5.00» are not, and now cost nothing.
+  if (!isValidMoney(state.total, state.minorUnits)) return state;
   const totalMinor = totalMinorOf(state);
 
   const alcoholBefore = alcoholMinorOf(state);
@@ -961,6 +978,13 @@ export function expenseFormReducer(
       // «Сумма ограничена остатком чека» — bounded by what the dishes have not already claimed.
       // Only a value that had to be CLAMPED is rewritten; anything legal keeps the user's own text,
       // so typing «5» on the way to «54.00» is never rewritten to «5.00» under their finger.
+      //
+      // A TOTAL NOBODY CAN READ IS NOT A CEILING OF ZERO — the same rule `commitTotalEdit` states at
+      // length. A pasted «€186.40» parses to 0, and a headroom of 0 rewrote this field to «0.00»
+      // while it was being typed. Until the total is an amount there is no bound to apply.
+      if (!isValidMoney(state.total, state.minorUnits)) {
+        return { ...state, alcoholTotal: action.amount };
+      }
       const totalMinor = totalMinorOf(state);
       const raw = toMinorUnits(action.amount, state.minorUnits);
       const clamped = clampAlcoholInputMinor(
@@ -1033,7 +1057,16 @@ export function expenseFormReducer(
 
     case "setPersonalItemAmount": {
       // «Блюда + алкоголь ≤ суммы чека» — one dish is bounded by what alcohol and the OTHER dishes
-      // have not claimed. Same rewrite-only-if-clamped rule as the alcohol field.
+      // have not claimed. Same rewrite-only-if-clamped rule as the alcohol field — and the same
+      // exemption while the total is not yet an amount (see `setAlcoholTotal`).
+      if (!isValidMoney(state.total, state.minorUnits)) {
+        return {
+          ...state,
+          personalItems: state.personalItems.map((i) =>
+            i.id === action.id ? { ...i, amount: action.amount } : i,
+          ),
+        };
+      }
       const totalMinor = totalMinorOf(state);
       const others = sumDishesMinor(
         state.personalItems.filter((i) => i.id !== action.id).map((i) => i.amount),

@@ -178,11 +178,19 @@ export function ExpenseDetailPage() {
     // silently re-enabling the button — the page comment promised "a 409 → a calm conflict".
     onError: (e) => {
       const ui = toUiError(e);
-      setToast(
-        ui.kind === "conflict"
-          ? "Расход уже активен — восстанавливать не нужно."
-          : "Не удалось восстановить расход. Попробуйте ещё раз.",
-      );
+      if (ui.kind === "conflict") {
+        // NOT_DISABLED — somebody else restored it, or an earlier attempt of ours committed and
+        // lost its answer. Either way THIS PAGE is the stale copy: it is still rendering the
+        // struck-through head and offering «Восстановить» for a row that is already active. So
+        // the same views the success path invalidates are invalidated here, and `selfDeleted` —
+        // the local override that keeps the deleted reading up after our own delete — is dropped.
+        setSelfDeleted(false);
+        void invalidateLedger(queryClient, tripId);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) });
+        setToast("Расход уже активен — восстанавливать не нужно.");
+        return;
+      }
+      setToast("Не удалось восстановить расход. Попробуйте ещё раз.");
     },
   });
 
@@ -205,11 +213,17 @@ export function ExpenseDetailPage() {
     },
     onError: (e) => {
       const ui = toUiError(e);
-      setToast(
-        ui.kind === "conflict"
-          ? "Залог уже отмечен возвращённым."
-          : "Не удалось отметить залог. Попробуйте ещё раз.",
-      );
+      if (ui.kind === "conflict") {
+        // DEPOSIT_ALREADY_RETURNED. The stamp exists — that is what the 409 means — so the panel
+        // still drawing «не делится · вернут при выезде» next to a live «Вернули» button is
+        // out of date. The same two keys the success path names, for the same reason it names
+        // exactly those two: returning a deposit is a FACT, not a money movement.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) });
+        setToast("Залог уже отмечен возвращённым.");
+        return;
+      }
+      setToast("Не удалось отметить залог. Попробуйте ещё раз.");
     },
   });
 

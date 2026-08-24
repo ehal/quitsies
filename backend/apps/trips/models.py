@@ -63,7 +63,18 @@ class Membership(models.Model):
         related_name="memberships",
     )
     trip = models.ForeignKey(Trip, on_delete=models.PROTECT, related_name="memberships")
-    role = models.CharField(max_length=16, default="member")
+
+    # THE ROLE IS NOW READ, NOT ONLY WRITTEN. ``create_trip`` stamps OWNER on the creator and
+    # ``accept_invitation`` stamps MEMBER on everyone who joins by link; for two milestones those
+    # were the only two lines in the backend that mentioned the word, so the access policy was
+    # modelled and never executed and any member could disable the whole trip. The enforcement
+    # lives in ``apps.common.permissions.is_trip_owner`` / ``assert_trip_owner``; the constants are
+    # here so the two strings have one home. No ``choices=`` on purpose — it would produce a
+    # behaviourless AlterField migration for a value the service layer already constrains.
+    ROLE_OWNER = "owner"
+    ROLE_MEMBER = "member"
+
+    role = models.CharField(max_length=16, default=ROLE_MEMBER)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

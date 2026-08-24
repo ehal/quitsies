@@ -291,6 +291,10 @@ function DetachReceiptSheet({
         // ALREADY_DISABLED — a re-detach (two devices, or a lost 204). The photo is off the bill
         // either way, so this is news, not a failure.
         setConflict(true);
+        // And the bill this panel sits on still carries the receipt, which the 409 has just said
+        // is no longer true — so it is re-read. No money moved, so nothing in `invalidateLedger`
+        // can have changed; the detail is the one stale view. Not awaited (a cache instruction).
+        void queryClient.invalidateQueries({ queryKey: queryKeys.expense(tripId, expenseId) });
         return;
       }
       if (ui.kind === "domain") {

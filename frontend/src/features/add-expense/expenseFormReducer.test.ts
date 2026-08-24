@@ -838,6 +838,28 @@ describe("the component clamps at the point of entry", () => {
     expect(clamped.personalItems[0].amount).toBe("132.40"); // 186.40 − 54.00
   });
 
+  it("bounds NOTHING while the total is unreadable — a ceiling nobody can read is not €0.00", () => {
+    // The other half of the paste. «€186.40» in the amount field reads 0 through the parser, and a
+    // ceiling of 0 rewrote every component to «0.00» — here UNDER THE FINGER, as the alcohol is
+    // typed. The bill has no known ceiling until the total is an amount, so nothing is clamped
+    // against it; the server still enforces the bound, and submit refuses the total itself.
+    const pasted = run(
+      food(),
+      { type: "setTotal", total: "€186.40" },
+      { type: "setAlcohol", on: true },
+      { type: "setAlcoholTotal", amount: "54.00" },
+    );
+    expect(pasted.alcoholTotal).toBe("54.00");
+
+    const withRow = run(pasted, { type: "toggleAte", memberId: 16 }, { type: "addPersonalItem" });
+    const withDish = expenseFormReducer(withRow, {
+      type: "setPersonalItemAmount",
+      id: withRow.personalItems[0].id,
+      amount: "24.40",
+    });
+    expect(withDish.personalItems[0].amount).toBe("24.40");
+  });
+
   it("reports 0 alcohol in «Подробно» mode, where price × litres is not the client's to compute", () => {
     const s = run(
       food(),
@@ -1094,6 +1116,35 @@ describe("retyping the total does not destroy money already entered", () => {
     const s = expenseFormReducer(filledIn(), { type: "setTotal", total: "200.00" });
     expect(expenseFormReducer(s, { type: "commitTotal" })).toBe(s);
     expect(moneyFields(s)).toEqual(["200.00", "54.00", "24.40", "86.40"]);
+  });
+
+  // A PASTE IS NOT A ZERO. `toMinorUnits` answers 0 for anything it cannot read, and the commit
+  // used to take that 0 as a decision: «€186.40» pasted from a notes app read as a €0.00 bill and
+  // the reconcilers zeroed the alcohol and every dish against it. The person was looking at the
+  // AMOUNT field, so nothing they could see had changed — the loss was two sections below.
+  const UNREADABLE_TOTALS = ["€186.40", "186.40 EUR", "186.40€", "186,40 €", "186.", "abc"] as const;
+
+  it("commits nothing on a total it cannot READ — a paste is an edit in flight, not a €0.00 bill", () => {
+    for (const pasted of UNREADABLE_TOTALS) {
+      const s = expenseFormReducer(filledIn(), { type: "setTotal", total: pasted });
+      // By reference: an unreadable total is exactly as much of a decision as a blank field.
+      expect(expenseFormReducer(s, { type: "commitTotal" })).toBe(s);
+      expect(moneyFields(s)).toEqual([pasted, "54.00", "24.40", "86.40"]);
+      // …and the same through the function the submit path calls directly.
+      expect(commitTotalEdit(s)).toBe(s);
+      // Nothing is reported either — there is nothing to report.
+      expect(s.adjustments.source).toBeNull();
+    }
+  });
+
+  it("still bounds a READABLE total pasted with spaces or a comma — tolerance is not a bypass", () => {
+    // «30,00» and « 30.00 » are amounts the parser understands, so the bound applies as always.
+    for (const pasted of ["30,00", " 30.00 "]) {
+      const s = expenseFormReducer(filledIn(), { type: "setTotal", total: pasted });
+      const committed = expenseFormReducer(s, { type: "commitTotal" });
+      expect(committed.alcoholTotal).toBe("5.60");
+      expect(committed.adjustments.source).toBe("total");
+    }
   });
 
   it("commits nothing while the field is EMPTY — an empty bill is one being retyped, not €0.00", () => {

@@ -84,8 +84,16 @@ export function maxTotalOf(rows: TotalRow[]): string {
  * `grand_total` — the SPA does not add the category rows up to find it (that is exactly the client
  * money math the field was added to prevent).
  *
- * Returns null when there is no usable denominator, so the caller drops the clause rather than
- * printing «0% трат» or «NaN%» over a real amount.
+ * Returns null when there is nothing TRUE to say — so the caller drops the clause rather than
+ * printing «0% трат» or «NaN%» over a real amount. That is three cases, not one:
+ *   - no usable denominator (missing / non-numeric / non-positive `grand_total`);
+ *   - a non-positive row (a €0.00 comped category says nothing about proportion);
+ *   - a row so small next to the trip that the WHOLE-NUMBER percent rounds to 0. This last one
+ *     used to slip through and print «0% трат» directly under a real «€0.10» — two numbers on
+ *     one line contradicting each other, which is exactly what this contract forbids. A clause
+ *     that cannot round to a true whole percent is a clause with nothing to say; it is dropped,
+ *     never rounded UP to a «1%» the row has not earned (that would be an invented figure, and
+ *     inventing figures is the one thing this file must not do).
  */
 export function sharePercent(total: string, grandTotal: string | undefined): number | null {
   if (!grandTotal) return null;
@@ -96,5 +104,7 @@ export function sharePercent(total: string, grandTotal: string | undefined): num
   if (!Number.isFinite(value) || value <= 0) return null;
 
   const pct = Math.round((value / whole) * 100);
+  // A positive row that rounds to 0% — say nothing rather than contradict the amount above it.
+  if (pct <= 0) return null;
   return pct > 100 ? 100 : pct;
 }

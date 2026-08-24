@@ -53,6 +53,19 @@ CATEGORY_LAST_ACTIVE = "CATEGORY_LAST_ACTIVE"
 #: of the trip. Mapped to HTTP 400. Twin of ``expenses.services.PERSON_IN_LEDGER``.
 PAYER_IN_LEDGER = "PAYER_IN_LEDGER"
 
+#: a restore was asked for on a row that is not disabled. THE SAME STABLE STRING
+#: ``apps.expenses.services`` uses for the expense/settlement restores — the code is the wire
+#: contract three surfaces read, and a client must not have to learn a second spelling of "there
+#: was nothing to undo". It is re-declared rather than imported because ``apps.trips`` must not
+#: import ``apps.expenses`` at module scope (the dependency runs the other way). Mapped to HTTP 409
+#: by the view, like its twins.
+NOT_DISABLED = "NOT_DISABLED"
+
+#: The audit reason recorded when a participant's account link is released. Like
+#: ``"participant self-claimed"`` on the way in, the service supplies it: the user asked to undo a
+#: mis-tap, and a free-text prompt on that would collect empty strings.
+PERSON_RELEASED_REASON = "participant link released"
+
 #: Sentinel for "this optional argument was not supplied". Needed wherever ``None`` is itself a
 #: meaningful value — ``Person.settled_by=None`` means "settles for themselves", so a plain
 #: ``None`` default would make every rename silently detach the person from their payer.
@@ -115,7 +128,7 @@ def create_trip(*, name, created_by, currency="EUR"):
     Membership (the trip-scoped access through-model). Returns the Trip.
     """
     trip = Trip.objects.create(name=name, currency=currency, created_by=created_by)
-    Membership.objects.create(user=created_by, trip=trip, role="owner")
+    Membership.objects.create(user=created_by, trip=trip, role=Membership.ROLE_OWNER)
     return trip
 
 
@@ -259,7 +272,7 @@ def accept_invitation(*, raw_token, user):
             "You are already a member of this trip.",
         )
 
-    Membership.objects.create(user=user, trip=trip, role="member")
+    Membership.objects.create(user=user, trip=trip, role=Membership.ROLE_MEMBER)
 
     person = invitation.person
     if person is not None and person.user_id is None and person.status == Person.Status.ACTIVE:
@@ -332,6 +345,43 @@ def claim_person(*, person, user):
         )
 
     return _link_person_to_user(person=person, user=user, reason="participant self-claimed")
+
+
+@transaction.atomic
+def unclaim_person(*, person, actor):
+    """Release ``person``'s account link — the undo ``claim_person`` never had.
+
+    Claiming was first-come and FOREVER: ``Person.user`` was set by ``claim_person`` or by
+    accepting an invite, and no route anywhere cleared it again. Tap the wrong face on the roster
+    and that participant is yours for the rest of the trip — and since a claimed participant is
+    also a participant somebody may already have recorded a bill against, they cannot be removed
+    either. A mis-tap was unfixable by any means the API offered.
+
+    Idempotent by design, mirroring ``claim_person``'s own no-op on the way in: releasing an
+    already-free participant changes nothing and writes NOTHING — an audit row recording no change
+    is noise in the one log that has to stay readable.
+
+    WHO may do it is the VIEW's decision, not this function's (the holder, or the trip owner —
+    see ``PersonViewSet.unclaim``), the same division ``claim_person`` keeps: the service owns the
+    invariants, the view owns the authorization. What the service does own is that the release is
+    an audited ``edit`` carrying the acting user, so «кто снял Женю с себя» is answerable — the
+    mirror of the ``edit`` row the claim itself writes.
+    """
+    if person.user_id is None:
+        return person
+    before = serialize_snapshot(person)
+    person.user = None
+    person.save(update_fields=["user"])
+    write_audit(
+        trip=person.trip,
+        actor=actor,
+        action="edit",
+        target=person,
+        before=before,
+        after=serialize_snapshot(person),
+        reason=PERSON_RELEASED_REASON,
+    )
+    return person
 
 
 # --------------------------------------------------------------------------- #
@@ -589,6 +639,56 @@ def update_person(*, person, actor, display_name=None, settled_by=_UNSET):
         reason="participant updated",
     )
     return person
+
+
+@transaction.atomic
+def restore_trip(*, trip, actor, reason):
+    """Re-enable a disabled trip + write an ``action="enable"`` audit. The way back that did not
+    exist.
+
+    A trip's DELETE has always been the audited soft-delete, so nothing was ever destroyed — but
+    with no restore route the tombstone was unreachable: the trip left every member's list, its
+    ``/balances/`` answered 404, and the expenses and settlements went on existing as live rows
+    hanging off a row nobody could see. One request, permanent, for six people at once. That is the
+    "irreversible loss" the project's own delete rule exists to forbid, so the inverse operation is
+    part of the rule rather than a nicety.
+
+    Guarded no-op on a trip that is not disabled (``NOT_DISABLED`` -> 409 at the view), and
+    concurrency-safe the way ``restore_expense`` is: the row is re-read ``all_objects.
+    select_for_update()`` INSIDE the atomic block, so two concurrent restores cannot both pass the
+    status check and write a duplicate ``enable`` row (a no-op on sqlite-fast, real on the Postgres
+    the deploy runs). The re-read uses ``all_objects`` because a disabled row is invisible to the
+    default manager; membership + ownership were already enforced by the view.
+
+    ``reason`` is required and non-blank — ``write_audit`` refuses an accountable ``enable``
+    without one, and because that check runs INSIDE this transaction the status flip rolls back
+    with it. Restoring a trip is exactly as accountable as removing it.
+
+    THE CHILDREN ARE DELIBERATELY UNTOUCHED. Disabling a Trip never cascaded to its persons,
+    categories, expenses or settlements — they stay ACTIVE rows pointing at a disabled parent —
+    so bringing the parent back restores precisely the state that was left, with no revival pass
+    of the kind ``restore_expense`` needs (that one has to undo a prune the roster guard permits;
+    nothing here was ever pruned).
+    """
+    locked = Trip.all_objects.select_for_update().get(pk=trip.pk)
+    if locked.status != locked.Status.DISABLED:
+        raise DomainValidationError(
+            NOT_DISABLED,
+            "only a disabled trip can be restored.",
+        )
+    before = serialize_snapshot(locked)
+    locked.status = locked.Status.ACTIVE
+    locked.save(update_fields=["status"])
+    write_audit(
+        trip=locked,
+        actor=actor,
+        action="enable",
+        target=locked,
+        before=before,
+        after=serialize_snapshot(locked),
+        reason=reason,
+    )
+    return locked
 
 
 @transaction.atomic

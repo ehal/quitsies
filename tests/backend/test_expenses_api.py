@@ -966,10 +966,18 @@ def test_create_without_personal_items_is_unchanged(authenticated_client, user):
     #   * "booking"  (Ф6) — the prepayment overlay, ``None`` for an ordinary bill.
     # Both are additive and both are ALWAYS present, so a client that ignores them is unaffected —
     # which is exactly the claim this test makes, now over five names instead of three.
+    #
+    # WIDENED AGAIN at review-3: "receipts" — every ACTIVE receipt, newest first. RCPT-01 is 0..N
+    # by design (a multi-page bill), and publishing only ``receipt`` hid the rest: a retried upload
+    # left a receipt no surface mentioned, and detaching the visible one put the twin on the card
+    # instead of clearing it. ``receipt`` is now the HEAD of that list and is otherwise unchanged,
+    # so the additive claim this test makes still holds.
     assert set(data) == {
         "expense", "breakdown", "participations", "payments", "alcohol_lines",
-        "receipt", "balances", "personal_items", "shopping", "booking",
+        "receipt", "receipts", "balances", "personal_items", "shopping", "booking",
     }
+    # Nothing attached yet -> the list is empty and the head is None, and they agree.
+    assert data["receipts"] == [] and data["receipt"] is None
     # ... and they really are the null-shaped ones on a plain hand-entered bill.
     assert data["shopping"] is None
     assert data["booking"] is None

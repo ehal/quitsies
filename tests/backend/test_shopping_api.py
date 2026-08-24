@@ -11,6 +11,7 @@ not be gated behind ``@pytest.mark.postgres`` (CLAUDE.md).
 from datetime import timedelta
 
 import pytest
+from apps.audit.models import AuditLogEntry
 from apps.shopping.models import ListItem, ListPresence, ShoppingList
 from apps.shopping.services import PRESENCE_WINDOW, add_items, create_list, set_item_checked
 from apps.trips.models import Membership, Person
@@ -473,3 +474,85 @@ def test_any_member_can_add_and_tick_not_just_the_owner(api_client, user):
         ).status_code
         == 200
     )
+
+
+# --------------------------------------------------------------------------- #
+# Editing somebody else's row (round-3 finding 9).
+# --------------------------------------------------------------------------- #
+def test_editing_a_row_leaves_an_audit_trail(api_client, user):
+    """A rewritten row is an accountable change, and Ф5's audit narrowing never covered it.
+
+    Ticking a box is deliberately not audited (a six-person trip taps hundreds of them a week and
+    the row itself records who ticked). REWRITING the text is a different act: «Вино · 3 бут»
+    becomes «Вода · 1 бут» and nothing anywhere says it ever said the first thing.
+    """
+    trip = _trip_for(user)
+    tolya_user = UserFactory()
+    Membership.objects.create(user=tolya_user, trip=trip)
+    Person.objects.create(trip=trip, display_name="Толя", user=tolya_user)
+    zhenya = Person.objects.create(trip=trip, display_name="Женя", user=user)
+
+    shopping_list = _list(trip, tolya_user)
+    (item,) = add_items(
+        shopping_list=shopping_list,
+        actor=tolya_user,
+        items=[{"title": "Вино", "qty_text": "3 бут", "is_alcohol": True}],
+    )
+
+    api_client.force_authenticate(user=user)
+    resp = api_client.patch(
+        f"/api/shopping/items/{item.id}/",
+        {"title": "Вода", "qty_text": "1 бут", "is_alcohol": False},
+        format="json",
+    )
+    assert resp.status_code == 200
+
+    entry = AuditLogEntry.objects.get(target_type="shopping.listitem", target_id=item.pk)
+    assert entry.action == "edit"
+    assert entry.actor_id == user.id
+    assert entry.reason.strip()
+    assert entry.before["title"] == "Вино"
+    assert entry.before["qty_text"] == "3 бут"
+    assert entry.after["title"] == "Вода"
+    assert entry.after["qty_text"] == "1 бут"
+    # The row is now Женя's line, and it must not go on wearing Толя's face.
+    assert resp.json()["added_by_person"] == zhenya.id
+
+
+def test_a_no_op_edit_writes_nothing_and_moves_no_face(api_client, user):
+    """The log stays readable: a PATCH that changes nothing is not a change."""
+    trip = _trip_for(user)
+    tolya_user = UserFactory()
+    Membership.objects.create(user=tolya_user, trip=trip)
+    tolya = Person.objects.create(trip=trip, display_name="Толя", user=tolya_user)
+    Person.objects.create(trip=trip, display_name="Женя", user=user)
+
+    (item,) = add_items(
+        shopping_list=_list(trip, tolya_user),
+        actor=tolya_user,
+        items=[{"title": "Вино", "qty_text": "3 бут", "is_alcohol": True}],
+    )
+
+    api_client.force_authenticate(user=user)
+    resp = api_client.patch(
+        f"/api/shopping/items/{item.id}/", {"title": "Вино"}, format="json"
+    )
+    assert resp.status_code == 200
+    assert resp.json()["added_by_person"] == tolya.id
+    assert not AuditLogEntry.objects.filter(target_type="shopping.listitem").exists()
+
+
+def test_ticking_a_box_is_still_not_audited(api_client, user):
+    """The narrowing that Ф5 chose on purpose survives the fix — only CONTENT edits are audited."""
+    trip = _trip_for(user)
+    Person.objects.create(trip=trip, display_name="Женя", user=user)
+    (item,) = _rows(_list(trip, user), user, "Хлеб")
+
+    api_client.force_authenticate(user=user)
+    assert (
+        api_client.patch(
+            f"/api/shopping/items/{item.id}/", {"is_checked": True}, format="json"
+        ).status_code
+        == 200
+    )
+    assert not AuditLogEntry.objects.filter(target_type="shopping.listitem").exists()

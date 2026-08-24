@@ -1197,6 +1197,23 @@ class ExpenseParticipationSerializer(serializers.Serializer):
     drank = serializers.BooleanField()
 
 
+class ActorRefSerializer(serializers.Serializer):
+    """WHO did a thing: the account id, plus the best name the trip can put to it.
+
+    The ledger's actors are ``User`` accounts; everything a card renders is named after a
+    ``Person``. Those are not the same set (a member may hold a login and no roster row, and a
+    managed person has no login at all), so an actor travels as both: ``user``, always true, and
+    ``name``, which is the roster's ``display_name`` when the account is on the roster, the
+    account's own otherwise, and ``null`` when neither exists. NEVER the e-mail address — that is
+    not exposed to other members anywhere in this API. KEEP IN STEP WITH ``services._actor_ref``.
+    """
+
+    user = serializers.IntegerField()
+    name = serializers.CharField(
+        allow_null=True, help_text="Roster name, else the account's own, else null."
+    )
+
+
 class ExpensePaymentSerializer(serializers.Serializer):
     """One stored payment row: who handed money over, how much, and (bookings) on what day."""
 
@@ -1204,6 +1221,12 @@ class ExpensePaymentSerializer(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=12, decimal_places=2)
     paid_on = serializers.DateField(
         allow_null=True, help_text="Null on an ordinary bill — the expense's own date answers it."
+    )
+    # ``payer`` is the WALLET; this is the ACCOUNT that filed the row, and they genuinely differ —
+    # «Внести остаток» is open to any member and asks who to credit. Null for a payment recorded
+    # before the column existed (review-3 finding 8).
+    recorded_by = ActorRefSerializer(
+        allow_null=True, help_text="Who entered this row; null if it predates the field."
     )
 
 
@@ -1230,6 +1253,12 @@ class _BookingDepositSerializer(serializers.Serializer):
     holder = serializers.IntegerField(allow_null=True)
     returned_at = serializers.DateTimeField(
         allow_null=True, help_text="Null while the deposit is still out."
+    )
+    # WHO claimed it back (review-3 finding 16). Any member can assert a returned deposit in one
+    # tap, and it is the one money fact nobody watched happen, so the claim carries a name. Null
+    # while the deposit is still out — and for a return recorded before this field existed.
+    returned_by = ActorRefSerializer(
+        allow_null=True, help_text="Who marked it returned; null while it is still out."
     )
 
 
@@ -1319,7 +1348,7 @@ class TripBalancesSerializer(serializers.Serializer):
 class ExpenseDetailSerializer(serializers.Serializer):
     """The composite answer of ``create`` / ``retrieve`` / ``update`` and of every booking action.
 
-    Ten top-level keys, built by ``services.serialize_expense_result``. The three the document
+    Eleven top-level keys, built by ``services.serialize_expense_result``. The three the document
     used to omit entirely are the reason the endpoint exists: ``breakdown`` (who owes what for
     THIS bill), ``balances`` (who owes whom across the trip) and the echoed input rows.
     """
@@ -1330,6 +1359,10 @@ class ExpenseDetailSerializer(serializers.Serializer):
     payments = ExpensePaymentSerializer(many=True)
     alcohol_lines = ExpenseAlcoholLineSerializer(many=True)
     personal_items = ExpensePersonalItemSerializer(many=True)
+    # EVERY active receipt, newest first — RCPT-01 is 0..N (a multi-page bill), and publishing one
+    # of them hid the rest (review-3 findings 17/25). ``receipt`` is the HEAD of this list, kept
+    # because every existing client parses it.
+    receipts = ReceiptReadSerializer(many=True)
     receipt = ReceiptReadSerializer(allow_null=True)
     booking = BookingDetailSerializer(allow_null=True)
     shopping = ExpenseShoppingCompositionSerializer(allow_null=True)

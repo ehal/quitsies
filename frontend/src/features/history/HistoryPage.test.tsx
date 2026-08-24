@@ -465,6 +465,60 @@ describe("HistoryPage — a failed settlements request is not silent", () => {
   });
 });
 
+describe("HistoryPage — a failed categories request is not silent either", () => {
+  it("says the names are missing instead of leaving «#3» on every row forever", async () => {
+    // A history row carries only the category ID; the names come from a THIRD request. When it
+    // fails, `categoryResolver` falls back to «#id» — a fine placeholder for one unknown id inside
+    // a list that otherwise has names, and a disguise for a failure when it is EVERY row. Nothing
+    // on the page said the request had failed, nothing retried it (the page is not remounted by
+    // navigating back to it — the cache is), so the feed simply read as a ledger of «#1»/«#3».
+    // The settlements feed on this same screen has said this out loud since Ф0; the категории had
+    // not.
+    server.use(http.get("*/api/categories/", () => new HttpResponse(null, { status: 500 })));
+    renderHistory();
+
+    expect(await screen.findByText("Категории не загрузились")).toBeInTheDocument();
+    // The rows that DID load are still worth reading — this is a warning, not a full-page error.
+    await waitFor(() =>
+      expect(screen.getAllByText(/Ужин в таверне/).length).toBeGreaterThan(0),
+    );
+  });
+
+  it("re-requests the categories when «Повторить» is pressed, and the names come back", async () => {
+    let calls = 0;
+    server.use(
+      http.get("*/api/categories/", () => {
+        calls += 1;
+        return calls === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json(greek.categories);
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderHistory();
+
+    const alert = await screen.findByText("Категории не загрузились");
+    const banner = alert.closest(".banner") as HTMLElement;
+    expect(banner).toBeTruthy();
+    await user.click(within(banner).getByRole("button", { name: "Повторить" }));
+
+    // A real refetch: the banner clears and the names replace the «#id» placeholders.
+    await waitFor(() =>
+      expect(screen.queryByText("Категории не загрузились")).not.toBeInTheDocument(),
+    );
+    expect(calls).toBeGreaterThanOrEqual(2);
+  });
+
+  it("stays quiet when the categories arrive — no alarm over an intact screen", async () => {
+    renderHistory();
+    await waitFor(() =>
+      expect(screen.getAllByText(/Ужин в таверне/).length).toBeGreaterThan(0),
+    );
+    expect(screen.queryByText("Категории не загрузились")).not.toBeInTheDocument();
+  });
+});
+
 // --------------------------------------------------------------------------- //
 // Ф0 fix 1 — a failed history load is a STATE, never an empty page             //
 // --------------------------------------------------------------------------- //

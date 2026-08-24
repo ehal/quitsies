@@ -352,6 +352,63 @@ describe("ReportsPage — a wallet the roster no longer has", () => {
   });
 });
 
+describe("ReportsPage — a wallet the ledger has not touched yet", () => {
+  // Both server lists are keyed by the wallets the ACTIVE ledger moved money on, so a payer node
+  // who has not been in a single bill is in NEITHER — the row exists only because the row set is
+  // the union with today's nodes. Its «доля группы» already read €0.00; its «Итог» read «—», the
+  // same glyph the screen uses when the balances request FAILED. Two different facts, one mark:
+  // «мы не знаем» over a wallet whose answer is known and is zero.
+  function serveUntouchedWallet() {
+    server.use(
+      http.get("*/api/trips/:id/reports/", () =>
+        HttpResponse.json({
+          ...greek.reports,
+          by_payer: greek.reports.by_payer.filter((r) => r.payer !== greek.PERSON_IDS.zhenya),
+        }),
+      ),
+      http.get("*/api/trips/:id/balances/", () =>
+        HttpResponse.json({
+          per_payer: greek.balances.per_payer.filter(
+            (r) => r.payer !== greek.PERSON_IDS.zhenya,
+          ),
+          edges: [],
+        }),
+      ),
+    );
+  }
+
+  it("reads its Итог as a zero, not as a «—»", async () => {
+    serveUntouchedWallet();
+    const { container } = renderReports("ppl");
+    await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
+
+    const row = rowNamed(container, "ppl", "Женя и Галя");
+    const pill = row.querySelector(".status") as HTMLElement;
+    expect(pill).toBeTruthy();
+    expect(pill.className).toContain("settled");
+    expect((pill.querySelector(".money") as HTMLElement).textContent).toContain("0");
+    expect(row.textContent).not.toContain("—");
+    // …and no alarm is raised: nothing failed, the wallet is simply square.
+    expect(screen.queryByText("Итог не загрузился")).not.toBeInTheDocument();
+  });
+
+  it("keeps «—» for the case it was invented for: the Итог did not load at all", async () => {
+    // The distinction is the whole point. A wallet at zero and a column that never arrived must
+    // not look the same, in EITHER direction — so a failed balances request must never be
+    // reported as «все в расчёте».
+    server.use(
+      http.get("*/api/trips/:id/balances/", () => new HttpResponse(null, { status: 500 })),
+    );
+    const { container } = renderReports("ppl");
+    await waitFor(() => expect(container.querySelector('[data-panel="ppl"]')).toBeTruthy());
+
+    const row = rowNamed(container, "ppl", "Женя и Галя");
+    expect(row.textContent).toContain("—");
+    expect(row.querySelector(".status")).toBeNull();
+    expect(await screen.findByText("Итог не загрузился")).toBeInTheDocument();
+  });
+});
+
 // --------------------------------------------------------------------------- //
 // URL-driven tabs + lifecycle                                                  //
 // --------------------------------------------------------------------------- //
