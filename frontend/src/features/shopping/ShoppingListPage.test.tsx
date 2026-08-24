@@ -1007,3 +1007,55 @@ describe("ShoppingListPage — an archived list whose expense was deleted", () =
     expect(screen.queryByRole("button", { name: /Открыть/ })).toBeNull();
   });
 });
+
+// --------------------------------------------------------------------------- //
+// Who added it vs who rewrote it — two faces, never one replacing the other.
+// --------------------------------------------------------------------------- //
+describe("a rewritten row keeps its first author and names the editor", () => {
+  /** Serve the supermarket list with one row rewritten by somebody. */
+  function rewrittenBy(editor: number | null) {
+    server.use(
+      http.get("*/api/shopping/lists/:id/", () =>
+        HttpResponse.json({
+          ...greek.supermarketDetail,
+          items: greek.supermarketItems.map((row) =>
+            row.id === 7001 ? { ...row, edited_by_person: editor } : row,
+          ),
+        }),
+      ),
+    );
+  }
+
+  it("draws BOTH faces: «добавил Юля» stays, «поправил Толя» is added beside it", async () => {
+    // The rule this screen inherits from the money surface: the first author of a record stays
+    // visible forever and the editor is a SECOND fact. The row used to be re-signed by whoever
+    // touched it last, so Юля — who really did put «Оливки» on the list — vanished from it.
+    rewrittenBy(greek.PERSON_IDS.tolya);
+    renderList();
+
+    const row = await screen.findByRole("checkbox", { name: /Оливки/ });
+    expect(within(row).getByLabelText("добавил Юля")).toBeInTheDocument();
+    expect(within(row).getByLabelText("поправил Толя")).toBeInTheDocument();
+  });
+
+  it("draws one face when nobody has rewritten it", async () => {
+    rewrittenBy(null);
+    renderList();
+
+    const row = await screen.findByRole("checkbox", { name: /Оливки/ });
+    expect(within(row).getByLabelText("добавил Юля")).toBeInTheDocument();
+    expect(within(row).queryByLabelText(/^поправил/)).toBeNull();
+  });
+
+  it("does not repeat the author's own face when the author edits their own row", async () => {
+    // The server records the rewrite either way — it is true, and the audit row behind it names
+    // the actor. But «поправил Юля» under «добавил Юля» answers a question nobody asked, and the
+    // row has three avatar slots at most before the tick is pushed out.
+    rewrittenBy(greek.PERSON_IDS.yulya);
+    renderList();
+
+    const row = await screen.findByRole("checkbox", { name: /Оливки/ });
+    expect(within(row).getByLabelText("добавил Юля")).toBeInTheDocument();
+    expect(within(row).queryByLabelText(/^поправил/)).toBeNull();
+  });
+});

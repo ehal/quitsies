@@ -497,6 +497,17 @@ function ItemRow({
     id == null ? undefined : persons.find((p) => p.id === id)?.display_name;
   const addedBy = nameOf(item.added_by_person);
   const checkedBy = nameOf(item.checked_by_person);
+  // The EDITOR is drawn only when it is somebody OTHER than the author. The server records the
+  // last rewrite either way (a true fact, and the audit row behind it names the actor), but a
+  // second identical face saying «поправил Толя» under «добавил Толя» is noise on a 52px row: it
+  // answers a question nobody asked and pushes the tick avatar out of a stack that has three
+  // slots at most. What the row must never do is REPLACE the author with the editor — that is the
+  // misattribution this pair exists to end.
+  const editedByPerson =
+    item.edited_by_person != null && item.edited_by_person !== item.added_by_person
+      ? item.edited_by_person
+      : null;
+  const editedBy = nameOf(editedByPerson);
 
   return (
     <button
@@ -517,14 +528,26 @@ function ItemRow({
         {item.is_alcohol ? <Tag className="tag-alcohol">алко</Tag> : null}
       </span>
       <span className="shop-row-who">
-        {/* Who ADDED it is always shown; who TICKED it appears only once it is ticked — and when
-            two phones raced, that second avatar is the answer to "whose tick won". */}
+        {/* Who ADDED it is always shown; who REWROTE it appears only when somebody else did; who
+            TICKED it appears only once it is ticked — and when two phones raced, that last avatar
+            is the answer to "whose tick won". The stack reads in the order things happened, and
+            each face says WHICH act it stands for in its accessible name — the first author is
+            never displaced by the editor, the same way a payment names both the wallet it came
+            from and the account that filed the row. */}
         {item.added_by_person != null ? (
           <Avatar
             size="sm"
             personId={item.added_by_person}
             name={addedBy}
             aria-label={addedBy ? `добавил ${addedBy}` : undefined}
+          />
+        ) : null}
+        {editedByPerson != null ? (
+          <Avatar
+            size="sm"
+            personId={editedByPerson}
+            name={editedBy}
+            aria-label={editedBy ? `поправил ${editedBy}` : undefined}
           />
         ) : null}
         {item.checked_by_person != null ? (

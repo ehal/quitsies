@@ -121,6 +121,9 @@ def _item_fields():
         "qty_text": serializers.CharField(max_length=32, allow_blank=True),
         "is_alcohol": serializers.BooleanField(),
         "added_by_person": serializers.IntegerField(allow_null=True),
+        #: WHO REWROTE it — a second fact beside the first author, never a replacement for it
+        #: (``ListItem.edited_by``). NULL on a row nobody has rewritten.
+        "edited_by_person": serializers.IntegerField(allow_null=True),
         "is_checked": serializers.BooleanField(),
         "checked_by_person": serializers.IntegerField(allow_null=True),
         "checked_at": serializers.DateTimeField(allow_null=True),

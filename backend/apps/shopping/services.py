@@ -257,14 +257,21 @@ def update_item(*, item, actor, title=None, qty_text=None, is_alcohol=None):
     row is a different act. «Вино · 3 бут» becoming «Вода · 1 бут» is a claim about what the group
     agreed to buy, made over somebody else's line, and an unlogged one is unanswerable.
 
-    THE FACE MOVES WITH THE TEXT. ``added_by_person`` is what the row renders, and after a rewrite
-    it was still the ORIGINAL author's avatar sitting next to a stranger's words — the row was not
-    merely changed without a trace, it was attributed to the wrong person. So a content edit by
-    somebody else takes authorship of the row: the avatar answers "whose line is this now", and
-    the person who first added it survives exactly where the accountable history belongs — in the
-    ``before`` snapshot of the audit row written here. An editor who has not claimed a participant
-    yet leaves the row with NO avatar, which is the same choice ``add_items`` makes: better a blank
-    than somebody else's colour.
+    THE FIRST AUTHOR IS NOT OVERWRITTEN — the editor is a SECOND face. An earlier round moved
+    ``added_by``/``added_by_person`` onto the editor so that a stranger's «Вода · 1 бут» would not
+    wear Толя's avatar; that fixed the misattribution by committing the opposite one, because Толя
+    really did add the row and the screen then denied it. The rule this product settled on is the
+    one the money surface already follows: ``Payment.payer`` (whose money) and
+    ``Payment.recorded_by`` (who filed the row) are two columns, both true, neither replacing the
+    other. So here too — ``added_by`` stays frozen, ``edited_by`` records who rewrote it, and the
+    row can say «добавил Толя · поправил Женя», which is what actually happened.
+
+    STAMPED ON EVERY CONTENT EDIT, including the author's own. The column answers "who last stood
+    behind these words", and that is the author when the author edits — the SCREEN suppresses the
+    duplicate face, the data does not lie about it. An editor who has not claimed a participant yet
+    leaves ``edited_by_person`` NULL and the row shows no second face, the same choice ``add_items``
+    makes: better a blank than somebody else's colour. ``edited_by`` (the account) is recorded
+    either way, so accountability never depends on having claimed a participant.
     """
     _assert_writable(item.shopping_list)
     before = serialize_snapshot(item)
@@ -282,10 +289,10 @@ def update_item(*, item, actor, title=None, qty_text=None, is_alcohol=None):
         return item
 
     fields = [*changed]
-    if actor is not None and actor.pk != item.added_by_id:
-        item.added_by = actor
-        item.added_by_person = person_for(item.trip, actor)
-        fields += ["added_by", "added_by_person"]
+    if actor is not None:
+        item.edited_by = actor
+        item.edited_by_person = person_for(item.trip, actor)
+        fields += ["edited_by", "edited_by_person"]
     item.save(update_fields=fields)
     write_audit(
         trip=item.trip,
@@ -631,6 +638,12 @@ def serialize_item(item):
         "qty_text": item.qty_text,
         "is_alcohol": item.is_alcohol,
         "added_by_person": item.added_by_person_id,
+        # WHO REWROTE IT — a second fact next to the first author, never a replacement (see
+        # ``ListItem.edited_by``). NULL on a row nobody has rewritten, and on one whose editor has
+        # not claimed a participant. Person ids, like every other «who» on this surface: the
+        # roster the screen already holds resolves them to names and duet avatars, so the wire
+        # stays one id per fact rather than the expense card's {user, name} actor ref.
+        "edited_by_person": item.edited_by_person_id,
         "is_checked": item.is_checked,
         "checked_by_person": item.checked_by_person_id,
         "checked_at": item.checked_at.isoformat() if item.checked_at else None,

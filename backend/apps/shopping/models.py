@@ -125,10 +125,13 @@ class ListItem(SoftDeleteModel):
     # who has not claimed a participant yet has no Person, so the person columns are nullable and
     # the row simply shows no avatar rather than borrowing someone else's colour.
     #
-    # «ADDED» IS «AUTHORED»: whoever REWRITES the row's text takes this pair over
-    # (``services.update_item``), because the avatar sits next to the words and must not attribute
-    # a stranger's «Вода · 1 бут» to the person who typed «Вино · 3 бут». The original author is
-    # not lost — that edit writes an audit row whose ``before`` snapshot still names them.
+    # «ADDED» IS FROZEN. A rewrite never moves this pair. Whoever first put the line on the list
+    # really did put it there, and that is not undone by somebody else changing the words — the
+    # product-wide rule is that the FIRST author stays visible and the person who edited is a
+    # SEPARATE fact, exactly as ``Payment.payer`` (whose money) and ``Payment.recorded_by`` (who
+    # filed it) are two columns rather than one that overwrites the other. The editor lives in
+    # ``edited_by`` below, so «Вода · 1 бут» is never attributed to the person who typed «Вино ·
+    # 3 бут» AND the person who typed it does not vanish from the row.
     added_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="added_list_items"
     )
@@ -138,6 +141,32 @@ class ListItem(SoftDeleteModel):
         blank=True,
         on_delete=models.SET_NULL,
         related_name="added_list_items",
+    )
+
+    # WHO LAST REWROTE IT — the other half of the pair above, and the shopping-list twin of
+    # ``Payment.recorded_by``: an added fact, never a replacement for the first one. NULL means the
+    # row has never been rewritten (which is most rows) — and it also means "we were not recording
+    # this yet" for every row written before the column existed, because the migration is purely
+    # additive and back-fills nothing. An invented editor would be exactly the fiction the ledger
+    # exists to prevent.
+    #
+    # Two columns again, for the same reason ``added_by`` needs two: the USER is the accountable
+    # actor and always exists, the PERSON is what the row RENDERS, and an editor who has not
+    # claimed a participant yet has no Person — so the row shows no second face rather than
+    # borrowing somebody else's colour.
+    edited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="edited_list_items",
+    )
+    edited_by_person = models.ForeignKey(
+        Person,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="edited_list_items",
     )
 
     is_checked = models.BooleanField(default=False)

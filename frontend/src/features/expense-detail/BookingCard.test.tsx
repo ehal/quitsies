@@ -705,3 +705,60 @@ describe("SettleBookingSheet — the Idempotency-Key the server has been waiting
     expect(posts).toBe(2);
   });
 });
+
+// ── «записал …» — the second signature on a payment row ──────────────────────────────────────
+//
+// `Payment.payer` is whose money it was; `Payment.recorded_by` is who filed the row. The two come
+// apart exactly here: «Внести остаток» is open to every member and ASKS whose wallet to credit, so
+// Женя can book the remainder onto Толя's wallet. The backend has carried the column for a while,
+// and the card still said nothing — zod strips keys it was not told about, so the field arrived on
+// the wire, was dropped by `ExpenseDetail.parse` without a word, and never reached a screen. These
+// two tests are a pair, and only the pair states the product rule: the clause APPEARS when the
+// people differ, and STAYS SILENT when they are one person. Either half alone would pass on a card
+// that always prints it, or on a card that never does.
+describe("BookingPanel — «записал Женя», next to the payer and never instead of them", () => {
+  /** The €50 deposit credited to Толя's wallet, filed by Женя's account (`Person.user === 42`). */
+  const filedForSomeoneElse = {
+    ...greek.catamaranBookingDetail,
+    payments: [
+      {
+        payer: greek.PERSON_IDS.tolya,
+        amount: "50.00",
+        paid_on: "2026-05-03",
+        recorded_by: { user: 42, name: "Женя" },
+      },
+    ],
+  };
+
+  it("names who FILED the row next to whose money it was, when those are different people", async () => {
+    renderCard(filedForSomeoneElse);
+    const panel = await screen.findByLabelText("Бронь");
+
+    // BOTH facts. The payer keeps the loud half of the row — the balances are built on his wallet —
+    // and the author is added beside it, not in place of it.
+    expect(within(panel).getByText("Толя")).toBeInTheDocument();
+    expect(panel.textContent).toContain("внёс");
+    expect(panel.textContent).toContain("записал Женя");
+  });
+
+  it("stays silent when the payer filed their own row — never «записал Женя» under «Женя»", async () => {
+    renderCard({
+      ...greek.catamaranBookingDetail,
+      payments: [
+        {
+          payer: greek.PERSON_IDS.zhenya,
+          amount: "50.00",
+          paid_on: "2026-05-03",
+          // The SAME human as the payer: `persons[zhenya].user === 42`. Note the comparison bridges
+          // two id spaces — `payer` is a PERSON id, `recorded_by.user` an ACCOUNT id — so a card
+          // that compared them directly would print this clause on every single row.
+          recorded_by: { user: 42, name: "Женя" },
+        },
+      ],
+    });
+    const panel = await screen.findByLabelText("Бронь");
+
+    expect(within(panel).getByText("Женя")).toBeInTheDocument();
+    expect(panel.textContent).not.toContain("записал");
+  });
+});

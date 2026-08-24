@@ -251,7 +251,7 @@ export const tavernaDetail: ExpenseDetailT = {
     { person: PERSON_IDS.yulya, ate: true, drank: true },
   ],
   // Who paid — Женя fronted the whole bill (money as a STRING).
-  payments: [{ payer: PERSON_IDS.zhenya, amount: "186.40" }],
+  payments: [{ payer: PERSON_IDS.zhenya, amount: "186.40", recorded_by: null }],
   // The alcohol lines — one by-volume line (27.00 × 2.0000 = 54.00). unit_price + qty are STRINGS.
   alcohol_lines: [{ kind: "volume", unit_price: "27.00", qty: "2.0000" }],
   // The attached receipt — the full ReceiptRead shape (auth-gated url), or null when none.
@@ -366,7 +366,7 @@ export const tavernaWithDishDetail: ExpenseDetailWithDishesT = {
     { person: PERSON_IDS.timofey, ate: true, drank: false },
     { person: PERSON_IDS.yulya, ate: false, drank: false },
   ],
-  payments: [{ payer: PERSON_IDS.zhenya, amount: "186.40" }],
+  payments: [{ payer: PERSON_IDS.zhenya, amount: "186.40", recorded_by: null }],
   alcohol_lines: [{ kind: "volume", unit_price: "27.00", qty: "2.0000" }],
   personal_items: tavernaPersonalItems,
   receipt,
@@ -428,7 +428,7 @@ export const catamaranBookingDetail: ExpenseDetailT = {
     { person: PERSON_IDS.timofey, ate: true, drank: false },
     { person: PERSON_IDS.yulya, ate: true, drank: false },
   ],
-  payments: [{ payer: PERSON_IDS.zhenya, amount: "50.00", paid_on: "2026-05-03" }],
+  payments: [{ payer: PERSON_IDS.zhenya, amount: "50.00", paid_on: "2026-05-03", recorded_by: null }],
   alcohol_lines: [],
   receipt: null,
   booking: {
@@ -500,7 +500,7 @@ export const villaStayDetail: ExpenseDetailT = {
     { person: PERSON_IDS.timofey, ate: true, drank: false },
     { person: PERSON_IDS.yulya, ate: true, drank: false },
   ],
-  payments: [{ payer: PERSON_IDS.tolya, amount: "216.00", paid_on: "2026-05-01" }],
+  payments: [{ payer: PERSON_IDS.tolya, amount: "216.00", paid_on: "2026-05-01", recorded_by: null }],
   alcohol_lines: [],
   receipt: null,
   booking: {
@@ -783,7 +783,7 @@ export const SHOPPING_LIST_IDS = {
   market: 702, // archived → EXPENSE_IDS.market
 } as const;
 
-/** One row, with the two people the design puts on it. */
+/** One row, with the people the design puts on it: who added it, who rewrote it, who ticked it. */
 function listItem(
   id: number,
   title: string,
@@ -792,6 +792,8 @@ function listItem(
     qty?: string;
     alcohol?: boolean;
     addedBy?: number;
+    /** Who last REWROTE the row — a second face, never a replacement for `addedBy`. */
+    editedBy?: number;
     checkedBy?: number;
     at?: string;
   } = {},
@@ -805,6 +807,8 @@ function listItem(
     qty_text: opts.qty ?? "",
     is_alcohol: opts.alcohol ?? false,
     added_by_person: opts.addedBy ?? PERSON_IDS.yulya,
+    // Null is the normal state: almost no row is ever rewritten.
+    edited_by_person: opts.editedBy ?? null,
     is_checked: checked,
     checked_by_person: opts.checkedBy ?? null,
     checked_at: checked ? at : null,

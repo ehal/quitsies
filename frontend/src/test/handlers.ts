@@ -302,6 +302,7 @@ export const handlers = [
         qty_text: row.qty_text ?? "",
         is_alcohol: row.is_alcohol ?? false,
         added_by_person: null,
+        edited_by_person: null,
         is_checked: false,
         checked_by_person: null,
         checked_at: null,

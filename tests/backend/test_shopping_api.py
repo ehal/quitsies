@@ -490,7 +490,7 @@ def test_editing_a_row_leaves_an_audit_trail(api_client, user):
     tolya_user = UserFactory()
     Membership.objects.create(user=tolya_user, trip=trip)
     Person.objects.create(trip=trip, display_name="Толя", user=tolya_user)
-    zhenya = Person.objects.create(trip=trip, display_name="Женя", user=user)
+    Person.objects.create(trip=trip, display_name="Женя", user=user)
 
     shopping_list = _list(trip, tolya_user)
     (item,) = add_items(
@@ -515,8 +515,66 @@ def test_editing_a_row_leaves_an_audit_trail(api_client, user):
     assert entry.before["qty_text"] == "3 бут"
     assert entry.after["title"] == "Вода"
     assert entry.after["qty_text"] == "1 бут"
-    # The row is now Женя's line, and it must not go on wearing Толя's face.
-    assert resp.json()["added_by_person"] == zhenya.id
+
+
+def test_a_rewrite_keeps_the_first_author_and_names_the_editor(api_client, user):
+    """Толя added the row, Женя rewrote it — and BOTH names survive on the row itself.
+
+    The product-wide rule, already carried by ``Payment.payer`` + ``Payment.recorded_by``: the
+    first author of a record stays visible forever, and whoever edited it is a SECOND fact rather
+    than a replacement. This surface used to move ``added_by``/``added_by_person`` onto the editor,
+    which fixed one misattribution by committing its mirror image — «Вода · 1 бут» stopped wearing
+    Толя's face by erasing Толя, who really did put the line on the list.
+
+    Both halves are asserted here on purpose: the author SURVIVED, and the editor is NAMED. Either
+    one alone passes for the wrong reason — a row that simply never records an editor keeps its
+    author too, and that is not the rule.
+    """
+    trip = _trip_for(user)
+    tolya_user = UserFactory()
+    Membership.objects.create(user=tolya_user, trip=trip)
+    tolya = Person.objects.create(trip=trip, display_name="Толя", user=tolya_user)
+    zhenya = Person.objects.create(trip=trip, display_name="Женя", user=user)
+
+    (item,) = add_items(
+        shopping_list=_list(trip, tolya_user),
+        actor=tolya_user,
+        items=[{"title": "Вино", "qty_text": "3 бут", "is_alcohol": True}],
+    )
+
+    api_client.force_authenticate(user=user)
+    resp = api_client.patch(
+        f"/api/shopping/items/{item.id}/",
+        {"title": "Вода", "qty_text": "1 бут", "is_alcohol": False},
+        format="json",
+    )
+    assert resp.status_code == 200
+
+    body = resp.json()
+    assert body["added_by_person"] == tolya.id, "the first author must survive a stranger's edit"
+    assert body["edited_by_person"] == zhenya.id, "and the editor must be named, not hidden"
+
+    item.refresh_from_db()
+    assert item.added_by_id == tolya_user.id
+    assert item.edited_by_id == user.id
+
+
+def test_an_untouched_row_names_no_editor(api_client, user):
+    """NULL means «nobody has rewritten this», which is the state of almost every row.
+
+    The column is a recorded fact or nothing — never the author repeated back as though the row
+    had been edited by the person who wrote it.
+    """
+    trip = _trip_for(user)
+    tolya = Person.objects.create(trip=trip, display_name="Толя", user=user)
+    (item,) = _rows(_list(trip, user), user, "Хлеб")
+
+    api_client.force_authenticate(user=user)
+    resp = api_client.get(f"/api/shopping/lists/{item.shopping_list_id}/")
+    assert resp.status_code == 200
+    (row,) = resp.json()["items"]
+    assert row["added_by_person"] == tolya.id
+    assert row["edited_by_person"] is None
 
 
 def test_a_no_op_edit_writes_nothing_and_moves_no_face(api_client, user):
@@ -539,6 +597,8 @@ def test_a_no_op_edit_writes_nothing_and_moves_no_face(api_client, user):
     )
     assert resp.status_code == 200
     assert resp.json()["added_by_person"] == tolya.id
+    # ... and no editor either: nobody rewrote anything, so there is nothing to record.
+    assert resp.json()["edited_by_person"] is None
     assert not AuditLogEntry.objects.filter(target_type="shopping.listitem").exists()
 
 

@@ -321,6 +321,21 @@ const BreakdownWithComponents = Breakdown.extend({
   personal_component: z.string().nullable().optional(), // MONEY = string
 });
 
+// WHO did a thing — serializers.ActorRefSerializer, verbatim: `{user, name}`.
+//
+// An actor is an ACCOUNT (`user`), but every screen names people off the roster, and those are not
+// the same set: a member can hold a login and no roster row, and a managed participant has no login
+// at all. So the server sends both, and `name` is the roster's `display_name` when the account is
+// on the roster, the account's own name otherwise, and NULL when neither exists. It is NEVER the
+// e-mail — that is not exposed to other members anywhere in this API, so no surface may invent it.
+//
+// `user` is an ACCOUNT id and does NOT share a number space with a `person` id. Comparing it to a
+// `payments[].payer` would be nonsense; compare it to `Person.user` (which is itself nullable).
+export const ActorRef = z.object({
+  user: z.number(),
+  name: z.string().nullable(),
+});
+
 // GET /api/expenses/:id/ (and create/edit/replay) — the ENRICHED _serialize_expense_result shape
 // (Plans 06-02/06-03, field names verified verbatim from services._serialize_expense_result):
 //   - breakdown carries the 3 lists PLUS food_component/alcohol_component (strings)
@@ -357,6 +372,19 @@ export const ExpenseDetail = z.object({
       // date is the answer for every row); a booking's deposit and remainder differ, which is what
       // lets the card say «предоплату внёс Женя · 21.08» and «остаток внёс Толя · 25.08».
       paid_on: z.string().nullable().optional(),
+      // `payer` is WHOSE MONEY it was; this is WHO FILED THE ROW, and the two genuinely differ:
+      // «Внести остаток» is open to any member and ASKS whose wallet to credit, so Женя can book
+      // €190 onto Толя's wallet. The audit log carried that all along and still has no read
+      // endpoint, which made the fact unreachable by the six people it exists for — this field is
+      // what puts it on the card. Two facts, never one replacing the other.
+      //
+      // NULL is honest and common: a payment recorded before the column existed has no author to
+      // name, and guessing one would be worse than the silence. `.nullable().default(null)` on top
+      // of that — the usual deploy-skew guard the additive fields here all carry — because a server
+      // built before `Payment.recorded_by` omits the KEY, and a missing key must cost this one line
+      // of the panel, never the whole card's .parse(). (zod strips what it is not told about, which
+      // is exactly how this field spent its first life invisible.)
+      recorded_by: ActorRef.nullable().default(null),
     }),
   ),
   alcohol_lines: z.array(
@@ -566,9 +594,15 @@ export const ListItem = z.object({
   title: z.string(),
   qty_text: z.string(),
   is_alcohol: z.boolean(),
-  // Who added it / who put it in the basket, as PERSON ids (resolved to names + duet avatars
-  // client-side like everywhere else). Null when that person has no claimed participant yet.
+  // Who added it / who REWROTE it / who put it in the basket, as PERSON ids (resolved to names +
+  // duet avatars client-side like everywhere else). Null when that person has no claimed
+  // participant yet.
   added_by_person: z.number().nullable(),
+  // The row's EDITOR — a second fact next to the first author, never a replacement for it. The
+  // product-wide rule the money surface already follows (`Payment.payer` is whose money it was,
+  // `Payment.recorded_by` is who filed the row: two columns, both true). Null on a row nobody has
+  // rewritten, which is almost every row.
+  edited_by_person: z.number().nullable(),
   is_checked: z.boolean(),
   checked_by_person: z.number().nullable(),
   checked_at: z.string().nullable(),
@@ -631,6 +665,7 @@ export const PresenceResult = z.object({ present: z.array(z.number()) });
 export type Status = z.infer<typeof StatusEnum>;
 export type TripT = z.infer<typeof Trip>;
 export type PersonT = z.infer<typeof Person>;
+export type ActorRefT = z.infer<typeof ActorRef>;
 export type ExpenseReadT = z.infer<typeof ExpenseRead>;
 export type BreakdownT = z.infer<typeof Breakdown>;
 export type BalancesT = z.infer<typeof Balances>;

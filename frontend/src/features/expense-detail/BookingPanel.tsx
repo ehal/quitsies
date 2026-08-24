@@ -14,7 +14,7 @@
 // are all server strings off `booking`, computed by the engine. The only number this file derives
 // is the progress bar's WIDTH, which is a pixel ratio and not money — see `progressPercent`.
 
-import type { BookingT, PersonT } from "../../api/dto";
+import type { ActorRefT, BookingT, PersonT } from "../../api/dto";
 import { Button, Money, Status } from "../../components";
 import { deadlineWords, formatDayCompact } from "../../lib/dates";
 
@@ -22,8 +22,16 @@ export interface BookingPanelProps {
   booking: BookingT;
   /** The trip roster, for naming who paid what. */
   persons: PersonT[];
-  /** The stored payment rows (payer + amount + optional date) — who put the money down. */
-  payments: { payer: number; amount: string; paid_on?: string | null }[];
+  /**
+   * The stored payment rows — whose money it was (`payer`), how much, when, and WHO FILED THE ROW
+   * (`recorded_by`, an ACCOUNT ref, null when the row predates the column).
+   */
+  payments: {
+    payer: number;
+    amount: string;
+    paid_on?: string | null;
+    recorded_by?: ActorRefT | null;
+  }[];
   /** The expense's own date, used when a payment carries no date of its own. */
   expenseDate: string;
   /**
@@ -72,6 +80,36 @@ function progressPercent(paid: string, fullPrice: string): number {
   return Math.max(0, Math.min(100, ratio));
 }
 
+/**
+ * «записал Женя» — the SECOND signature on a payment row, next to the first and never instead of
+ * it.
+ *
+ * The product rule, stated plainly: the row keeps saying «Толя — внёс €190.00», because Толя's
+ * wallet is what the ledger credited and that is the fact the balances are built on. Who typed it
+ * in is a DIFFERENT fact, and it is only worth a reader's attention when the two people differ —
+ * which is precisely the «Внести остаток» case, open to any member and asking whose wallet to
+ * credit. When Женя records his own payment the clause is silence, not «записал Женя» under
+ * «Женя — внёс».
+ *
+ * THE COMPARISON IS ACROSS TWO ID SPACES. `payment.payer` is a PERSON id; `recorded_by.user` is an
+ * ACCOUNT id. They are never equal by construction, so the bridge is `Person.user` — nullable,
+ * because a managed participant has no login at all. A payer with no account is by definition not
+ * the account that filed the row, so the clause shows: someone with a login did this for them.
+ *
+ * Returns null when there is nothing honest to say — no `recorded_by` (a row older than the
+ * column), or an actor the server could put no name to. A nameless actor is not rendered as an id:
+ * «записал #42» tells the group nothing they can act on.
+ */
+function recordedBySuffix(
+  recordedBy: ActorRefT | null | undefined,
+  payer: PersonT | undefined,
+): string | null {
+  const name = recordedBy?.name?.trim();
+  if (!recordedBy || !name) return null;
+  if (payer && payer.user !== null && payer.user === recordedBy.user) return null;
+  return name;
+}
+
 export function BookingPanel({
   booking,
   persons,
@@ -115,6 +153,7 @@ export function BookingPanel({
       <ul className="booking-payments">
         {payments.map((payment, index) => {
           const person = byId.get(payment.payer);
+          const recorder = recordedBySuffix(payment.recorded_by, person);
           return (
             <li key={`${payment.payer}-${index}`} className="booking-payment">
               <span className="bp-who">{person?.display_name ?? `#${payment.payer}`}</span>
@@ -126,6 +165,7 @@ export function BookingPanel({
                   minorUnits={minorUnits}
                 />{" "}
                 · {formatDayCompact(payment.paid_on || expenseDate)}
+                {recorder ? ` · записал ${recorder}` : ""}
               </span>
             </li>
           );
