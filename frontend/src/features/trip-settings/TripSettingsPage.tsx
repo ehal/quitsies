@@ -905,12 +905,18 @@ export function TripSettingsPage() {
         }}
         aria-labelledby="ts-remove-person-title"
       >
+        {/* The name is in the BODY, in the nominative, and not in the heading. «Убрать {name} из
+            поездки?» needs the accusative — «Убрать Женю», not «Убрать Женя» — and the roster
+            stores one string typed by a human, with no case machinery anywhere in the app. This
+            screen already solves that class of problem the same way: «платит за себя» exists
+            because «за него платит» was rendering under women's names. */}
         <h2 className="t-title" id="ts-remove-person-title">
-          Убрать {personPendingRemoval?.display_name} из поездки?
+          Убрать участника из поездки?
         </h2>
         <p className={styles.sheetBody}>
-          Этот участник перестанет появляться в формах новых расходов. Уже записанные расходы,
-          доли и балансы не изменятся. Если ошиблись — добавьте его снова в списке ниже.
+          <strong>{personPendingRemoval?.display_name}</strong> больше не появится в формах новых
+          расходов. Уже записанные расходы, доли и балансы не изменятся. Если ошиблись — добавьте
+          заново в списке ниже.
         </p>
         {error ? (
           <div className={styles.sheetBanner}>

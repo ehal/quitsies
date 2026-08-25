@@ -206,10 +206,14 @@ describe("TripSettingsPage — participants (UX-05)", () => {
 
     await user.click(within(row("Участники", "Женя")).getByRole("button", { name: "Убрать" }));
 
-    // The question NAMES the person. A confirm that says «этого участника» is one the reader
-    // cannot check against what they actually tapped.
+    // The question NAMES the person — a confirm the reader cannot check against what they tapped
+    // is not a confirm. The name sits in the BODY, in the nominative: the heading would need the
+    // accusative («Убрать Женю»), and nothing in this app declines a name a human typed.
     const sheet = await screen.findByRole("dialog");
-    expect(within(sheet).getByRole("heading", { name: "Убрать Женя из поездки?" })).toBeInTheDocument();
+    expect(
+      within(sheet).getByRole("heading", { name: "Убрать участника из поездки?" }),
+    ).toBeInTheDocument();
+    expect(within(sheet).getByText("Женя")).toBeInTheDocument();
     expect(deleted).toBeNull();
 
     await user.click(within(sheet).getByRole("button", { name: "Отмена" }));
