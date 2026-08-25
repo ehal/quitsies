@@ -51,6 +51,7 @@ function renderPage() {
                   <Routes>
                     <Route path="expenses/new" element={<AddExpensePage />} />
                     <Route path="balances" element={<div>BALANCES HOME</div>} />
+                    <Route path="settings" element={<div>SETTINGS SCREEN</div>} />
                   </Routes>
                 </ActiveTripProvider>
               }
@@ -162,6 +163,30 @@ describe("AddExpensePage — the trip's own category list (UX-10)", () => {
       "href",
       `/trips/${greek.TRIP_ID}/settings`,
     );
+  });
+});
+
+describe("AddExpensePage — a roster with nobody in it", () => {
+  it("refuses to draw the survey over an empty roster, and points at the door that fixes it", async () => {
+    // The EDIT path has refused this since it was written. CREATE drew the whole survey over
+    // nobody: every participant block empty, «Записать» live, and the only thing between the tap
+    // and a 400 was the server. Reachable without contrivance — settings removes participants one
+    // at a time and does not refuse the last one.
+    const user = userEvent.setup();
+    server.use(
+      http.get("*/api/persons/", () =>
+        HttpResponse.json({ next: null, previous: null, results: [] }),
+      ),
+    );
+    renderPage();
+
+    expect(await screen.findByText("В поездке нет участников")).toBeInTheDocument();
+    // Not merely a warning ABOVE a working form: the form must not be there at all.
+    expect(screen.queryByRole("button", { name: /Записать/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup", { name: "Категория" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Добавить участников" }));
+    expect(await screen.findByText("SETTINGS SCREEN")).toBeInTheDocument();
   });
 });
 

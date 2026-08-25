@@ -89,7 +89,7 @@ import { newIdempotencyKey } from "../../lib/idempotency";
 import { formatParts } from "../../lib/money";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { useSession } from "../../app/SessionProvider";
-import { AppShell, Avatar, Banner, Button, Segmented, Toast } from "../../components";
+import { AppShell, Avatar, Banner, Button, EmptyState, Segmented, Toast } from "../../components";
 import type { NavItem } from "../../components";
 import { EditReasonSheet } from "./EditReasonSheet";
 import { parseLocalDay } from "./autoTitle";
@@ -2134,6 +2134,39 @@ export function ExpenseSurveyPage({ expenseId, anchor }: ExpenseSurveyPageProps)
             Загружаем расход…
           </div>
         )}
+      </AppShell>
+    );
+  }
+
+  // CREATE with an empty roster. The edit path has refused this since it was written (the branch
+  // above), but the create path rendered the whole survey over nobody: every participant block
+  // empty, «Записать» live, and the only thing standing between the tap and a 400 was the server.
+  // Reachable in one way that is not hypothetical — settings lets the roster be emptied one person
+  // at a time, and the last removal is not refused. `tripLoading` is what separates "no people"
+  // from "people have not arrived yet"; without it this would flash over every cold open.
+  if (!isEdit && !tripLoading && members.length === 0) {
+    return (
+      <AppShell
+        variant="form-back"
+        active="add"
+        title="Новый расход"
+        subtitle="Сначала нужны участники"
+        tripName={trip?.name}
+        currency={currency || "EUR"}
+        hrefFor={tripHrefFor(tripId)}
+        onBack={() => navigate(-1)}
+        onCancel={() => navigate(`/trips/${tripId}/balances`)}
+      >
+        <EmptyState
+          title="В поездке нет участников"
+          action={
+            <Button variant="primary" onClick={() => navigate(`/trips/${tripId}/settings`)}>
+              Добавить участников
+            </Button>
+          }
+        >
+          Расход не на кого разделить — добавьте людей в настройках поездки, и форма заработает.
+        </EmptyState>
       </AppShell>
     );
   }

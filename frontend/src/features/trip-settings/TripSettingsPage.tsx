@@ -61,6 +61,7 @@ import {
   Input,
   Row,
   Select,
+  Sheet,
   Skeleton,
   Tag,
   Toast,
@@ -168,6 +169,10 @@ export function TripSettingsPage() {
   const [newCategoryKind, setNewCategoryKind] = useState<CategoryKindT>("plain");
   const [editingPersonId, setEditingPersonId] = useState<number | null>(null);
   const [editingPersonName, setEditingPersonName] = useState("");
+  // The person «Убрать» was tapped for, held until the confirm sheet answers. The WHOLE person and
+  // not just an id: the sheet names them, and reading the name back out of `persons` would blank
+  // the heading mid-animation on the refetch that follows a successful removal.
+  const [personPendingRemoval, setPersonPendingRemoval] = useState<PersonT | null>(null);
   const [editingCategoryId, setEditingCategoryId] = useState<number | null>(null);
   const [editingCategoryName, setEditingCategoryName] = useState("");
 
@@ -314,8 +319,14 @@ export function TripSettingsPage() {
     onSuccess: async () => {
       await invalidateRoster();
       setError(null);
+      setPersonPendingRemoval(null);
       setToast("Участник убран");
     },
+    // The sheet stays OPEN on failure, deliberately, and repeats the banner inside itself. The
+    // refusals this call gets are the interesting ones — PERSON_IN_LEDGER and
+    // PAYER_HAS_DEPENDENTS — and the page-level banner `handleError` sets renders BEHIND the
+    // scrim, where nothing can be read. Closing instead would drop the reader onto the roster to
+    // hunt for a sentence about a person they are no longer looking at.
     onError: handleError,
   });
 
@@ -421,7 +432,11 @@ export function TripSettingsPage() {
       badges={badges}
       onLogout={signOut.run}
     >
-      {error ? <Banner kind="error">{error}</Banner> : null}
+      {/* Hidden while the removal sheet is up, because the sheet renders this same sentence
+          itself: behind the scrim this copy is unreadable but still in the accessibility tree, so
+          leaving both would read the refusal twice and match twice. The sheet is the only thing
+          that can be open over this screen, so the error it would hide is always its own. */}
+      {error && personPendingRemoval == null ? <Banner kind="error">{error}</Banner> : null}
 
       {/* ── 1. The trip itself ──────────────────────────────────────────────── */}
       <section className={styles.block}>
@@ -576,7 +591,10 @@ export function TripSettingsPage() {
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    onClick={() => removePerson.mutate(p.id)}
+                    onClick={() => {
+                      setError(null);
+                      setPersonPendingRemoval(p);
+                    }}
                   >
                     Убрать
                   </Button>
@@ -873,6 +891,56 @@ export function TripSettingsPage() {
           </Link>
         </Card>
       </section>
+
+      {/* «Убрать» used to fire on the tap itself. On a phone, in a taverna, that is one mis-tap
+          between a full roster and an empty one — and an empty roster is not cosmetic: the expense
+          form has nobody to charge. The server refuses to remove anyone the ledger already names
+          (PERSON_IN_LEDGER), so the taps that DO go through are exactly the ones nothing else
+          would have caught. No reason field here, per the note at the top of this file: the
+          question a confirm asks is «точно?», not «почему?». */}
+      <Sheet
+        open={personPendingRemoval != null}
+        onClose={() => {
+          if (!removePerson.isPending) setPersonPendingRemoval(null);
+        }}
+        aria-labelledby="ts-remove-person-title"
+      >
+        <h2 className="t-title" id="ts-remove-person-title">
+          Убрать {personPendingRemoval?.display_name} из поездки?
+        </h2>
+        <p className={styles.sheetBody}>
+          Этот участник перестанет появляться в формах новых расходов. Уже записанные расходы,
+          доли и балансы не изменятся. Если ошиблись — добавьте его снова в списке ниже.
+        </p>
+        {error ? (
+          <div className={styles.sheetBanner}>
+            <Banner kind="error">{error}</Banner>
+          </div>
+        ) : null}
+        <div className={styles.sheetActions}>
+          <Button
+            variant="danger"
+            block
+            disabled={removePerson.isPending}
+            onClick={() => {
+              if (personPendingRemoval) removePerson.mutate(personPendingRemoval.id);
+            }}
+          >
+            {/* «Убрать из поездки», not a bare «Убрать»: every roster row behind the scrim carries
+                that exact word, and two controls with one name is how a confirm gets tapped for
+                the thing that opened it (the same rule ReceiptPanel's detach sheet records). */}
+            {removePerson.isPending ? "Убираем…" : "Убрать из поездки"}
+          </Button>
+          <Button
+            variant="ghost"
+            block
+            disabled={removePerson.isPending}
+            onClick={() => setPersonPendingRemoval(null)}
+          >
+            Отмена
+          </Button>
+        </div>
+      </Sheet>
 
       {toast ? (
         <Toast kind="success" onDismiss={() => setToast(null)}>

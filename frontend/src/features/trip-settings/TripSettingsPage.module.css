@@ -58,3 +58,22 @@
   box-shadow: 0 0 0 3px var(--accent-ring);
   border-radius: var(--r-md);
 }
+
+/* The «Убрать участника?» confirm sheet. Same three parts as the profile's two sheets
+   (ProfilePage.module.css) — body copy, a slot for the server's refusal, stacked actions — because
+   they are the same object and a second visual dialect for it would be the bug, not the feature. */
+.sheetBody {
+  margin-top: var(--sp-3);
+  color: var(--fg-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.sheetBanner {
+  margin-top: var(--sp-4);
+}
+.sheetActions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-5);
+}

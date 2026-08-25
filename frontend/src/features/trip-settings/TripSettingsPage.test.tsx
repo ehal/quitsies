@@ -188,6 +188,48 @@ describe("TripSettingsPage — participants (UX-05)", () => {
     expect(screen.queryByText(/already appears in recorded expenses/i)).not.toBeInTheDocument();
   });
 
+  it("asks before removing anyone — the tap that used to empty the roster now opens a question", async () => {
+    // «Убрать» fired the DELETE on the tap itself. One mis-tap on a phone stood between a full
+    // roster and an empty one, and an empty roster is not cosmetic: the expense form then has
+    // nobody left to charge. The server refuses to remove anyone the ledger already names
+    // (PERSON_IN_LEDGER), so the taps that DO go through are exactly the ones nothing else catches.
+    const user = userEvent.setup();
+    let deleted: string | null = null;
+    server.use(
+      http.delete("*/api/persons/:id/", ({ params }) => {
+        deleted = String(params.id);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderSettings();
+    await waitForRoster();
+
+    await user.click(within(row("Участники", "Женя")).getByRole("button", { name: "Убрать" }));
+
+    // The question NAMES the person. A confirm that says «этого участника» is one the reader
+    // cannot check against what they actually tapped.
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByRole("heading", { name: "Убрать Женя из поездки?" })).toBeInTheDocument();
+    expect(deleted).toBeNull();
+
+    await user.click(within(sheet).getByRole("button", { name: "Отмена" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(deleted).toBeNull();
+    expect(row("Участники", "Женя")).toBeTruthy();
+
+    // Confirming is the only path to the DELETE — and the confirm carries a DIFFERENT word from
+    // the row that opened it, so this click cannot be the row’s own button found twice.
+    await user.click(within(row("Участники", "Женя")).getByRole("button", { name: "Убрать" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Убрать из поездки",
+      }),
+    );
+
+    expect(await screen.findByText("Участник убран")).toBeInTheDocument();
+    expect(deleted).toBe(String(greek.PERSON_IDS.zhenya));
+  });
+
   it("falls back to RUSSIAN, never to the server's sentence, for a code no map knows yet", async () => {
     // The chain's last link. A code neither map has an entry for used to degrade to `ui.detail`;
     // it now degrades to a true-but-vague Russian sentence, so the leak cannot come back through
@@ -206,6 +248,9 @@ describe("TripSettingsPage — participants (UX-05)", () => {
 
     const zhenyaRow = row("Участники", "Женя");
     await user.click(within(zhenyaRow).getByRole("button", { name: "Убрать" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Убрать из поездки" }),
+    );
 
     expect(
       await screen.findByText("Действие не выполнено — обновите страницу и попробуйте ещё раз."),
@@ -228,6 +273,9 @@ describe("TripSettingsPage — participants (UX-05)", () => {
 
     const zhenyaRow = row("Участники", "Женя");
     await user.click(within(zhenyaRow).getByRole("button", { name: "Убрать" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Убрать из поездки" }),
+    );
 
     // The server is protecting the ledger: money would keep rolling onto a person the roster can
     // no longer name. Say what to do about it, in Russian.
