@@ -19,13 +19,24 @@ export const settleSchema = z
     // Payer ids are the REAL server person ids of the payer nodes (never slugs).
     from_payer: z.number({ error: "Выберите, кто платит" }).int(),
     to_payer: z.number({ error: "Выберите, кому" }).int(),
-    // Money as a STRING (never z.number()): non-negative decimal; server re-validates.
+    // Money as a STRING (never z.number()): a POSITIVE decimal.
+    //
+    // The predicate used to read `>= 0` while the message beside it promised «больше нуля», so a
+    // typed `0` sailed through, reached the server — which accepts it, deliberately: its guard is
+    // `amount >= 0` and the DB CHECK is `ck_settlement_amount_nonneg` (CR-02, negatives only) —
+    // and came back 201. The sheet then closed on success, which reads as «оплата записана» while
+    // a €0.00 row that moves nothing sits in the ledger and in История. Found by the smoke set's
+    // О-02, which asks for exactly this rejection.
+    //
+    // Fixed on the CLIENT alone, on purpose: the server's non-negative rule is a documented
+    // boundary decision about not 500-ing on negatives, not an invitation to record zeroes, and
+    // tightening it there would be a contract change reaching the bot and mobile too.
     amount: z
       .string()
       .trim()
       .min(1, "Укажите сумму")
       .regex(DECIMAL_STRING, "Укажите сумму больше нуля")
-      .refine((v) => Number(v.replace(",", ".")) >= 0, "Укажите сумму больше нуля"),
+      .refine((v) => Number(v.replace(",", ".")) > 0, "Укажите сумму больше нуля"),
     // Required transfer date (YYYY-MM-DD). The design marks it optional, but the API requires it.
     date: z.string().min(1, "Укажите дату"),
   })

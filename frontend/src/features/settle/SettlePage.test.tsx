@@ -81,6 +81,40 @@ describe("SettlePage — prefill", () => {
 });
 
 describe("SettlePage — submit", () => {
+  it("refuses a €0.00 transfer instead of recording one that moves nothing", async () => {
+    // Found by the smoke set (О-02) on a live stand: the schema's predicate read `>= 0` while the
+    // message next to it promised «больше нуля», so a typed 0 validated, was POSTed, and came back
+    // 201 — the server's own guard is non-negative by a documented decision (CR-02: it exists to
+    // stop negatives 500-ing, and the DB CHECK is ck_settlement_amount_nonneg). The sheet then
+    // closed on success. Two €0.00 rows ended up in the ledger, and the screen said nothing.
+    const user = userEvent.setup();
+    let posted = 0;
+    server.use(
+      http.post("*/api/settlements/", () => {
+        posted += 1;
+        return HttpResponse.json(greek.settlements[0], { status: 201 });
+      }),
+    );
+
+    renderSettle();
+    await waitFor(() =>
+      expect((screen.getByLabelText("Кто платит") as HTMLSelectElement).value).toBe(
+        String(greek.PERSON_IDS.tolya),
+      ),
+    );
+
+    const amount = screen.getByLabelText("Сумма");
+    await user.clear(amount);
+    await user.type(amount, "0");
+    await user.click(screen.getByRole("button", { name: "Записать оплату" }));
+
+    expect(await screen.findByText("Укажите сумму больше нуля")).toBeInTheDocument();
+    // The point is the SILENCE this replaces: nothing must reach the server, and the sheet must
+    // not report success for a row that moves no money.
+    expect(posted).toBe(0);
+    expect(screen.queryByText("Платёж записан")).toBeNull();
+  });
+
   it("POSTs {trip,from_payer,to_payer,amount,date} (NO note), toasts, and invalidates balances+history", async () => {
     const user = userEvent.setup();
     let captured: Record<string, unknown> | null = null;
