@@ -137,6 +137,11 @@ const DOMAIN_MESSAGES: Record<string, string> = {
   SHOPPING_LIST_ARCHIVED_READONLY:
     "Список уже закрыт чеком — он хранит то, что было куплено, и не меняется.",
   SHOPPING_LIST_ALREADY_ARCHIVED: "Этот список уже закрыт чеком.",
+  // The OTHER conflict the checkout can return (views.py::_CONFLICT_CODES holds exactly two), and
+  // the two mean opposite things: ALREADY_ARCHIVED means a bill for this list EXISTS, GONE means
+  // the list was removed between the resolve and the till and NOTHING was recorded. Saying «расход
+  // создан» on this one sends someone looking through the history for a bill that is not there.
+  SHOPPING_LIST_GONE: "Этот список удалили, пока вы были на кассе — расход не создан.",
   SHOPPING_CHECKOUT_NO_ITEMS: "Нечего проводить: в списке не отмечено ни одной покупки.",
   // The stay dates (domain/booking.py). The add-expense form already refuses check-out ≤ check-in
   // on the client, so this is the server having the last word — but it is the ENGINE's code, not a

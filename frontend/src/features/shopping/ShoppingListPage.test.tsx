@@ -871,6 +871,30 @@ describe("ShoppingListPage — checkout", () => {
     expect(screen.queryByText("карточка расхода")).toBeNull();
   });
 
+  it("tells the two checkout conflicts apart — only one of them has a bill to open", async () => {
+    // views.py::_CONFLICT_CODES holds exactly two codes and they mean opposite things:
+    // ALREADY_ARCHIVED — somebody at the same till got there first and a bill EXISTS; GONE — the
+    // list was removed between the resolve and this tap and NOTHING was recorded. Both used to
+    // print «расход по нему создан», which on this one sends a person hunting through the history
+    // for a bill that was never written.
+    server.use(
+      http.post("*/api/shopping/lists/:id/checkout/", () =>
+        HttpResponse.json({ code: "SHOPPING_LIST_GONE", detail: "the list is gone" }, { status: 409 }),
+      ),
+    );
+    const user = await openCheckout();
+    await user.type(screen.getByLabelText("Сумма по чеку"), "64.30");
+    await user.click(payers().getByRole("switch", { name: "Вика" }));
+    await user.click(screen.getByRole("button", { name: /Создать расход/ }));
+
+    expect(
+      await screen.findByText("Этот список удалили, пока вы были на кассе — расход не создан."),
+    ).toBeInTheDocument();
+    // No «Открыть расход»: there is nothing to open, and offering it is the whole harm.
+    expect(screen.queryByRole("button", { name: "Открыть расход" })).toBeNull();
+    expect(screen.queryByText(/расход по нему создан/)).toBeNull();
+  });
+
   it("re-opening after «Отмена» starts from an empty receipt, not the abandoned one", async () => {
     // The cancel must not become a way to leave a stale total sitting next to a fresh receipt —
     // the single most expensive mistake this screen could invite.

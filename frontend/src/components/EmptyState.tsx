@@ -57,10 +57,18 @@ export const EMPTY_NO_EXPENSES = {
 // different reasons and a shared sentence answers none of them well.            //
 // --------------------------------------------------------------------------- //
 
-/** Балансы, before the trip has a single expense — the debts question, answered honestly. */
+/** Балансы, when the ACTIVE ledger has moved no money — the debts question, answered honestly.
+ *
+ *  NOT «before the trip has a single expense», which is what this used to say and what the copy
+ *  used to claim. An empty balance map means the active ledger moved nothing; it says nothing
+ *  about whether a bill was ever recorded. Two ordinary paths land here with one on the books: a
+ *  bill entered and then deleted (it is in История behind «Восстановить») and a €0.00 comped entry
+ *  with no participants (domain/split.py CC-55 permits it). In both, Отчёты and История show the
+ *  bill this screen would have called non-existent — so the invitation stays and only the claim
+ *  about the past is gone. */
 export const EMPTY_NO_BALANCES = {
   title: "Пока никто никому не должен",
-  body: "Добавьте первый счёт — балансы посчитаются сами.",
+  body: "Балансы посчитаются сами, как только в поездке появится расход.",
   cta: "Добавить расход",
 } as const;
 
@@ -71,11 +79,16 @@ export const EMPTY_NO_HISTORY = {
   cta: "Добавить расход",
 } as const;
 
-/** Отчёты, before there is anything to group. */
+/** Отчёты, when there is nothing to group — same honesty rule as {@link EMPTY_NO_BALANCES}.
+ *
+ *  `compute_trip_reports` groups the ACTIVE ledger, so a trip whose only bill was deleted returns
+ *  empty `by_category` and `by_payer` — and this screen used to greet that with «Появятся после
+ *  ПЕРВОГО расхода» / «будет ПЕРВАЯ трата» while История showed the deleted bill and offered
+ *  «Восстановить». All three strings claimed a past that is not this screen's to assert. */
 export const EMPTY_NO_REPORTS = {
-  title: "Появятся после первого расхода",
-  body: "Отчёт по категориям и людям соберётся сам, как только в поездке будет первая трата.",
-  cta: "Добавить первую трату",
+  title: "Пока нечего показать",
+  body: "Отчёт по категориям и людям соберётся сам, как только в поездке появится расход.",
+  cta: "Добавить расход",
 } as const;
 
 /**

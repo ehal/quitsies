@@ -213,15 +213,12 @@ export function BalancesPage() {
               </Button>
             }
           >
-            {/* NOT `EMPTY_NO_BALANCES.body` («Добавьте ПЕРВЫЙ счёт — балансы посчитаются сами»).
-                An empty `per_payer` says the ACTIVE ledger moved no money; it says nothing about
-                whether a bill was ever recorded. Two ordinary paths reach this screen with one on
-                the books: a bill entered and then deleted (it is in История behind «Восстановить»)
-                and a €0.00 comped entry with no participants (domain/split.py CC-55 permits it,
-                and it folds to an empty balance map) — in both, Отчёты and История show the bill
-                this screen was calling non-existent. The invitation is kept; only the claim about
-                the past is dropped, so the sentence is true in every case that reaches it. */}
-            Балансы посчитаются сами, как только в поездке появится расход.
+            {/* The preset again, not a copy of it. This sentence WAS inlined here — the fix that
+                dropped «Добавьте ПЕРВЫЙ счёт» could not reach `components/` from the zone it was
+                made in, which left `EMPTY_NO_BALANCES.body` stating something no screen believed
+                and used by nobody. The reasoning now lives at the constant, where Отчёты needed
+                it too. */}
+            {EMPTY_NO_BALANCES.body}
           </EmptyState>
         </section>
       ) : query.data ? (

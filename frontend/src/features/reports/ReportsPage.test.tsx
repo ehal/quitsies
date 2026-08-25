@@ -479,9 +479,25 @@ describe("ReportsPage — lifecycle states", () => {
       ),
     );
     renderReports("cat");
-    expect(await screen.findByText("Появятся после первого расхода")).toBeInTheDocument();
+    expect(await screen.findByText("Пока нечего показать")).toBeInTheDocument();
     // Distinct from loading.
     expect(document.querySelector('[data-state="loading"]')).toBeNull();
+  });
+
+  it("does not claim the trip has never had an expense — it cannot know that", async () => {
+    // `compute_trip_reports` groups the ACTIVE ledger, so a trip whose only bill was deleted lands
+    // here with `expense_count: 0` while История still shows that bill behind «Восстановить».
+    // «Появятся после ПЕРВОГО расхода» / «будет ПЕРВАЯ трата» / «Добавить ПЕРВУЮ трату» all
+    // asserted a past this screen has no reading of. The invitation stays; the claim goes.
+    server.use(
+      http.get("*/api/trips/:id/reports/", () =>
+        HttpResponse.json({ grand_total: "0.00", expense_count: 0, by_category: [], by_payer: [] }),
+      ),
+    );
+    renderReports("cat");
+    await screen.findByText("Пока нечего показать");
+    expect(screen.queryByText(/перв/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /Добавить расход/ })).toBeInTheDocument();
   });
 
   it("shows a retryable error on a 5xx reports failure", async () => {

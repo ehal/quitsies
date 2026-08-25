@@ -148,8 +148,20 @@ export function CheckoutSheet({
     onError: (e: unknown) => {
       const ui = toUiError(e);
       if (ui.kind === "conflict") {
-        setConflict(true);
-        setError("Список уже закрыт — расход по нему создан.");
+        // TWO codes reach this branch and they mean opposite things (views.py::_CONFLICT_CODES):
+        // ALREADY_ARCHIVED — somebody at the same till got there first and a bill EXISTS; GONE —
+        // the list was removed between the resolve and this tap, so nothing was recorded at all.
+        // Both used to print «расход по нему создан», which on the second one sends a person
+        // hunting through the history for a bill that does not exist. `conflict` stays keyed to
+        // the archived case alone: it is what offers «Открыть расход», and there is nothing to
+        // open when the list is gone.
+        const archived = ui.code === "SHOPPING_LIST_ALREADY_ARCHIVED";
+        setConflict(archived);
+        setError(
+          archived
+            ? "Список уже закрыт — расход по нему создан."
+            : domainMessage(ui.code, "Список больше недоступен — расход не создан."),
+        );
         // Re-read the list so its `expense` (and its archived state) arrive; the button below
         // appears as soon as they do.
         void queryClient.invalidateQueries({ queryKey: queryKeys.shoppingList(list.id) });
