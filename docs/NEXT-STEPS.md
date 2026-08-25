@@ -12,18 +12,21 @@ Everything below is what is NOT done. Ordered by what actually matters before th
 
 ## 1. Before the trip — needs the author, not code
 
-### 1.1 Monitoring is not wired — this is the real gap
+### 1.1 Monitoring — DONE 2026-08-25 (heartbeats), Sentry still open
 
-`BACKUP_HEARTBEAT_URL`, `BACKUP_ERROR_URL`, `GC_HEARTBEAT_URL` and `SENTRY_DSN` are all empty in
-`/opt/tbp/.env`. A backup job that quietly **stops running** produces no logs to look wrong, so
-today nothing would notice.
+`BACKUP_HEARTBEAT_URL`, `BACKUP_ERROR_URL`, `GC_HEARTBEAT_URL` and the fourth variable this list
+never mentioned, `BACKUP_NOTIFICATION_URL` (the offsite copy's shoutrrr sink), are now wired to
+three healthchecks.io checks and the three services were recreated. Proven by doing rather than
+by reading: the recreated `db-backup` fired its post-backup webhook and logged `OK`, `gc`'s silent
+`urlopen` ping landed, and a deliberate `/fail` turned the offsite check red and sent the mail.
+See `docs/DEPLOY.md` §11 for what each check does **not** catch — the offsite one is a failure
+alarm only, and that is deliberate, not an oversight.
 
-This is not hypothetical: on the first production boot `db-backup` archived an **empty database**
-into the daily, weekly and monthly slots at once while logging `SQL backup created successfully`.
-That was caught by hand. The next one will not be.
+**`SENTRY_DSN` is still empty**, so an unhandled 500 still reaches nobody.
 
-- Sign up at healthchecks.io (free, no card), create three checks, paste the ping URLs into
-  those three variables, then `docker compose … up -d db-backup gc offsite-backup`.
+The reason this mattered is not hypothetical: on the first production boot `db-backup` archived an
+**empty database** into the daily, weekly and monthly slots at once while logging `SQL backup
+created successfully`. That was caught by hand. The next one would not have been.
 
 ### 1.2 Then, and only then: lock the R2 token to the server IP
 
@@ -50,10 +53,16 @@ An installed PWA is bound to its install origin. Installing from the old ngrok t
 It passes today against a small ledger. Re-run it a day or two into the trip, when there are real
 expenses and receipts — that is the run that proves content rather than mechanism.
 
-### 1.6 Housekeeping
+### 1.6 Housekeeping — DONE 2026-08-25
 
-- Delete the test trip **«Тест Клод»** (trip id 2) — it was created during the UX pass and has two
-  expenses and a settlement in it.
+Two test trips were disabled, not one: **«Test trip»** (id 1) and **«Тест Клод»** (id 2). Both
+were solo — the owner was their only member — which is what distinguished them from the two live
+trips, **«Гомель бичез»** (id 3, four members) and **«Corfu trip»** (id 4, three members), which
+were left alone.
+
+Done through `apps.audit.services.disable` rather than the ORM, so each one is an ordinary audited
+soft-delete with an actor and a reason and can be restored: audit rows 75 and 76,
+`disable | trips.trip | actor 1`.
 
 ---
 

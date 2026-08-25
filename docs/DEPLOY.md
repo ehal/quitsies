@@ -444,21 +444,46 @@ $COMPOSE run --rm --entrypoint sh gc -c \
   'python manage.py cleanup_idempotency_keys --dry-run'           # preview, deletes nothing
 ```
 
+### Heartbeats — wired 2026-08-25, and what each one does and does NOT catch
+
+Three healthchecks.io checks, all alerting by e-mail. The ping URLs are capability URLs (anyone
+holding one can ping it), so they live in `/opt/tbp/.env` and are deliberately NOT written down
+here -- read them off the server, or off the healthchecks dashboard.
+
+| check | fed by | period / grace | catches |
+|---|---|---|---|
+| `tbp-db-backup` | `BACKUP_HEARTBEAT_URL` (success) + `BACKUP_ERROR_URL` (`/fail`) | 1 day / 2 h | the nightly dump failing **and** the nightly dump silently stopping |
+| `tbp-gc` | `GC_HEARTBEAT_URL` | 1 day / 3 h | the idempotency sweep dying or wedging |
+| `tbp-offsite-backup` | `BACKUP_NOTIFICATION_URL` (shoutrrr `generic+…/fail`) | 365 days / 2 h | the offsite copy **failing** -- and nothing else, see below |
+
+**Why the offsite check has a 365-day period, which looks like a mistake and is not.** The
+`offen/docker-volume-backup` container runs at `NOTIFICATION_LEVEL: error`, so it notifies only
+when a run FAILS -- it never sends a success ping. A check fed only by `/fail` must therefore have
+no meaningful dead-man's timer, or it goes red every single day while the copy is perfectly fine.
+The cost of that choice is stated plainly: **an offsite job that silently stops running is not
+covered by anything.** What *is* covered is the whole box going down, because then `tbp-db-backup`
+falls silent too. Closing the remaining hole means either flipping the container to
+`NOTIFICATION_LEVEL: info` (and losing the ability to tell success from failure, since both would
+ping the same URL) or pinging from outside the container -- neither is worth doing blind.
+
+Proven on 2026-08-25, not assumed: recreating `db-backup` fired the post-backup webhook and the
+log shows `OK` from hc-ping; the `gc` sweep's silent `urlopen` ping landed too (both checks went
+green within seconds); and a deliberate `POST …/fail` turned `tbp-offsite-backup` red and sent the
+alert mail, after which a success ping cleared it. An alarm nobody has ever seen fire is not an
+alarm.
+
 ### Still missing (do these before a trip you actually depend on)
 
-- **Monitoring is not wired.** `BACKUP_HEARTBEAT_URL`, `BACKUP_ERROR_URL`, `GC_HEARTBEAT_URL` and
-  `SENTRY_DSN` are all empty, so a backup job that quietly stops running is currently
-  undetectable -- which is its normal failure mode, because a job that does not run produces no
-  logs to look wrong. Needs a healthchecks.io account (free, no card).
+- **Sentry is not wired.** `SENTRY_DSN` is still empty, so an unhandled 500 reaches nobody -- it
+  exists only in the container log until that log rotates away. Needs a Sentry account; mind the
+  quota caveat in §11 (a flapping database emits one event per healthcheck per worker).
+- **Nothing actively polls `/api/healthz/`.** healthchecks.io is a *passive* heartbeat service: it
+  notices jobs that stop calling it, not a web app that starts returning 502. The uptime monitor
+  described at the top of §11 (Better Stack / UptimeRobot, keyword check on `"database":"ok"`) is
+  still a separate signup that has not been done.
 - **The R2 token has no client-IP filter.** Adding one (to the server's address) would make a
-  leaked token useless elsewhere. Do it only *after* a heartbeat exists: without one, a filter
-  that breaks takes the backups down silently, which is a worse failure than the one it prevents.
-- **Re-run §10 once there is real data.** It passes today, but against an empty ledger, which
-  exercises the mechanism and not the content. Create a trip, add a few expenses, then run it
-  again -- that is the run that means something.
-- **Raise `SECURE_HSTS_SECONDS`** from 300 to `31536000` after real browser use, then
-  `docker compose ... up -d web`. Not before: a year of `includeSubDomains` on an unverified host
-  cannot be undone from a phone.
+  leaked token useless elsewhere. The heartbeat precondition is now satisfied, so this is
+  unblocked.
 
 ---
 
@@ -476,6 +501,14 @@ The backup chain is proven end to end against Cloudflare R2, not a stand-in: dum
 upload, then pulled back down, refused a wrong passphrase, decrypted with the right one, and the
 dump inside counted 33 tables against 33 in the live database. §10 restores it into a scratch
 database and passes.
+
+Two later steps that the list above used to carry as "pending" are done, and are recorded here so
+the next reader does not redo them. **`SECURE_HSTS_SECONDS` is `31536000`** (raised 2026-08-20
+after real browser use, header confirmed live) -- a one-way door, already walked through. And
+**§10 was re-run against real trip data**, not the empty ledger it first passed on: 2 expenses /
+2 payments / 1 active settlement / 4 persons / 0 unbalanced, per-table row counts matching the
+live database including the audit entries, and the R2 archive pulled back down contained both the
+dumps and `media/receipts/…` -- so the media really is off-box.
 
 Two ordering bugs were found by doing that rather than trusting the logs, both fixed
 (`0861eda`, `0d1015c`): `gc` and `db-backup` each waited only on Postgres being healthy, which
