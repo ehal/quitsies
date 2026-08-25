@@ -9,7 +9,14 @@
 
 import { describe, expect, it } from "vitest";
 
-import { domainCodeToStep, domainMessage, isLoginCredentialsError, toUiError } from "./errors";
+import {
+  domainCodeToStep,
+  domainMessage,
+  isClientAnswer,
+  isLoginCredentialsError,
+  isNotFound,
+  toUiError,
+} from "./errors";
 
 /** Build an axios-style error with a response status + body. */
 function axiosError(status: number, data?: unknown, url?: string) {
@@ -67,6 +74,54 @@ describe("toUiError — status/shape → UiError", () => {
 
   it("a network error (no response) → retry", () => {
     expect(toUiError({ message: "Network Error" }).kind).toBe("retry");
+  });
+});
+
+// --------------------------------------------------------------------------- //
+// isClientAnswer — the retry predicate. This is the guard on a 25-second bug.
+// --------------------------------------------------------------------------- //
+describe("isClientAnswer — what the retry predicate refuses to repeat", () => {
+  it.each([404, 403])("%i is an ANSWER — asking again cannot change it", (status) => {
+    expect(isClientAnswer(axiosError(status))).toBe(true);
+  });
+
+  it.each([500, 502, 503])("%i is a fault, not an answer — it stays retryable", (status) => {
+    expect(isClientAnswer(axiosError(status))).toBe(false);
+  });
+
+  it("a network error (no response at all) stays retryable", () => {
+    expect(isClientAnswer({ message: "Network Error" })).toBe(false);
+    expect(isClientAnswer(null)).toBe(false);
+  });
+
+  // THE REGRESSION GUARD. Widening this predicate to «never retry any 4xx» looks tidier and would
+  // silently delete the interceptor's last-chance path: a second tab can rotate the refresh cookie
+  // a millisecond before ours does, and the outer retry is the final opportunity to pick the fresh
+  // cookie up instead of evicting a live session to /login. If you came here to add 401, read
+  // isClientAnswer's docblock and api/client.ts first — then don't.
+  it("401 is DELIBERATELY retryable — it is the second-tab cookie-rotation rescue", () => {
+    expect(isClientAnswer(axiosError(401))).toBe(false);
+  });
+
+  it("400/409 are mutation rejections and never reach a query — not this predicate's business", () => {
+    expect(isClientAnswer(axiosError(400))).toBe(false);
+    expect(isClientAnswer(axiosError(409))).toBe(false);
+  });
+});
+
+describe("isNotFound — the 404 that means «удалили ИЛИ не ваше»", () => {
+  it("is true only for 404", () => {
+    expect(isNotFound(axiosError(404))).toBe(true);
+    expect(isNotFound(axiosError(403))).toBe(false);
+    expect(isNotFound(axiosError(500))).toBe(false);
+    expect(isNotFound({ message: "Network Error" })).toBe(false);
+  });
+
+  // The trip permission raises Http404 rather than 403 so a stranger cannot confirm a trip exists,
+  // which is why a trip route's no-access reading has to come from the STATUS and not from
+  // toUiError's `forbidden` kind — that kind is unreachable there.
+  it("a 404 still maps to the retryable UiError kind — the screens read the status directly", () => {
+    expect(toUiError(axiosError(404)).kind).toBe("retry");
   });
 });
 

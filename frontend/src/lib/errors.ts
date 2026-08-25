@@ -56,6 +56,47 @@ export function toUiError(e: unknown): UiError {
   return { kind: "retry" }; // 5xx or no response (network)
 }
 
+/** The HTTP status carried by an axios-style error, if there is a response at all. */
+export function httpStatus(e: unknown): number | undefined {
+  return (e as HttpErrorLike | null | undefined)?.response?.status;
+}
+
+/**
+ * True for the 404 a membership-scoped lookup returns for a row that is missing OR foreign.
+ *
+ * The two are INDISTINGUISHABLE on purpose: apps/common/permissions.py raises `Http404("trip not
+ * found")` rather than returning False, so a stranger cannot confirm a trip exists. Any screen that
+ * renders this must therefore MERGE the two readings — «удалили ИЛИ нет доступа» — because the
+ * client genuinely cannot tell, and picking one would be a guess printed as a fact.
+ *
+ * Deliberately NOT a new `UiError` kind: adding one would silently re-route every `ui.kind` call
+ * site, and one of them (`useTickQueue`'s `kind === "retry"`) decides whether an offline shopping
+ * tick is re-queued or dropped. The status is read directly instead, exactly as ExpenseDetailPage
+ * and ShoppingError already do.
+ */
+export function isNotFound(e: unknown): boolean {
+  return httpStatus(e) === 404;
+}
+
+/**
+ * A 403/404 — the server ANSWERED; repeating the question cannot change the answer.
+ *
+ * THIS IS THE RETRY PREDICATE'S ENTIRE VOCABULARY, AND 401 IS DELIBERATELY OUT OF IT. Not because
+ * a 401 must be retried for the session refresh to work — it must not: the refresh-once-then-replay
+ * lives wholly inside the axios response interceptor (api/client.ts), which settles the promise
+ * only after it has already refreshed and re-sent, so react-query never sees the 401 that a good
+ * refresh cured. It is out because of the LAST-CHANCE path that interceptor documents: a second tab
+ * can rotate the refresh cookie a millisecond before ours does, and an outer retry is the final
+ * opportunity to pick the fresh cookie up instead of evicting a live session to /login.
+ *
+ * Widening this to «never retry any 4xx» would delete that rescue for no gain — 400/409 do not
+ * reach a QUERY at all (they are mutation rejections, and mutations already default to no retry).
+ */
+export function isClientAnswer(e: unknown): boolean {
+  const status = httpStatus(e);
+  return status === 404 || status === 403;
+}
+
 /**
  * Plain-Russian text for the domain rejection codes the app can actually surface.
  *

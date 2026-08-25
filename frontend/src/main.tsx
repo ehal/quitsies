@@ -17,6 +17,7 @@ import "./styles/bookings.css";
 
 import { router } from "./app/routes";
 import { SessionProvider } from "./app/SessionProvider";
+import { isClientAnswer } from "./lib/errors";
 
 // The single QueryClient for the whole SPA. Defaults: the ['me'] auth bootstrap MUST NOT retry
 // (a 401 should fail fast to the /login redirect, not thrash the endpoint — set per-query in
@@ -28,6 +29,22 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       refetchOnWindowFocus: false,
+      // A 403/404 IS AN ANSWER, NOT A BLIP. TanStack's default `retry: 3` spent four attempts and
+      // 1s/2s/4s of backoff on the immediate 404 that /trips/<missing-or-foreign>/... returns — and
+      // the trip subtree fires four such queries at once (trip + persons in ActiveTripProvider,
+      // balances + reminders in BalancesPage), so the screen sat on its skeleton for ~25 SECONDS
+      // and then offered «Не получилось загрузить … [Повторить]»: a transient-failure reading for a
+      // permanent answer, behind a button that can only 404 again. Measured in a browser, not
+      // reasoned about.
+      //
+      // It belongs HERE rather than per-query, for two reasons. Every trip-scoped screen inherits
+      // the same 404 from the same provider; and a per-query `retry` OUTRANKS the `retry: false`
+      // that all ~37 component tests build their QueryClient with, so putting it on the balances or
+      // trip query would make those suites really spend the backoff and go flaky.
+      //
+      // 401 IS NOT IN THE PREDICATE, and that is load-bearing — see lib/errors.isClientAnswer.
+      // 5xx and network failures keep the full three retries.
+      retry: (failureCount, error) => !isClientAnswer(error) && failureCount < 3,
       // FE-01/FE-04: default networkMode "online" PAUSES a query when navigator.onLine is false —
       // status stays 'pending' with fetchStatus 'paused', so isLoading is false AND data is
       // undefined. Every screen's loading/error/empty branches then all evaluate false at once, and
