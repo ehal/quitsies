@@ -327,6 +327,24 @@ h1,h2,h3,h4 { font-family: var(--font-display); }
 .input-affix .affix { position: absolute; left: var(--sp-4); color: var(--fg-subtle); font-weight: 600; pointer-events: none; }
 .input-affix .input { padding-left: 30px; }
 
+/* ---- password box + reveal toggle -------------------------
+   Lifted out of AuthPage.module.css when the profile screen grew its own password field: the
+   button is a <RevealButton> primitive now, and a primitive cannot reach into a screen's module.
+   44x44 is the tap target, and the input reserves room for it so a long password never slides
+   under the eye. */
+.input-wrap { position: relative; }
+.input-wrap .input { padding-right: 52px; }
+.reveal-btn {
+  position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
+  width: 44px; height: 44px; border: 0; background: transparent; color: var(--fg-subtle);
+  cursor: pointer; display: grid; place-items: center; border-radius: var(--r-sm);
+  transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+}
+.reveal-btn:hover { color: var(--fg-muted); background: var(--surface-sunken); }
+.reveal-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
+.reveal-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.reveal-btn svg { width: 20px; height: 20px; }
+
 /* ---- participant chip (the ONLY pill) --------------------- */
 .chip {
   display: inline-flex; align-items: center; gap: var(--sp-2);

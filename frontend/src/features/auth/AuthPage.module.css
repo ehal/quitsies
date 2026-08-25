@@ -119,43 +119,6 @@
 }
 
 /* password field with reveal control */
-.inputWrap {
-  position: relative;
-}
-.inputWrap input {
-  padding-right: 52px;
-}
-.revealBtn {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  transform: translateY(-50%);
-  width: 44px;
-  height: 44px;
-  border: 0;
-  background: transparent;
-  color: var(--fg-subtle);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  border-radius: var(--r-sm);
-  transition:
-    color var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out);
-}
-.revealBtn:hover {
-  color: var(--fg-muted);
-  background: var(--surface-sunken);
-}
-.revealBtn:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--accent-ring);
-}
-.revealBtn svg {
-  width: 20px;
-  height: 20px;
-}
-
 .submitRow {
   margin-top: var(--sp-6);
 }

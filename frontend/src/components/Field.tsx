@@ -95,4 +95,58 @@ export function Select({ invalid = false, className, children, ...rest }: Select
   );
 }
 
+// --------------------------------------------------------------------------- //
+// RevealButton — the 44x44 password visibility toggle (`.reveal-btn`).         //
+// --------------------------------------------------------------------------- //
+
+export interface RevealButtonProps {
+  /** Whether the password is currently legible. Drives both the glyph and `aria-pressed`. */
+  shown: boolean;
+  onToggle: () => void;
+  /** Greyed out while the surrounding form is submitting. */
+  disabled?: boolean;
+}
+
+/**
+ * The eye that turns a password box legible, and back.
+ *
+ * IT IS A PRIMITIVE BECAUSE TWO SCREENS NEED IT. It began inside AuthPage, which is where the
+ * product decided a NEW password is typed with the option to look at it — and the profile's
+ * change-password box is the same job for the same reason, only more so: the person using it has
+ * just proved they cannot remember passwords, and a masked box that silently disagrees with its
+ * confirm field is the cheapest way to send them round again.
+ *
+ * `aria-pressed` rather than a label change alone: the control is a toggle whose STATE is the
+ * information, and the accessible name says which way pressing it will go.
+ *
+ * Place it inside a `.input-wrap` next to an `<Input>` — that wrapper is what positions it and
+ * reserves the padding so text never runs under it.
+ */
+export function RevealButton({ shown, onToggle, disabled }: RevealButtonProps) {
+  return (
+    <button
+      type="button"
+      className="reveal-btn"
+      aria-pressed={shown}
+      aria-label={shown ? "Скрыть пароль" : "Показать пароль"}
+      disabled={disabled}
+      onClick={onToggle}
+    >
+      {shown ? (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="M3 3l18 18" />
+          <path d="M10.6 6.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9" />
+          <path d="M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4.3-1" />
+          <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
 export default Field;

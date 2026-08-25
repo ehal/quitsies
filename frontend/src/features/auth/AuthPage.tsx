@@ -27,7 +27,7 @@ import { queryKeys } from "../../api/queryKeys";
 import { login, register as registerAccount } from "../../api/auth";
 import { isLoginCredentialsError, toUiError } from "../../lib/errors";
 import { clearPerUserLocalState } from "../../lib/useLogout";
-import { Banner, BrandLockup, Button, Field, Input, Segmented } from "../../components";
+import { Banner, BrandLockup, Button, Field, Input, RevealButton, Segmented } from "../../components";
 import { loginSchema, registerSchema } from "./authSchemas";
 import type { LoginValues, RegisterValues } from "./authSchemas";
 import styles from "./AuthPage.module.css";
@@ -230,7 +230,7 @@ function LoginForm({
       </Field>
 
       <Field htmlFor="password" label="Пароль" error={errors.password?.message}>
-        <div className={styles.inputWrap}>
+        <div className="input-wrap">
           <Input
             id="password"
             type={shown ? "text" : "password"}
@@ -313,7 +313,7 @@ function RegisterForm({
       </Field>
 
       <Field htmlFor="password1" label="Пароль" error={errors.password1?.message}>
-        <div className={styles.inputWrap}>
+        <div className="input-wrap">
           <Input
             id="password1"
             type={shown ? "text" : "password"}
@@ -346,34 +346,6 @@ function RegisterForm({
   );
 }
 
-// --------------------------------------------------------------------------- //
-// RevealButton — 44x44 password visibility toggle (icon-only; aria-pressed).   //
-// --------------------------------------------------------------------------- //
-function RevealButton({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      className={styles.revealBtn}
-      aria-pressed={shown}
-      aria-label={shown ? "Скрыть пароль" : "Показать пароль"}
-      onClick={onToggle}
-    >
-      {shown ? (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-          <path d="M3 3l18 18" />
-          <path d="M10.6 6.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9" />
-          <path d="M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4.3-1" />
-          <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
-        </svg>
-      ) : (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
-          <circle cx="12" cy="12" r="3" />
-        </svg>
-      )}
-    </button>
-  );
-}
 
 // --------------------------------------------------------------------------- //
 // BrandPanel — the warm left/top brand + value pitch (decorative, shell-free). //

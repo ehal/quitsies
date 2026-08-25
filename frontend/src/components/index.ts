@@ -23,8 +23,8 @@ export type { ButtonProps, ButtonVariant, ButtonSize } from "./Button";
 export { Card } from "./Card";
 export type { CardProps } from "./Card";
 
-export { Field, Input, Select } from "./Field";
-export type { FieldProps, InputProps, SelectProps } from "./Field";
+export { Field, Input, RevealButton, Select } from "./Field";
+export type { FieldProps, InputProps, RevealButtonProps, SelectProps } from "./Field";
 
 export { Chip } from "./Chip";
 export type { ChipProps } from "./Chip";
