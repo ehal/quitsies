@@ -419,16 +419,34 @@ def test_attach_receipt_cleans_orphan_on_failure(monkeypatch, receipt_storage):
 # --------------------------------------------------------------------------- #
 # CONFIG-INFRA-1 — auth endpoints are throttled (login scope = 10/min).
 # --------------------------------------------------------------------------- #
+def _rate(scope: str) -> int:
+    """The configured per-minute allowance for a throttle scope.
+
+    Read rather than hardcoded: the login budget is a PRODUCT number (it has to fit a group behind
+    one café NAT) and it has already moved once. A test that pins the number argues about the wrong
+    thing and goes red on a deliberate change; what these tests are for is that the ROUTE is bound
+    to the tight scope at all.
+    """
+    from django.conf import settings
+
+    rate = settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"][scope]
+    count, _, period = rate.partition("/")
+    assert period == "min", f"{scope} is not a per-minute rate ({rate}); this helper assumes minutes"
+    return int(count)
+
+
 def test_login_endpoint_is_throttled(api_client):
-    # 10 attempts are allowed; the 11th is rate-limited (cache.clear() in conftest gives this
-    # test a fresh budget). Bad credentials still consume a slot (the throttle precedes the view).
+    # The budget is allowed in full; one attempt past it is rate-limited (cache.clear() in conftest
+    # gives this test a fresh budget). Bad credentials still consume a slot — the throttle runs
+    # before the view.
+    limit = _rate("login")
     statuses = []
-    for _ in range(11):
+    for _ in range(limit + 1):
         resp = api_client.post(
             "/api/auth/login/", {"email": "nobody@example.com", "password": "x"}, format="json"
         )
         statuses.append(resp.status_code)
-    assert 429 in statuses, f"expected a 429 within 11 login attempts, got {statuses}"
+    assert 429 in statuses, f"expected a 429 within {limit + 1} login attempts, got {statuses}"
 
 
 def test_settlement_put_patch_is_405_not_500(api_client):
@@ -447,14 +465,23 @@ def test_settlement_put_patch_is_405_not_500(api_client):
 
 
 def test_login_no_trailing_slash_is_also_throttled(api_client):
-    """AUDIT-AUTH-THROTTLE-1: the NO-trailing-slash /api/auth/login must hit the tight login scope
-    (10/min), not fall through to the looser dj-rest-auth library view (30/min). Otherwise a
-    credential-stuffer just drops the slash to triple the budget."""
+    """AUDIT-AUTH-THROTTLE-1: the NO-trailing-slash /api/auth/login must hit the tight `login`
+    scope, not fall through to the looser dj-rest-auth library view. Otherwise a credential-stuffer
+    drops one character and buys a bigger budget."""
+    limit = _rate("login")
+    # THE PRECONDITION THAT MAKES THE ASSERTION BELOW MEAN ANYTHING, and it is not hypothetical:
+    # raising `login` to exactly the library rate left this test passing while proving nothing,
+    # because at `limit + 1` attempts BOTH scopes 429. It is asserted rather than commented so the
+    # next person to move the number is told, instead of quietly losing the guard.
+    assert limit < _rate("dj_rest_auth"), (
+        "the login scope must stay strictly tighter than dj_rest_auth's, or a fall-through to the "
+        "library view is indistinguishable from the override working"
+    )
     statuses = [
         api_client.post(
             "/api/auth/login", {"email": "nobody@example.com", "password": "x"}, format="json"
         ).status_code
-        for _ in range(11)
+        for _ in range(limit + 1)
     ]
     assert 429 in statuses, f"no-slash login must be throttled at the login scope, got {statuses}"
 

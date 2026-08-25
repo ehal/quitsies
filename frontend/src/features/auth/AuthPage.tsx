@@ -25,7 +25,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "../../api/queryKeys";
 
 import { login, register as registerAccount } from "../../api/auth";
-import { isLoginCredentialsError, toUiError } from "../../lib/errors";
+import { httpStatus, isLoginCredentialsError, toUiError } from "../../lib/errors";
 import { clearPerUserLocalState } from "../../lib/useLogout";
 import { Banner, BrandLockup, Button, Field, Input, RevealButton, Segmented } from "../../components";
 import { loginSchema, registerSchema } from "./authSchemas";
@@ -36,6 +36,7 @@ type Mode = "login" | "register";
 
 const INVALID_CREDENTIALS = "Неверный email или пароль";
 const GENERIC_ERROR = "Что-то пошло не так. Попробуйте ещё раз";
+const TOO_MANY_ATTEMPTS = "Слишком много попыток входа. Подождите минуту и попробуйте снова.";
 
 /**
  * Validate a ?next= return target. Honor it ONLY when it is a same-origin RELATIVE path
@@ -208,6 +209,15 @@ function LoginForm({
       // A LOGIN 400 = invalid credentials → inline, NEVER a refresh/redirect (Pitfall 2).
       if (isLoginCredentialsError(e, "/auth/login/")) {
         setServerError(INVALID_CREDENTIALS);
+        return;
+      }
+      // 429 BEFORE the generic branch, because the generic sentence is «попробуйте ещё раз» — an
+      // invitation to do the one thing that cannot work. The login bucket is per-IP, and a group
+      // signing in from one café NAT is exactly who reaches it: the person refused here has very
+      // likely typed everything correctly, so «неверный пароль» would be a lie and «что-то пошло
+      // не так» would send them hammering. Name the wait instead.
+      if (httpStatus(e) === 429) {
+        setServerError(TOO_MANY_ATTEMPTS);
         return;
       }
       const ui = toUiError(e);

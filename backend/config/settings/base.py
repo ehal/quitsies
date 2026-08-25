@@ -173,7 +173,30 @@ REST_FRAMEWORK = {
     ),
     "DEFAULT_THROTTLE_RATES": {
         "anon": "60/min",
-        "login": "10/min",
+        # 25, not 10, AND THE REASON IS THE PRODUCT'S OWN SHAPE. The bucket is per-IP (see
+        # NUM_PROXIES above), and this app is used by GROUPS — six people on a trip, sitting in one
+        # café behind one NAT, install it the same evening and sign in within the same minute. At
+        # 10/min a couple of mistyped passwords between them exhausted the budget for everybody,
+        # and the person who typed theirs correctly was the one refused. That is not a rate limit
+        # doing its job; it is a rate limit fired at the wrong target.
+        #
+        # What it costs: an attacker guessing one account from one address goes from 14k to 43k
+        # attempts a day — a difference that changes nothing, because AUTH_PASSWORD_VALIDATORS
+        # already rules out everything a list of 43k guesses contains, and anyone serious rotates
+        # addresses anyway. The limit's real job is stopping a naive flood, and 30/min still does.
+        #
+        # The RIGHT fix is a bucket keyed on the submitted e-mail as well as the address, so six
+        # strangers behind one NAT never share a budget while an attacker hammering one account
+        # still hits a wall. That is a custom throttle class and it is worth doing; this number is
+        # the honest stopgap until then, not a substitute for it.
+        #
+        # WHY 25 AND NOT 30: it MUST stay strictly below `dj_rest_auth` below. The no-trailing-slash
+        # /api/auth/login used to fall through to dj-rest-auth's own looser library view, letting a
+        # credential-stuffer drop one character and triple the budget; the override that closed that
+        # is guarded by a test which detects the fall-through by RATE. Equalise the two numbers and
+        # that test still passes while proving nothing — which is exactly what happened when this
+        # line was first raised to 30.
+        "login": "25/min",
         "register": "20/hour",
         "refresh": "60/min",
         # dj-rest-auth's own views (logout, password reset/change, MFA) carry a built-in

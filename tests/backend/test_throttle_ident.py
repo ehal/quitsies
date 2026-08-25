@@ -139,3 +139,26 @@ def test_the_production_overlay_trusts_exactly_its_two_proxies():
     root = pathlib.Path(__file__).resolve().parents[2]
     template = (root / ".env.prod.example").read_text(encoding="utf-8")
     assert "NUM_PROXIES=2" in template
+
+
+@pytest.mark.django_db
+def test_login_budget_fits_a_group_behind_one_nat():
+    """The login bucket is per-IP, and this app is used by GROUPS sharing one.
+
+    Six people on a trip install the app the same evening from the same café. At 10/min a couple of
+    mistyped passwords between them exhausted the budget for EVERYBODY, and the person who typed
+    theirs correctly was the one refused — a rate limit firing at the wrong target.
+
+    Pinned as a floor rather than an exact value: the number may rise again, and a test that breaks
+    on an increase would be arguing the wrong way. What must never happen is a silent DROP back
+    under what one group needs in its first minute.
+    """
+    from django.conf import settings
+
+    rate = settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["login"]
+    count, _, period = rate.partition("/")
+    assert period == "min", f"the group-size reasoning below assumes a per-minute window, got {rate}"
+    # Six people, and room for a couple of fumbled attempts each.
+    assert int(count) >= 24, (
+        f"login rate {rate} is below what six people behind one NAT need to sign in together"
+    )

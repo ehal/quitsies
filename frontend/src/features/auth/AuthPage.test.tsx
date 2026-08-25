@@ -177,4 +177,27 @@ describe("AuthPage — register", () => {
     });
     expect(body).not.toHaveProperty("name");
   });
+
+  it("names the wait on a 429 instead of inviting another doomed attempt", async () => {
+    // The login bucket is per-IP and a group signs in from one café NAT, so the person refused
+    // here has very likely typed everything correctly. «Неверный email или пароль» would be a lie
+    // and «попробуйте ещё раз» would send them hammering the wall.
+    server.use(
+      http.post("*/api/auth/login/", () =>
+        HttpResponse.json({ detail: "Request was throttled." }, { status: 429 }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderAuth("/login");
+
+    await user.type(screen.getByLabelText("Почта"), "REDACTED-EMAIL");
+    await user.type(screen.getByLabelText("Пароль"), "opensesame");
+    await user.click(screen.getByRole("button", { name: /Войти/ }));
+
+    expect(await screen.findByText(/Слишком много попыток входа/)).toBeInTheDocument();
+    expect(screen.queryByText("Неверный email или пароль")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Что-то пошло не так/)).not.toBeInTheDocument();
+  });
+
 });
