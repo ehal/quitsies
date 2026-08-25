@@ -382,12 +382,19 @@ describe("BalancesPage — error", () => {
     // user's own tap replaced the error with a BLANK PAGE first, then a skeleton, for the whole
     // retry cycle. Measured in a browser at ~25 seconds. A blank balances screen reads as «долгов
     // нет», which is the one lie this app must never tell.
-    let release: (() => void) | null = null;
+    // The gate is a PROPERTY, not a `let`: TypeScript's control-flow analysis cannot see an
+    // assignment that happens inside a Promise executor, so a bare `let release = null` narrows to
+    // `never` by the time it is called and `--noEmit` fails on it.
+    const gate: { release: (() => void) | null } = { release: null };
     let calls = 0;
     server.use(
       http.get("*/api/trips/:id/balances/", async () => {
         calls += 1;
-        if (calls >= 2) await new Promise<void>((resolve) => (release = resolve));
+        if (calls >= 2) {
+          await new Promise<void>((resolve) => {
+            gate.release = resolve;
+          });
+        }
         return new HttpResponse(null, { status: 500 });
       }),
     );
@@ -406,7 +413,7 @@ describe("BalancesPage — error", () => {
     expect(screen.getByRole("button", { name: "Повторяем…" })).toBeDisabled();
     expect(document.querySelector('[aria-busy="true"]')).toBeNull();
 
-    release?.();
+    gate.release?.();
     // A retry that ALSO fails hands the button back rather than stranding it busy.
     await waitFor(() => expect(screen.getByRole("button", { name: "Повторить" })).toBeEnabled());
   });
