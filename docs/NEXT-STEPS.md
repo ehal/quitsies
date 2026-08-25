@@ -28,13 +28,16 @@ The reason this mattered is not hypothetical: on the first production boot `db-b
 **empty database** into the daily, weekly and monthly slots at once while logging `SQL backup
 created successfully`. That was caught by hand. The next one would not have been.
 
-### 1.2 Then, and only then: lock the R2 token to the server IP
+### 1.2 R2 token locked to the server IP — DONE 2026-08-25
 
-The token `tbp-offsite-backup` has no client-IP filter. Adding one (Cloudflare → R2 → API tokens →
-edit → Client IP Address Filtering → `REDACTED-VPS-IP`) makes a leaked token useless anywhere else.
+`tbp-offsite-backup` carries an include filter of `REDACTED-VPS-IP/32`. Done AFTER 1.1, which was
+the whole point of the ordering: without a heartbeat a broken filter takes the backups down
+silently, and with one it fails loudly.
 
-**Do this only after 1.1.** Without a heartbeat, an IP filter that breaks takes the backups down
-silently — a worse failure than the one it prevents.
+Two checks before saving, because this failure mode hides: the egress IP was read from inside the
+`offsite-backup` CONTAINER as well as from the host (both `REDACTED-VPS-IP` — it is the container
+that talks to R2), and a real `backup` run afterwards uploaded and listed the existing archives.
+If the VPS ever changes address, this filter has to move with it. See `docs/DEPLOY.md`.
 
 ### 1.3 Invite the other five people
 

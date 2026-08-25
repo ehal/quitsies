@@ -481,9 +481,28 @@ alarm.
   notices jobs that stop calling it, not a web app that starts returning 502. The uptime monitor
   described at the top of §11 (Better Stack / UptimeRobot, keyword check on `"database":"ok"`) is
   still a separate signup that has not been done.
-- **The R2 token has no client-IP filter.** Adding one (to the server's address) would make a
-  leaked token useless elsewhere. The heartbeat precondition is now satisfied, so this is
-  unblocked.
+*(The R2 client-IP filter that used to sit here was applied 2026-08-25 — see below.)*
+
+### R2 token locked to the server — done 2026-08-25
+
+`tbp-offsite-backup` now carries a Client IP Address Filtering **include** of
+`REDACTED-VPS-IP/32` (Cloudflare normalises a bare address to /32). A leaked token is useless
+anywhere but the box.
+
+The order mattered and was kept: heartbeats first. Without one, a filter that breaks takes the
+backups down **silently**; with one, a broken token makes the offsite run fail, which pings
+`/fail` and mails. Two checks before saving, because this is the failure mode that hides:
+
+- **the egress IP is the one being allowed** — `curl https://api.ipify.org` from the host AND
+  from inside the `offsite-backup` container, since it is the container that talks to R2. Both
+  answered `REDACTED-VPS-IP`. A container behind a different egress would have been locked out by
+  a filter that looks correct on the dashboard.
+- **a real run after the change** — `docker compose … exec offsite-backup backup` uploaded and
+  then LISTED the existing archives, so write and list both survive.
+
+Watch this if the VPS ever changes address (a Hetzner rebuild, a floating IP, an added proxy):
+the filter is now a thing that must move with it. Use `Edit` on the token, never `Roll` — rolling
+mints a new secret and `.env` would still hold the old one.
 
 ---
 
