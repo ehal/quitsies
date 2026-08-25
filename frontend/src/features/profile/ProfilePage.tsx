@@ -6,10 +6,16 @@
 // it was parked there because trip settings was the only settings surface that existed, and a
 // per-device preference living under «Настройки поездки» reads as a promise it never made.
 //
-// WHAT IS DELIBERATELY NOT HERE: the mockup draws «Сменить пароль» and «Удалить аккаунт» as
-// placeholder rows for future flows. Neither flow exists, and this codebase has a standing rule
-// against shipping controls that do nothing (FE-SHELL-1 removed an inert cog for the same reason).
-// They arrive with the flows behind them.
+// «Сменить пароль» ARRIVED WITH ITS FLOW BEHIND IT, exactly on the terms this header used to set:
+// the mockup drew it as a placeholder, the rule against shipping controls that do nothing kept it
+// out, and it is here now because the flow is real. It is also the ONLY password recovery this
+// product has — prod has no EMAIL_BACKEND, so there is no reset e-mail to fall back on and no
+// «Забыли пароль?» on the login screen to fall back to. What makes it work is that the server
+// asks for no old password (see api/auth.changePassword): being signed in IS the proof, so the
+// person locked out of a second browser fixes it from the one that still has the cookie.
+//
+// WHAT IS STILL DELIBERATELY NOT HERE: «Удалить аккаунт». That flow does not exist, and the same
+// rule keeps its row out until it does.
 //
 // The screen is deliberately shell-light: no bottom nav (the bar belongs to a trip and this is
 // above trips), a back chevron in the header, and no active nav item — «Без нижней навигации
@@ -20,11 +26,17 @@ import type { CSSProperties } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 
-import { deleteProfilePhoto, updateProfile, uploadProfilePhoto } from "../../api/auth";
+import {
+  changePassword,
+  deleteProfilePhoto,
+  revokeAllSessions,
+  updateProfile,
+  uploadProfilePhoto,
+} from "../../api/auth";
 import { queryKeys } from "../../api/queryKeys";
 import type { UserT } from "../../api/dto";
 import { useSession } from "../../app/SessionProvider";
-import { toUiError } from "../../lib/errors";
+import { httpStatus, toUiError } from "../../lib/errors";
 import { useLogout } from "../../lib/useLogout";
 import {
   cropFileToSquareJpeg,
@@ -40,6 +52,7 @@ import {
   Field,
   Icon,
   Input,
+  RevealButton,
   Sheet,
   ThemeChoice,
   Toast,
@@ -58,12 +71,25 @@ export function ProfilePage() {
   const queryClient = useQueryClient();
   const { user } = useSession();
   const signOut = useLogout();
+  // The same teardown, pointed at the endpoint that kills EVERY device's refresh token.
+  const signOutEverywhere = useLogout(revokeAllSessions);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const [photo, setPhoto] = useState<PhotoStage>({ kind: "idle" });
   const [name, setName] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
+  // The two password boxes. Local, never seeded from anywhere, and wiped on success — a password
+  // has no server value to fall back to and nothing else on this screen should be able to read it.
+  const [pw1, setPw1] = useState("");
+  const [pw2, setPw2] = useState("");
+  // Client-side complaints are shown only AFTER a submit attempt, so the field does not turn red
+  // while someone is still typing the eighth character of a perfectly good password.
+  const [pwTouched, setPwTouched] = useState(false);
+  // ONE toggle for BOTH boxes, the same way the register form does it: the pair only helps if you
+  // can compare them, and revealing one while the other stays masked is the worst of both.
+  const [pwShown, setPwShown] = useState(false);
 
   // The name field is UNCONTROLLED-until-touched: `null` means "show whatever the server says",
   // so a background ['me'] refetch is not fighting the cursor of someone mid-edit, and a rename
@@ -110,6 +136,57 @@ export function ProfilePage() {
       setToast("Имя сохранено");
     },
   });
+
+  // The two client-side checks, and nothing more — the SERVER owns what makes a password good
+  // enough (see passwordErrorText). `tooShort` restates one Django validator so the answer is
+  // instant; the rest cost a round trip, which is the right price for a rare rejection.
+  //
+  // NEITHER TEST GUARDS ON "the box is non-empty", and that is the point: both are shown only
+  // after a submit attempt (`pwTouched`), so an EMPTY field must produce the reason too. Guarding
+  // on length made the empty form the one case that answered a tap with silence — the precise
+  // frustration this screen exists to end.
+  const pwTooShort = pw1.length < PASSWORD_MIN_LENGTH;
+  // Second field's complaint waits until the first one is worth confirming, so an empty form says
+  // one thing rather than two.
+  const pwMismatch = !pwTooShort && pw1 !== pw2;
+  const pwReady = !pwTooShort && !pwMismatch;
+
+  const changePw = useMutation({
+    // ONE value, sent as both halves. The confirm box is a typo guard for the person, not a fact
+    // the server needs to re-derive — so `new_password1 === new_password2` always holds and every
+    // 400 that comes back is genuinely about the password's quality, never about a mismatch we
+    // already caught here.
+    mutationFn: () => changePassword(pw1),
+    onSuccess: () => {
+      setPw1("");
+      setPw2("");
+      setPwTouched(false);
+      setToast("Пароль изменён");
+    },
+  });
+
+  const submitPassword = () => {
+    setPwTouched(true);
+    if (!pwReady) return;
+    changePw.mutate();
+  };
+
+  /**
+   * Edit a password box, retiring any verdict the SERVER passed on the previous attempt.
+   *
+   * react-query holds `isError` until the next `mutate()`, so without the reset a rejected password
+   * kept its «такой пароль не подходит» under a field the person had already rewritten — a
+   * complaint about a string that is no longer on screen, which reads as «it refused this one too».
+   */
+  const editPassword = (set: (value: string) => void) => (value: string) => {
+    if (changePw.isError) changePw.reset();
+    // The client complaints go quiet too. `pwTouched` survives a FAILED attempt, so without this
+    // the first keystroke of the replacement password lands in a field that is already red and
+    // saying «Не короче 8 символов» — a verdict on one character, delivered to someone who is
+    // mid-way through typing. The next tap turns them back on.
+    setPwTouched(false);
+    set(value);
+  };
 
   const removePhoto = useMutation({
     mutationFn: deleteProfilePhoto,
@@ -352,6 +429,102 @@ export function ProfilePage() {
         </Card>
       </section>
 
+      {/* ── password ─────────────────────────────────────────────────────── */}
+      <section className={styles.block}>
+        <div className="section-label">
+          <h2 className="t-heading">Пароль</h2>
+        </div>
+        <Card>
+          {/* A REAL <form>, like every other input surface in this app. Two things ride on it that
+              an onClick cannot give: Enter (and the phone keyboard's «Готово») submits, and the
+              browser/password manager sees a submit it can offer to SAVE the new password from —
+              which matters more here than anywhere else, since the person using this screen just
+              proved they cannot remember passwords. */}
+          <form
+            className="card-pad"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitPassword();
+            }}
+          >
+            <Field
+              htmlFor="p-pw1"
+              label="Новый пароль"
+              hint="Старый пароль не нужен — вы уже вошли. Задайте здесь новый, и с ним можно будет войти в любом браузере."
+              error={
+                pwTouched && pw1.length === 0
+                  ? "Введите новый пароль."
+                  : pwTouched && pwTooShort
+                    ? `Не короче ${PASSWORD_MIN_LENGTH} символов.`
+                    : changePw.isError
+                      ? passwordErrorText(changePw.error)
+                      : undefined
+              }
+            >
+              <div className="input-wrap">
+                <Input
+                  id="p-pw1"
+                  type={pwShown ? "text" : "password"}
+                  autoComplete="new-password"
+                  placeholder="Придумайте пароль"
+                  invalid={pwTouched && (pwTooShort || changePw.isError)}
+                  disabled={changePw.isPending}
+                  value={pw1}
+                  onChange={(e) => editPassword(setPw1)(e.target.value)}
+                />
+                <RevealButton
+                  shown={pwShown}
+                  onToggle={() => setPwShown((s) => !s)}
+                  disabled={changePw.isPending}
+                />
+              </div>
+            </Field>
+            {/* THE FOUR RULES THE SERVER ACTUALLY ENFORCES — one line per validator in
+                settings.AUTH_PASSWORD_VALIDATORS, in the same order, and nothing else.
+                UserAttributeSimilarity / MinimumLength / CommonPassword / NumericPassword.
+
+                There is deliberately NO «заглавные буквы», «цифра» or «спецсимвол» line: Django's
+                defaults require none of those, and printing a rule the server does not check would
+                send people inventing complexity to satisfy a demand nobody is making — and then
+                leave them staring at a rejection whose real reason was never on screen. If a case
+                rule is ever wanted, it is a custom validator in settings FIRST, and this list
+                second. */}
+            <p className={styles.pwRulesLead}>Пароль должен быть:</p>
+            <ul className={styles.pwRules}>
+              <li>не короче {PASSWORD_MIN_LENGTH} символов</li>
+              <li>не только из цифр</li>
+              <li>не из числа самых распространённых — «qwerty123» не подойдёт</li>
+              <li>не похож на вашу почту</li>
+            </ul>
+            <Field
+              htmlFor="p-pw2"
+              label="Ещё раз"
+              error={pwTouched && pwMismatch ? "Пароли не совпадают." : undefined}
+            >
+              <Input
+                id="p-pw2"
+                type={pwShown ? "text" : "password"}
+                autoComplete="new-password"
+                placeholder="Повторите пароль"
+                invalid={pwTouched && pwMismatch}
+                disabled={changePw.isPending}
+                value={pw2}
+                onChange={(e) => editPassword(setPw2)(e.target.value)}
+              />
+            </Field>
+            {/* NOT disabled on an empty/invalid form: a disabled button explains nothing, and the
+                person who most needs this screen is already frustrated. The tap is what turns the
+                client-side complaints on (`pwTouched`), so the answer is the reason, not silence. */}
+            <Button type="submit" variant="primary" block disabled={changePw.isPending}>
+              {changePw.isPending ? "Сохраняем…" : "Сменить пароль"}
+            </Button>
+            <p className={styles.pwFootnote}>
+              Смена пароля не выйдет из аккаунта на других устройствах.
+            </p>
+          </form>
+        </Card>
+      </section>
+
       {/* ── theme (moved here from trip settings, Ф4 §P1) ────────────────── */}
       <section className={styles.block}>
         <div className="section-label">
@@ -377,6 +550,13 @@ export function ProfilePage() {
         <Button variant="ghost" block onClick={() => setConfirmSignOut(true)}>
           Выйти из аккаунта
         </Button>
+        {/* Below the ordinary sign-out, because it is the rarer and heavier of the two — and
+            separate from the password block on purpose: changing a password and evicting every
+            device answer different questions, and a screen that fused them would make the common
+            case (я забыл свой) drag the drastic one along with it. */}
+        <Button variant="ghost" block onClick={() => setConfirmRevoke(true)}>
+          Выйти на всех устройствах
+        </Button>
       </section>
 
       <Sheet
@@ -395,6 +575,34 @@ export function ProfilePage() {
             Выйти
           </Button>
           <Button variant="ghost" block onClick={() => setConfirmSignOut(false)}>
+            Отмена
+          </Button>
+        </div>
+      </Sheet>
+
+      <Sheet
+        open={confirmRevoke}
+        onClose={() => setConfirmRevoke(false)}
+        aria-labelledby="p-revoke-title"
+      >
+        <h2 className="t-title" id="p-revoke-title">
+          Выйти на всех устройствах?
+        </h2>
+        <p className={styles.sheetBody}>
+          Все телефоны и браузеры, где вы входили, попросят войти заново — этот тоже. Поездки и
+          расходы останутся на месте. Если думаете, что в аккаунт зашёл кто-то чужой, сначала
+          смените пароль, а потом выйдите здесь.
+        </p>
+        <div className={styles.sheetActions}>
+          <Button
+            variant="danger"
+            block
+            onClick={signOutEverywhere.run}
+            disabled={signOutEverywhere.isPending}
+          >
+            {signOutEverywhere.isPending ? "Выходим…" : "Выйти везде"}
+          </Button>
+          <Button variant="ghost" block onClick={() => setConfirmRevoke(false)}>
             Отмена
           </Button>
         </div>
@@ -424,6 +632,47 @@ function uploadErrorText(err: unknown): string {
     }
   }
   if (ui.kind === "unauthorized") return "Сессия истекла. Войдите снова.";
+  return "Сервер не ответил. Проверьте соединение и попробуйте ещё раз.";
+}
+
+/** Django's MinimumLengthValidator default, restated so the client can say it BEFORE a round trip. */
+const PASSWORD_MIN_LENGTH = 8;
+
+/**
+ * Why the server's own words never reach this screen.
+ *
+ * `LANGUAGE_CODE` is `en-us`, so `AUTH_PASSWORD_VALIDATORS` answer in English — «This password is
+ * too common.», «This password is entirely numeric.» Rendering `detail` verbatim would put an
+ * English sentence in front of a Russian-speaking person at the exact moment they are locked out,
+ * which is the same failure `DOMAIN_MESSAGES` exists to prevent for domain codes (lib/errors.ts).
+ *
+ * The client checks the two things it can check honestly and cheaply — length, and that both boxes
+ * agree — so the common rejections never need a round trip. Everything the SERVER still refuses
+ * comes back through one sentence that names the three remaining validators without pretending to
+ * know which one fired: a DRF field-error map carries no code to switch on, and guessing from the
+ * English text would break the day anyone sets `LANGUAGE_CODE`.
+ */
+function passwordErrorText(err: unknown): string {
+  const ui = toUiError(err);
+  if (ui.kind === "fields") {
+    return (
+      "Такой пароль не подходит: он слишком простой, состоит только из цифр или слишком похож " +
+      "на вашу почту. Попробуйте другой."
+    );
+  }
+  if (ui.kind === "unauthorized") return "Сессия истекла. Войдите снова.";
+  // A 403 here is the CSRF gate, not a permissions decision — this endpoint has no object to be
+  // forbidden from, and `JWT_AUTH_COOKIE_USE_CSRF` makes JWTCookieAuthentication enforce CSRF on
+  // every cookie-authed unsafe request. It happens for real when the `csrftoken` cookie has been
+  // cleared or has aged out while the tab stayed open. Reporting it as «сервер не ответил» sends
+  // the person tapping forever: a retry cannot succeed until the page is reloaded and a fresh CSRF
+  // cookie is seeded by the `['me']` probe.
+  if (ui.kind === "forbidden") return "Страница устарела. Обновите её и попробуйте снова.";
+  // 429 shares the `dj_rest_auth` throttle scope with logout / reset / verify-email, so a burst
+  // anywhere on that surface can land here. It reads as `retry` (there is no status branch for it
+  // in toUiError), and «проверьте соединение» would send someone to reboot their router over a
+  // rate limit that clears itself in a minute.
+  if (httpStatus(err) === 429) return "Слишком много попыток. Подождите минуту и повторите.";
   return "Сервер не ответил. Проверьте соединение и попробуйте ещё раз.";
 }
 

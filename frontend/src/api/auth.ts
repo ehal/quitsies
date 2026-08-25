@@ -149,3 +149,68 @@ export async function deleteProfilePhoto(): Promise<UserT> {
   const res = await api.delete("/auth/user/photo/");
   return User.parse(res.data);
 }
+
+/**
+ * POST /api/auth/sessions/revoke/ — blacklist every refresh token this account holds.
+ *
+ * THE ONE THING CHANGING A PASSWORD DOES NOT DO. `changePassword` below evicts nobody by design,
+ * because the person using it is signed in and wants to stay that way. That leaves «кажется, в моём
+ * аккаунте кто-то чужой» with no answer, and this is it: every device, including the one asking,
+ * loses the ability to mint access and has to sign in again.
+ *
+ * The response also clears this browser's auth cookies, so the caller is signed out by the same
+ * request — see the view for why sparing the asking device would make the guarantee unverifiable.
+ * An access token already minted stays valid until it expires (15 minutes), so the copy on screen
+ * must not promise «мгновенно».
+ */
+export async function revokeAllSessions(): Promise<void> {
+  await api.post("/auth/sessions/revoke/");
+}
+
+/**
+ * POST /api/auth/password/change/ — set a new password for the SIGNED-IN account.
+ *
+ * NO OLD PASSWORD, and that is the whole point rather than an oversight. dj-rest-auth pops the
+ * `old_password` field entirely when `OLD_PASSWORD_FIELD_ENABLED` is false (its default, which this
+ * project does not override), so the payload is the new password twice. The person this exists for
+ * is the one who FORGOT the old one: their session is alive in the browser that still has the
+ * cookie (a Telegram in-app browser, typically) while a fresh Safari asks for a password they never
+ * knew. There is no e-mail reset to fall back on — prod has no EMAIL_BACKEND at all — so being
+ * already signed in is the only proof of identity the server can ask for here.
+ *
+ * THE TRADE, STATED IN FULL. Anyone who can act as this session can set a new password: someone
+ * holding the unlocked phone, and — the arm worth naming, because the rest of the auth design
+ * exists to close it — anything running script on this origin. httpOnly cookies mean XSS cannot
+ * STEAL the token, but it never stopped script from using the session in place, and dropping the
+ * old-password field removes the one input an attacker would have had to know. For a six-person
+ * trip ledger that is still the right side of the trade — the realistic failure is a friend locked
+ * out mid-holiday — but it is a real widening, not a free one, and it is the reason the CSP and the
+ * no-innerHTML rules elsewhere are not optional.
+ *
+ * THE SESSION SURVIVES. `LOGOUT_ON_PASSWORD_CHANGE` is false by default, and a SimpleJWT refresh
+ * token is not derived from the password hash, so the cookies stay valid on every device. Changing
+ * the password does NOT evict anyone — which is why this is a "I forgot mine" flow and NOT an "I
+ * think someone else is in my account" flow.
+ *
+ * Returns nothing useful (the server answers `{detail: "New password has been saved."}` — English,
+ * and never shown to anyone).
+ */
+export async function changePassword(next: string): Promise<void> {
+  try {
+    await api.post("/auth/password/change/", { new_password1: next, new_password2: next });
+  } catch (err) {
+    // THE PASSWORD MUST NOT SURVIVE THE FAILURE. axios mutates `config.data` to the SERIALIZED body
+    // and hands that same config to the AxiosError it throws, so a rejected attempt carries
+    // `{"new_password1":"…"}` in plain text — and react-query parks that error object in its
+    // MutationCache for the default 5 minutes, outliving the screen and the React state this module
+    // is otherwise careful to wipe. `AxiosError.toJSON()` serializes the config wholesale, so the
+    // day a frontend error reporter is added (the backend already runs sentry-sdk) it would ship
+    // the credential verbatim.
+    //
+    // So the error is re-thrown with the body stripped and only what the UI actually reads kept:
+    // `response.status` and `response.data` drive toUiError, and nothing else here is consulted.
+    const e = err as { response?: { status?: number; data?: unknown }; config?: { data?: unknown } };
+    if (e?.config) delete e.config.data;
+    throw err;
+  }
+}

@@ -152,6 +152,28 @@
   text-align: right;
 }
 
+/* The password rules, under the first box.
+   NOT passed to <Field hint>: a hint is hidden the moment an `error` appears, and these have to be
+   ON SCREEN precisely when the password was just rejected — that is the one moment they are worth
+   reading. (A <ul> inside the hint's <span> would also be invalid markup.) */
+.pwRulesLead {
+  margin: var(--sp-2) 0 0;
+  color: var(--fg-muted);
+  font-size: 13.5px;
+}
+.pwRules {
+  /* The bottom margin is the gap before the confirm field: `.field` provides its own top spacing
+     nowhere, so without it «Ещё раз» sits flush against the last rule and reads as a fifth one. */
+  margin: var(--sp-1) 0 var(--sp-4);
+  padding-left: var(--sp-5);
+  color: var(--fg-muted);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.pwRules li::marker {
+  color: var(--fg-subtle);
+}
+
 /* ---- sign-out confirmation sheet ----------------------------------------- */
 .sheetBody {
   margin-top: var(--sp-3);
@@ -164,4 +186,13 @@
   flex-direction: column;
   gap: var(--sp-2);
   margin-top: var(--sp-5);
+}
+
+/* The footnote under the submit. `.card-pad` is a plain padding block with no `gap`, and `.hint`
+   carries no margin of its own, so a bare <span> sat flush against the button. */
+.pwFootnote {
+  margin: var(--sp-3) 0 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 1.5;
 }
