@@ -21,7 +21,7 @@ import { useSession } from "../../app/SessionProvider";
 import { formatDayCompact, localDayOf } from "../../lib/dates";
 import { domainMessage, toUiError } from "../../lib/errors";
 import { itemsWord, participantsWord, pluralRu } from "../../lib/plural";
-import { screenState } from "../../lib/screenState";
+import { useScreenState } from "../../lib/screenState";
 import { tripHrefFor } from "../../lib/tripNav";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useLogout } from "../../lib/useLogout";
@@ -118,11 +118,18 @@ export function ShoppingListsPage() {
   const archived = data.filter((row) => row.state === "archived");
   const openTotal = openItemsTotal(data);
 
-  const state = screenState({
+  const { state, error: failure } = useScreenState({
     isError: lists.isError || tripFailed,
     isLoading: lists.isLoading,
     ready: Boolean(currency),
     isEmpty: data.length === 0,
+    // Latched WITH the reading: react-query nulls `error` the moment a retry refetches a
+    // query that holds no data, and toUiError(null) is a retryable — which would flip a 403
+    // no-access reading into a «Повторить» button mid-refetch. See useScreenState.
+    error: lists.isError ? lists.error : tripError,
+    // The latch is about THIS trip — `/trips/:tripId/*` re-renders without unmounting when
+    // the id changes, so without this the previous one's error would outlive it. See useScreenState.
+    resetKey: tripId,
   });
   const showSkeleton = useDelayedFlag(state === "loading");
 
@@ -153,7 +160,7 @@ export function ShoppingListsPage() {
 
       {state === "error" ? (
         <ShoppingError
-          error={lists.isError ? lists.error : tripError}
+          error={failure}
           onRetry={() => {
             if (lists.isError) void lists.refetch();
             if (tripFailed) retryTrip();

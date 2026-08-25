@@ -374,4 +374,60 @@ describe("BalancesPage — error", () => {
     expect(await screen.findByText("Кто кому должен")).toBeInTheDocument();
     expect(calls).toBeGreaterThanOrEqual(2);
   });
+
+  it("«Повторить» keeps the error on screen and goes busy — never a skeleton (П-02)", async () => {
+    // THE REGRESSION. react-query resets a data-less query to status "pending" with a NULL error
+    // the instant a refetch starts (query-core `fetchState`), so the screen fell back through the
+    // ladder to the LOADING reading — and useDelayedFlag holds the skeleton back 150ms, so the
+    // user's own tap replaced the error with a BLANK PAGE first, then a skeleton, for the whole
+    // retry cycle. Measured in a browser at ~25 seconds. A blank balances screen reads as «долгов
+    // нет», which is the one lie this app must never tell.
+    let release: (() => void) | null = null;
+    let calls = 0;
+    server.use(
+      http.get("*/api/trips/:id/balances/", async () => {
+        calls += 1;
+        if (calls >= 2) await new Promise<void>((resolve) => (release = resolve));
+        return new HttpResponse(null, { status: 500 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderBalances();
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Не получилось загрузить")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+    await waitFor(() => expect(calls).toBe(2));
+
+    // In flight: the error STAYS, the button is disabled and relabelled, nothing greys out.
+    expect(screen.queryByRole("alert")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Повторяем…" })).toBeDisabled();
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+
+    release?.();
+    // A retry that ALSO fails hands the button back rather than stranding it busy.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Повторить" })).toBeEnabled());
+  });
+
+  it("a 404 on the trip reads as no-access, not as a failed load", async () => {
+    // The trip permission raises Http404 rather than 403 so a stranger cannot confirm a trip
+    // exists — so /trips/999/balances answered instantly and the screen still spent four attempts
+    // and ~25s of backoff before offering «Повторить», a button for an answer that cannot change.
+    server.use(
+      http.get("*/api/trips/:id/", () =>
+        HttpResponse.json({ detail: "trip not found" }, { status: 404 }),
+      ),
+    );
+
+    renderBalances();
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("У вас нет доступа к этой поездке")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "К списку поездок" })).toBeInTheDocument();
+    // The half that is the actual bug: no transient-failure reading, no retry affordance.
+    expect(screen.queryByText("Не получилось загрузить")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
+  });
 });

@@ -26,7 +26,7 @@ import { invalidateLedger, queryKeys } from "../../api/queryKeys";
 import { formatDayCompact, formatDayNumeric } from "../../lib/dates";
 import { toUiError } from "../../lib/errors";
 import { participantsWord, peopleWord, pluralRu } from "../../lib/plural";
-import { screenState } from "../../lib/screenState";
+import { useScreenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { tripHrefFor } from "../../lib/tripNav";
@@ -235,12 +235,19 @@ export function ExpenseDetailPage() {
 
   // The success render needs the trip currency for <Money>; the expense query can resolve before
   // the trip query, leaving currency "" (Intl would throw). The shared ladder folds that in.
-  const state = screenState({
+  const { state, error: failure } = useScreenState({
     isError: query.isError || tripFailed,
     isLoading: query.isLoading,
     ready: Boolean(currency),
     // A card always has something to show once it loads — there is no empty reading here.
     isEmpty: false,
+    // Latched WITH the reading: react-query nulls `error` the moment a retry refetches a
+    // query that holds no data, and toUiError(null) is a retryable — which would flip a 403
+    // no-access reading into a «Повторить» button mid-refetch. See useScreenState.
+    error: query.isError ? query.error : tripError,
+    // The latch is about THIS expense — `/trips/:tripId/*` re-renders without unmounting when
+    // the id changes, so without this the previous one's error would outlive it. See useScreenState.
+    resetKey: expenseId,
   });
   const showSkeleton = useDelayedFlag(state === "loading" && validExpenseId);
 
@@ -290,7 +297,7 @@ export function ExpenseDetailPage() {
         </div>
       ) : state === "error" ? (
         <DetailError
-          error={query.isError ? query.error : tripError}
+          error={failure}
           onRetry={() => {
             if (query.isError) void query.refetch();
             if (tripFailed) retryTrip();

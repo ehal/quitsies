@@ -27,9 +27,9 @@ import { useNavigate } from "react-router-dom";
 
 import { getBalances, getReminders } from "../../api/trips";
 import { queryKeys } from "../../api/queryKeys";
-import { toUiError } from "../../lib/errors";
+import { isNotFound, toUiError } from "../../lib/errors";
 import { participantsWord, transfersWord } from "../../lib/plural";
-import { screenState } from "../../lib/screenState";
+import { useScreenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { tripHrefFor } from "../../lib/tripNav";
@@ -123,13 +123,20 @@ export function BalancesPage() {
 
   // EITHER query failing is a failed screen: the balances numbers are useless without the trip's
   // currency, and a missing currency used to pin the page to its skeleton forever.
-  const state = screenState({
+  const { state, error: failure } = useScreenState({
     isError: query.isError || tripFailed,
     isLoading: query.isLoading,
     // <Money> formats through Intl, which THROWS on an empty currency code — so "resolved but
     // currency-less" is still loading.
     ready: Boolean(currency),
     isEmpty: (query.data?.per_payer.length ?? 0) === 0,
+    // Latched WITH the reading: react-query nulls `error` the moment a retry refetches a
+    // query that holds no data, and toUiError(null) is a retryable — which would flip a 403
+    // no-access reading into a «Повторить» button mid-refetch. See useScreenState.
+    error: query.isError ? query.error : tripError,
+    // The latch is about THIS trip — `/trips/:tripId/*` re-renders without unmounting when
+    // the id changes, so without this the previous one's error would outlive it. See useScreenState.
+    resetKey: tripId,
   });
   const showSkeleton = useDelayedFlag(state === "loading");
 
@@ -184,7 +191,7 @@ export function BalancesPage() {
         ) : null
       ) : state === "error" ? (
         <BalancesError
-          error={query.isError ? query.error : tripError}
+          error={failure}
           onRetry={() => {
             if (query.isError) void query.refetch();
             if (tripFailed) retryTrip();
@@ -385,10 +392,25 @@ function BalancesError({
   const navigate = useNavigate();
   const ui = toUiError(error);
 
-  if (ui.kind === "forbidden") {
+  // A 404 IS THE NO-ACCESS READING ON THIS ROUTE — and the only one there is. The trip permission
+  // raises Http404 rather than 403 precisely so a stranger cannot learn that a trip exists
+  // (backend/apps/common/permissions.py), which makes the `forbidden` kind below unreachable here
+  // and made this branch dead code: /trips/999/balances answered an immediate 404 and the screen
+  // showed «Не получилось загрузить … [Повторить]» — a retry button for an answer that cannot
+  // change. `toUiError` has no "notfound" kind (adding one would re-route eleven call sites,
+  // including the offline shopping queue), so the status is read directly, exactly as the expense
+  // card and the shopping screens already do. The `forbidden` half stays as the belt-and-braces
+  // path for the day some endpoint under this route answers 403 for real.
+  //
+  // The body is overridden because the two readings are genuinely MERGED: the client cannot tell a
+  // deleted trip from someone else's, so it says both rather than picking one. The title stays
+  // ERROR_FORBIDDEN's, which four screens share.
+  if (ui.kind === "forbidden" || isNotFound(error)) {
     return (
       <div className="page-narrow">
-        <ErrorState variant="forbidden" onBack={() => navigate(TRIPS_ROUTE)} />
+        <ErrorState variant="forbidden" onBack={() => navigate(TRIPS_ROUTE)}>
+          Возможно, поездку удалили, или у вас нет к ней доступа — ссылка могла устареть.
+        </ErrorState>
       </div>
     );
   }

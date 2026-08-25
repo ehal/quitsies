@@ -36,9 +36,9 @@ import { listSettlements } from "../../api/settlements";
 import { listCategories } from "../../api/trips";
 import { invalidateLedger, queryKeys } from "../../api/queryKeys";
 import { formatDayHeading } from "../../lib/dates";
-import { toUiError } from "../../lib/errors";
+import { isNotFound, toUiError } from "../../lib/errors";
 import { operationsWord, participantsWord } from "../../lib/plural";
-import { screenState } from "../../lib/screenState";
+import { useScreenState } from "../../lib/screenState";
 import { useDelayedFlag } from "../../lib/useDelayedFlag";
 import { useActiveTrip } from "../../app/ActiveTripProvider";
 import { tripHrefFor } from "../../lib/tripNav";
@@ -227,12 +227,19 @@ export function HistoryPage() {
   // EITHER the feed or the trip context failing is a failed screen: row totals need the trip's
   // currency, and a missing currency used to pin the page to its skeleton forever.
   const failed = historyQuery.isError || tripFailed;
-  const state = screenState({
+  const { state, error: failure } = useScreenState({
     isError: failed,
     isLoading: historyQuery.isLoading || settlementsQuery.isLoading,
     // <Money> formats through Intl, which THROWS on an empty currency code.
     ready: Boolean(currency),
     isEmpty: groups.length === 0,
+    // Latched WITH the reading: react-query nulls `error` the moment a retry refetches a
+    // query that holds no data, and toUiError(null) is a retryable — which would flip a 403
+    // no-access reading into a «Повторить» button mid-refetch. See useScreenState.
+    error: historyQuery.isError ? historyQuery.error : tripError,
+    // The latch is about THIS trip — `/trips/:tripId/*` re-renders without unmounting when
+    // the id changes, so without this the previous one's error would outlive it. See useScreenState.
+    resetKey: tripId,
   });
   const showSkeleton = useDelayedFlag(state === "loading");
 
@@ -313,7 +320,7 @@ export function HistoryPage() {
         ) : null
       ) : state === "error" ? (
         <HistoryError
-          error={historyQuery.isError ? historyQuery.error : tripError}
+          error={failure}
           onRetry={() => {
             if (historyQuery.isError) void historyQuery.refetch();
             if (tripFailed) retryTrip();
@@ -498,10 +505,16 @@ function HistoryError({
   const navigate = useNavigate();
   const ui = toUiError(error);
 
-  if (ui.kind === "forbidden") {
+  // A 404 is the no-access reading on a trip route: apps/common/permissions.py raises Http404
+  // rather than 403 so a foreign trip's existence is never confirmed, which leaves the `forbidden`
+  // kind unreachable here. Read the status directly (`toUiError` has no "notfound" kind) — the same
+  // shape the expense card and the shopping screens use. See BalancesPage for the full rationale.
+  if (ui.kind === "forbidden" || isNotFound(error)) {
     return (
       <div className="page-narrow">
-        <ErrorState variant="forbidden" onBack={() => navigate(TRIPS_ROUTE)} />
+        <ErrorState variant="forbidden" onBack={() => navigate(TRIPS_ROUTE)}>
+          Возможно, поездку удалили, или у вас нет к ней доступа — ссылка могла устареть.
+        </ErrorState>
       </div>
     );
   }
