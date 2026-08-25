@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:oklch(93.5% 0.007 75);}
+a{color:inherit;text-decoration:none;}a:hover{color:inherit;}
+</style>
+</helmet>
+<div style="padding:44px 48px 120px;font-family:'Plus Jakarta Sans',-apple-system,'Segoe UI',system-ui,sans-serif;color:oklch(23% 0.012 50);">
+  <div style="max-width:860px;margin-bottom:32px;">
+    <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:oklch(54% 0.01 60);margin-bottom:8px;">Quitsies · проход 2 · новый блок</div>
+    <div style="font-size:30px;font-weight:800;letter-spacing:-0.025em;line-height:1.1;">Профиль пользователя и аватарки</div>
+    <div style="font-size:14px;color:oklch(48% 0.012 56);margin-top:10px;line-height:1.6;max-width:76ch;"><b>Точка входа — аватар-кнопка в шапке списка поездок</b> (см. R03). Обоснование: профиль глобален, а нижняя навигация принадлежит контексту поездки — пункт «Профиль» в баре врал бы об уровне; шестерёнка в шапке поездки уже занята настройками поездки; аватар — само-описывающая иконка входа (пустой = инициалы, что заодно мотивирует загрузить фото). <b>Фото участника без аккаунта:</b> выбран простой и честный вариант — до клейма «Это я» у такого участника всегда инициалы; владелец поездки чужие фото не назначает. После клейма фото из профиля подхватывается автоматически везде, включая инвайт-лендинг.</div>
+  </div>
+
+  <div style="display:flex;gap:40px;align-items:flex-start;flex-wrap:wrap;">
+
+    <div data-screen-label="З2 · Q-пирог, вариации" style="width:900px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(64% 0.17 34);">З2</span><span style="font-size:13px;font-weight:600;color:oklch(48% 0.012 56);">Пять вариаций Q-пирога — играем позицией доли и ножом</span></div>
+      <div style="background:#fff;border:1px solid oklch(89% 0.006 70);border-radius:14px;padding:22px;box-sizing:border-box;">
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:16px;">
+
+          <div style="display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;">
+            <span style="width:72px;height:72px;border-radius:19px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;box-shadow:0 6px 18px -5px oklch(28% 0.02 50 / 0.22);"><svg viewBox="0 0 48 48" width="46" height="46" fill="none"><path d="M24 22.5L31.3 36.2A15.5 15.5 0 1 1 37.7 29.8Z" fill="#fff"></path><path d="M28.2 26.7L41.9 34A15.5 15.5 0 0 1 35.5 40.4Z" fill="oklch(93% 0.05 45)" fill-opacity="0.85"></path></svg></span>
+            <svg viewBox="0 0 48 48" width="18" height="18" fill="none"><path d="M24 22.5L31.3 36.2A15.5 15.5 0 1 1 37.7 29.8Z" fill="oklch(23% 0.012 50)"></path><path d="M28.2 26.7L41.9 34A15.5 15.5 0 0 1 35.5 40.4Z" fill="oklch(23% 0.012 50)" fill-opacity="0.5"></path></svg>
+            <span style="font-size:13px;font-weight:800;white-space:nowrap;">a · Доля-хвост</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.45;">вынутый кусок и есть хвост Q — знак из двух форм, без ножа</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;">
+            <span style="width:72px;height:72px;border-radius:19px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;box-shadow:0 6px 18px -5px oklch(28% 0.02 50 / 0.22);"><svg viewBox="0 0 48 48" width="46" height="46" fill="none"><path d="M23.5 22.8L29.8 9.2A15 15 0 1 0 36.5 15.3Z" fill="#fff"></path><circle cx="38.5" cy="38" r="5" fill="oklch(93% 0.05 45)" fill-opacity="0.9"></circle></svg></span>
+            <svg viewBox="0 0 48 48" width="18" height="18" fill="none"><path d="M23.5 22.8L29.8 9.2A15 15 0 1 0 36.5 15.3Z" fill="oklch(23% 0.012 50)"></path><circle cx="38.5" cy="38" r="5" fill="oklch(23% 0.012 50)" fill-opacity="0.5"></circle></svg>
+            <span style="font-size:13px;font-weight:800;white-space:nowrap;">b · Монетка</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.45;">доля скатилась вниз монеткой — она же точка-хвост Q</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;">
+            <span style="width:72px;height:72px;border-radius:19px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;box-shadow:0 6px 18px -5px oklch(28% 0.02 50 / 0.22);"><svg viewBox="0 0 48 48" width="46" height="46" fill="none"><path d="M36.9 16.25A15.5 15.5 0 1 1 28.8 9.4L25.7 17.9A6.5 6.5 0 1 0 29.1 20.75Z" fill="#fff"></path><path d="M32 5.6A15.5 15.5 0 0 1 40.1 12.45L32.3 16.95A6.5 6.5 0 0 0 28.9 14.1Z" fill="oklch(93% 0.05 45)" fill-opacity="0.85"></path><path d="M32.2 37.3L36.8 32.7L44.5 44.5Z" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"></path></svg></span>
+            <svg viewBox="0 0 48 48" width="18" height="18" fill="none"><path d="M36.9 16.25A15.5 15.5 0 1 1 28.8 9.4L25.7 17.9A6.5 6.5 0 1 0 29.1 20.75Z" fill="oklch(23% 0.012 50)"></path><path d="M32 5.6A15.5 15.5 0 0 1 40.1 12.45L32.3 16.95A6.5 6.5 0 0 0 28.9 14.1Z" fill="oklch(23% 0.012 50)" fill-opacity="0.5"></path><path d="M32.2 37.3L36.8 32.7L44.5 44.5Z" fill="oklch(23% 0.012 50)" stroke="oklch(23% 0.012 50)" stroke-width="1.5" stroke-linejoin="round"></path></svg>
+            <span style="font-size:13px;font-weight:800;white-space:nowrap;">c · Донат</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.45;">кольцо с дыркой — counter буквы Q читается сильнее всего; сегмент вынут, нож-клин</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;">
+            <span style="width:72px;height:72px;border-radius:19px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;box-shadow:0 6px 18px -5px oklch(28% 0.02 50 / 0.22);"><svg viewBox="0 0 48 48" width="46" height="46" fill="none"><circle cx="23.5" cy="24" r="15.5" fill="#fff"></circle><path d="M26 21.5L40.4 36.7L36.2 40.9Z" fill="oklch(93% 0.05 45)" stroke="oklch(63.5% 0.165 34)" stroke-width="2.5" stroke-linejoin="round"></path></svg></span>
+            <svg viewBox="0 0 48 48" width="18" height="18" fill="none"><circle cx="23.5" cy="24" r="15.5" fill="oklch(23% 0.012 50)"></circle><path d="M26 21.5L40.4 36.7L36.2 40.9Z" fill="oklch(23% 0.012 50)" fill-opacity="0.5" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"></path></svg>
+            <span style="font-size:13px;font-weight:800;white-space:nowrap;">d · Первый надрез</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.45;">пирог ещё целый, нож уже воткнут — лезвие к центру, рукоять = хвост Q</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;">
+            <span style="width:72px;height:72px;border-radius:19px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;box-shadow:0 6px 18px -5px oklch(28% 0.02 50 / 0.22);"><svg viewBox="0 0 48 48" width="46" height="46" fill="none"><path d="M23.5 24.5L29.1 10.6A15 15 0 1 0 36.7 17.5Z" fill="#fff"></path><path d="M25.4 22.4L31 8.5A15 15 0 0 1 38.6 15.4Z" fill="oklch(93% 0.05 45)" fill-opacity="0.85"></path><path d="M32 37.2L36.2 33L43.8 43.5Z" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"></path></svg></span>
+            <svg viewBox="0 0 48 48" width="18" height="18" fill="none"><path d="M23.5 24.5L29.1 10.6A15 15 0 1 0 36.7 17.5Z" fill="oklch(23% 0.012 50)"></path><path d="M25.4 22.4L31 8.5A15 15 0 0 1 38.6 15.4Z" fill="oklch(23% 0.012 50)" fill-opacity="0.5"></path><path d="M32 37.2L36.2 33L43.8 43.5Z" fill="oklch(23% 0.012 50)" stroke="oklch(23% 0.012 50)" stroke-width="1.5" stroke-linejoin="round"></path></svg>
+            <span style="font-size:13px;font-weight:800;white-space:nowrap;">e · Аккуратный срез</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.45;">кусок сдвинут чуть-чуть, тонкий зазор-щель; спокойнее и «логотипнее» всего</span>
+          </div>
+        </div>
+        <div style="font-size:12.5px;color:oklch(48% 0.012 56);line-height:1.5;margin-top:18px;border-top:1px solid oklch(91% 0.006 70);padding-top:14px;"><b>Канонизирован: c · Донат.</b> Весы заменены в шапке входа (R01), инвайте (R16) и заголовке Обзора; правила использования — в «Компонентах», паттерн 18. Остальные вариации и З1/З0 ниже — архив поиска.</div>
+      </div>
+    </div>
+
+    <div data-screen-label="З1 · Знак, вторая попытка" style="width:900px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(64% 0.17 34);">З1</span><span style="font-size:13px;font-weight:600;color:oklch(48% 0.012 56);">Рисованные формы: заливка, два тона, негативное пространство</span></div>
+      <div style="background:#fff;border:1px solid oklch(89% 0.006 70);border-radius:14px;padding:22px;box-sizing:border-box;">
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:20px;">
+
+          <div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;">
+            <span style="width:72px;height:72px;border-radius:19px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;box-shadow:0 6px 18px -5px oklch(28% 0.02 50 / 0.22);"><svg viewBox="0 0 48 48" width="46" height="46" fill="none"><path d="M23 25L28.3 10.4A15.5 15.5 0 1 0 37 18.4Z" fill="#fff"></path><path d="M26.7 20.9L32 6.3A15.5 15.5 0 0 1 40.7 14.3Z" fill="oklch(93% 0.05 45)" fill-opacity="0.85"></path><path d="M31.7 38.3L36.3 33.7L45 45.5Z" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"></path></svg></span>
+            <span style="display:inline-flex;align-items:center;gap:10px;"><svg viewBox="0 0 48 48" width="30" height="30" fill="none"><path d="M23 25L28.3 10.4A15.5 15.5 0 1 0 37 18.4Z" fill="oklch(64% 0.17 34)"></path><path d="M26.7 20.9L32 6.3A15.5 15.5 0 0 1 40.7 14.3Z" fill="oklch(80% 0.09 45)"></path><path d="M31.7 38.3L36.3 33.7L45 45.5Z" fill="oklch(45% 0.125 33)" stroke="oklch(45% 0.125 33)" stroke-width="1.5" stroke-linejoin="round"></path></svg><svg viewBox="0 0 48 48" width="18" height="18" fill="none"><path d="M23 25L28.3 10.4A15.5 15.5 0 1 0 37 18.4Z" fill="oklch(23% 0.012 50)"></path><path d="M26.7 20.9L32 6.3A15.5 15.5 0 0 1 40.7 14.3Z" fill="oklch(23% 0.012 50)" fill-opacity="0.45"></path><path d="M31.7 38.3L36.3 33.7L45 45.5Z" fill="oklch(23% 0.012 50)" stroke="oklch(23% 0.012 50)" stroke-width="1.5" stroke-linejoin="round"></path></svg></span>
+            <span style="font-size:13.5px;font-weight:800;white-space:nowrap;">1 · Q-пирог</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.5;">буква Q как пирог: вынутый кусок — «твоя доля», хвостик Q — нож, который её отрезал</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;">
+            <span style="width:72px;height:72px;border-radius:19px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;box-shadow:0 6px 18px -5px oklch(28% 0.02 50 / 0.22);"><svg viewBox="0 0 48 48" width="44" height="44" fill="none"><path d="M24 24L26.4 7.2A17 17 0 0 1 37.4 13.5Z" fill="#fff"></path><path d="M24 24L39.8 17.6A17 17 0 0 1 39.8 30.4Z" fill="oklch(93% 0.05 45)" fill-opacity="0.6"></path><path d="M24 24L37.4 34.5A17 17 0 0 1 26.4 40.8Z" fill="#fff"></path><path d="M24 24L21.6 40.8A17 17 0 0 1 10.6 34.5Z" fill="oklch(93% 0.05 45)" fill-opacity="0.6"></path><path d="M24 24L8.2 30.4A17 17 0 0 1 8.2 17.6Z" fill="#fff"></path><path d="M24 24L10.6 13.5A17 17 0 0 1 21.6 7.2Z" fill="oklch(93% 0.05 45)" fill-opacity="0.6"></path><circle cx="24" cy="24" r="4.4" fill="oklch(60% 0.165 32)"></circle><circle cx="24" cy="24" r="2.1" fill="#fff"></circle></svg></span>
+            <span style="display:inline-flex;align-items:center;gap:10px;"><svg viewBox="0 0 48 48" width="30" height="30" fill="none"><path d="M24 24L26.4 7.2A17 17 0 0 1 37.4 13.5Z" fill="oklch(64% 0.17 34)"></path><path d="M24 24L39.8 17.6A17 17 0 0 1 39.8 30.4Z" fill="oklch(80% 0.09 45)"></path><path d="M24 24L37.4 34.5A17 17 0 0 1 26.4 40.8Z" fill="oklch(45% 0.125 33)"></path><path d="M24 24L21.6 40.8A17 17 0 0 1 10.6 34.5Z" fill="oklch(64% 0.17 34)"></path><path d="M24 24L8.2 30.4A17 17 0 0 1 8.2 17.6Z" fill="oklch(80% 0.09 45)"></path><path d="M24 24L10.6 13.5A17 17 0 0 1 21.6 7.2Z" fill="oklch(45% 0.125 33)"></path><circle cx="24" cy="24" r="3.4" fill="#fff"></circle></svg><svg viewBox="0 0 48 48" width="18" height="18" fill="none"><path d="M24 24L26.4 7.2A17 17 0 0 1 37.4 13.5Z" fill="oklch(23% 0.012 50)"></path><path d="M24 24L39.8 17.6A17 17 0 0 1 39.8 30.4Z" fill="oklch(23% 0.012 50)" fill-opacity="0.45"></path><path d="M24 24L37.4 34.5A17 17 0 0 1 26.4 40.8Z" fill="oklch(23% 0.012 50)"></path><path d="M24 24L21.6 40.8A17 17 0 0 1 10.6 34.5Z" fill="oklch(23% 0.012 50)" fill-opacity="0.45"></path><path d="M24 24L8.2 30.4A17 17 0 0 1 8.2 17.6Z" fill="oklch(23% 0.012 50)"></path><path d="M24 24L10.6 13.5A17 17 0 0 1 21.6 7.2Z" fill="oklch(23% 0.012 50)" fill-opacity="0.45"></path></svg></span>
+            <span style="font-size:13.5px;font-weight:800;white-space:nowrap;">2 · Дольки</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.5;">пляжный зонт сверху = равные доли счёта; чередование тонов даёт вращение</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;">
+            <span style="width:72px;height:72px;border-radius:19px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;box-shadow:0 6px 18px -5px oklch(28% 0.02 50 / 0.22);"><svg viewBox="0 0 48 48" width="44" height="44" fill="none"><path d="M13 25.5L20.5 33" stroke="oklch(93% 0.05 45)" stroke-opacity="0.62" stroke-width="9.5" stroke-linecap="round"></path><path d="M20.5 33L35.5 15.5" stroke="#fff" stroke-width="9.5" stroke-linecap="round"></path></svg></span>
+            <span style="display:inline-flex;align-items:center;gap:10px;"><svg viewBox="0 0 48 48" width="30" height="30" fill="none"><path d="M13 25.5L20.5 33" stroke="oklch(45% 0.125 33)" stroke-width="9.5" stroke-linecap="round"></path><path d="M20.5 33L35.5 15.5" stroke="oklch(64% 0.17 34)" stroke-width="9.5" stroke-linecap="round"></path></svg><svg viewBox="0 0 48 48" width="18" height="18" fill="none"><path d="M13 25.5L20.5 33" stroke="oklch(23% 0.012 50)" stroke-width="10.5" stroke-linecap="round"></path><path d="M20.5 33L35.5 15.5" stroke="oklch(23% 0.012 50)" stroke-width="10.5" stroke-linecap="round"></path></svg></span>
+            <span style="font-size:13.5px;font-weight:800;white-space:nowrap;">3 · Сошлось</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.5;">жирная двухтоновая галка: короткое плечо — долг, длинное — расчёт; «квиты»</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;">
+            <span style="width:72px;height:72px;border-radius:19px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;box-shadow:0 6px 18px -5px oklch(28% 0.02 50 / 0.22);"><svg viewBox="0 0 48 48" width="44" height="44" fill="none"><circle cx="24" cy="24" r="16.5" stroke="#fff" stroke-opacity="0.4" stroke-width="3.2"></circle><g transform="rotate(38 24 24)"><path d="M24 9.5L28.6 24H19.4Z" fill="#fff"></path><path d="M19.4 24H28.6L24 38.5Z" fill="oklch(93% 0.05 45)" fill-opacity="0.62"></path></g><circle cx="24" cy="24" r="2.3" fill="oklch(60% 0.165 32)"></circle></svg></span>
+            <span style="display:inline-flex;align-items:center;gap:10px;"><svg viewBox="0 0 48 48" width="30" height="30" fill="none"><circle cx="24" cy="24" r="16.5" stroke="oklch(84% 0.008 68)" stroke-width="3.2"></circle><g transform="rotate(38 24 24)"><path d="M24 9.5L28.6 24H19.4Z" fill="oklch(64% 0.17 34)"></path><path d="M19.4 24H28.6L24 38.5Z" fill="oklch(45% 0.125 33)"></path></g><circle cx="24" cy="24" r="2.3" fill="#fff"></circle></svg><svg viewBox="0 0 48 48" width="18" height="18" fill="none"><circle cx="24" cy="24" r="16.5" stroke="oklch(23% 0.012 50)" stroke-width="4"></circle><g transform="rotate(38 24 24)"><path d="M24 9.5L28.6 24H19.4Z" fill="oklch(23% 0.012 50)"></path><path d="M19.4 24H28.6L24 38.5Z" fill="oklch(23% 0.012 50)" fill-opacity="0.45"></path></g></svg></span>
+            <span style="font-size:13.5px;font-weight:800;white-space:nowrap;">4 · Компас</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.5;">стрелка компаса в кольце — поездка; два тона иглы — «кто кому», баланс сторон</span>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:26px;flex-wrap:wrap;margin-top:20px;border-top:1px solid oklch(91% 0.006 70);padding-top:18px;">
+          <span style="display:inline-flex;align-items:center;gap:10px;"><span style="width:38px;height:38px;border-radius:11px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;"><svg viewBox="0 0 48 48" width="26" height="26" fill="none"><path d="M23 25L28.3 10.4A15.5 15.5 0 1 0 37 18.4Z" fill="#fff"></path><path d="M26.7 20.9L32 6.3A15.5 15.5 0 0 1 40.7 14.3Z" fill="oklch(93% 0.05 45)" fill-opacity="0.85"></path><path d="M31.7 38.3L36.3 33.7L45 45.5Z" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"></path></svg></span><span style="font-size:17px;font-weight:800;letter-spacing:-0.02em;">Quitsies</span></span>
+          <span style="display:inline-flex;align-items:center;gap:10px;"><span style="width:38px;height:38px;border-radius:11px;background:linear-gradient(150deg,oklch(67% 0.165 36),oklch(60% 0.165 32));display:grid;place-items:center;"><svg viewBox="0 0 48 48" width="26" height="26" fill="none"><path d="M24 24L26.4 7.2A17 17 0 0 1 37.4 13.5Z" fill="#fff"></path><path d="M24 24L39.8 17.6A17 17 0 0 1 39.8 30.4Z" fill="oklch(93% 0.05 45)" fill-opacity="0.6"></path><path d="M24 24L37.4 34.5A17 17 0 0 1 26.4 40.8Z" fill="#fff"></path><path d="M24 24L21.6 40.8A17 17 0 0 1 10.6 34.5Z" fill="oklch(93% 0.05 45)" fill-opacity="0.6"></path><path d="M24 24L8.2 30.4A17 17 0 0 1 8.2 17.6Z" fill="#fff"></path><path d="M24 24L10.6 13.5A17 17 0 0 1 21.6 7.2Z" fill="oklch(93% 0.05 45)" fill-opacity="0.6"></path><circle cx="24" cy="24" r="4.4" fill="oklch(60% 0.165 32)"></circle><circle cx="24" cy="24" r="2.1" fill="#fff"></circle></svg></span><span style="font-size:17px;font-weight:800;letter-spacing:-0.02em;">Quitsies</span></span>
+          <span style="font-size:12.5px;color:oklch(48% 0.012 56);line-height:1.5;flex:1;min-width:250px;"><b>Канонический кандидат — 1 «Q-пирог»:</b> заливной пирог-Q с вынутой долей и ножом-хвостиком — буква бренда, «твоя доля» и делёж в одной форме; масштабируется до фавиконки. <b>2 «Дольки»</b> — самый «отпускной». Глифы первой попытки оставил ниже как архив (З0).</span>
+        </div>
+      </div>
+    </div>
+
+    <div data-screen-label="З0 · Знак приложения" style="width:900px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(64% 0.17 34);">З0</span><span style="font-size:13px;font-weight:600;color:oklch(48% 0.012 56);">Знак Quitsies — 5 направлений вместо весов-фемиды</span></div>
+      <div style="background:#fff;border:1px solid oklch(89% 0.006 70);border-radius:14px;padding:20px 22px;box-sizing:border-box;">
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:18px;">
+          <div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;">
+            <span style="width:52px;height:52px;border-radius:14px;background:oklch(64% 0.17 34);display:grid;place-items:center;box-shadow:0 4px 14px -3px oklch(28% 0.02 50 / 0.10),0 2px 6px -2px oklch(28% 0.02 50 / 0.06);"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.8 7.2A7.5 7.5 0 1 1 11.5 5"></path><path d="M11.5 12.5V5"></path><path d="M11.5 12.5l5.3-5.3"></path><path d="M13.7 2.8A7.5 7.5 0 0 1 19 5"></path><path d="M16.8 17.8l3.7 3.7"></path></svg></span>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="oklch(23% 0.012 50)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.8 7.2A7.5 7.5 0 1 1 11.5 5"></path><path d="M11.5 12.5V5"></path><path d="M11.5 12.5l5.3-5.3"></path><path d="M13.7 2.8A7.5 7.5 0 0 1 19 5"></path><path d="M16.8 17.8l3.7 3.7"></path></svg>
+            <span style="font-size:13px;font-weight:800;">A · Q-доля</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.45;">буква Q как пирог с вынутым куском — «твоя доля»; хвостик Q = нож</span>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;">
+            <span style="width:52px;height:52px;border-radius:14px;background:oklch(64% 0.17 34);display:grid;place-items:center;"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h12.5"></path><path d="M13 5l3.5 3.5L13 12"></path><path d="M20 15.5H7.5"></path><path d="M11 12l-3.5 3.5L11 19"></path></svg></span>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="oklch(23% 0.012 50)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h12.5"></path><path d="M13 5l3.5 3.5L13 12"></path><path d="M20 15.5H7.5"></path><path d="M11 12l-3.5 3.5L11 19"></path></svg>
+            <span style="font-size:13px;font-weight:800;">B · Квиты</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.45;">две встречные стрелки — «расквитались», долг гасится в обе стороны</span>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;">
+            <span style="width:52px;height:52px;border-radius:14px;background:oklch(64% 0.17 34);display:grid;place-items:center;"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3h11v16.5l-1.8-1.5-1.9 1.5-1.8-1.5-1.9 1.5-1.8-1.5-1.8 1.5z"></path><path d="M9.5 9.5l1.8 1.8 3.4-3.4"></path></svg></span>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="oklch(23% 0.012 50)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3h11v16.5l-1.8-1.5-1.9 1.5-1.8-1.5-1.9 1.5-1.8-1.5-1.8 1.5z"></path><path d="M9.5 9.5l1.8 1.8 3.4-3.4"></path></svg>
+            <span style="font-size:13px;font-weight:800;">C · Чек</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.45;">квитанция с галкой — «записано и сходится»; ближе всего к ленте</span>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;">
+            <span style="width:52px;height:52px;border-radius:14px;background:oklch(64% 0.17 34);display:grid;place-items:center;"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"></circle><path d="M12 4.5v15"></path><path d="M4.5 12h15"></path></svg></span>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="oklch(23% 0.012 50)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"></circle><path d="M12 4.5v15"></path><path d="M4.5 12h15"></path></svg>
+            <span style="font-size:13px;font-weight:800;">D · На всех</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.45;">монета, делённая на четверых — буквальный делёж; самый простой</span>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;">
+            <span style="width:52px;height:52px;border-radius:14px;background:oklch(64% 0.17 34);display:grid;place-items:center;"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"></circle><path d="M9 10.3h6"></path><path d="M9 13.7h6"></path></svg></span>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="oklch(23% 0.012 50)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"></circle><path d="M9 10.3h6"></path><path d="M9 13.7h6"></path></svg>
+            <span style="font-size:13px;font-weight:800;">E · Сошлось</span>
+            <span style="font-size:11.5px;color:oklch(48% 0.012 56);line-height:1.45;">равенство в круге — «всё поровну, баланс в ноль»; тихий минимализм</span>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:24px;flex-wrap:wrap;margin-top:20px;border-top:1px solid oklch(91% 0.006 70);padding-top:16px;">
+          <span style="display:inline-flex;align-items:center;gap:10px;"><span style="width:36px;height:36px;border-radius:10px;background:oklch(64% 0.17 34);display:grid;place-items:center;"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.8 7.2A7.5 7.5 0 1 1 11.5 5"></path><path d="M11.5 12.5V5"></path><path d="M11.5 12.5l5.3-5.3"></path><path d="M13.7 2.8A7.5 7.5 0 0 1 19 5"></path><path d="M16.8 17.8l3.7 3.7"></path></svg></span><span style="font-size:17px;font-weight:800;letter-spacing:-0.02em;">Quitsies</span></span>
+          <span style="display:inline-flex;align-items:center;gap:10px;"><span style="width:36px;height:36px;border-radius:10px;background:oklch(64% 0.17 34);display:grid;place-items:center;"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h12.5"></path><path d="M13 5l3.5 3.5L13 12"></path><path d="M20 15.5H7.5"></path><path d="M11 12l-3.5 3.5L11 19"></path></svg></span><span style="font-size:17px;font-weight:800;letter-spacing:-0.02em;">Quitsies</span></span>
+          <span style="font-size:12.5px;color:oklch(48% 0.012 56);line-height:1.5;flex:1;min-width:260px;"><b>Рекомендую A:</b> единственный, который несёт и букву бренда, и суть («вынутая доля»); хорошо живёт на морковном тайле и в моно. Запасной — B: понятнее всего объясняет имя «расквитались». Скажите, какой канонизировать — заменю весы в шапке входа, инвайте и сплэше.</span>
+        </div>
+      </div>
+    </div>
+
+    <div data-screen-label="P0 · Фолбэк-аватарки" style="width:900px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(64% 0.17 34);">P0</span><span style="font-size:13px;font-weight:600;color:oklch(48% 0.012 56);">Когда фото нет — два направления вместо серого кружка</span></div>
+      <div style="background:#fff;border:1px solid oklch(89% 0.006 70);border-radius:14px;padding:20px 22px;box-sizing:border-box;">
+        <div style="font-size:13px;color:oklch(48% 0.012 56);line-height:1.55;max-width:78ch;">Дуэт цветов выбирается детерминированно: <span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;">hash(userId) % 8</span> — у одного человека один и тот же аватар на всех устройствах и у всех участников. Палитра из 8 пар подобрана под крем + коралл.</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:18px;">
+          <div>
+            <div style="font-size:14px;font-weight:800;">А · Градиенты с инициалами <span style="font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:oklch(46% 0.082 172);background:oklch(95.5% 0.03 174);border-radius:6px;padding:2px 6px;vertical-align:2px;">рекомендую</span></div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;color:oklch(38% 0.08 35);background:linear-gradient(160deg,oklch(88% 0.045 40),oklch(70% 0.07 35));">Же</span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;color:oklch(38% 0.07 345);background:linear-gradient(160deg,oklch(88% 0.04 350),oklch(71% 0.055 345));">Га</span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;color:oklch(36% 0.06 255);background:linear-gradient(160deg,oklch(88% 0.035 250),oklch(70% 0.05 255));">То</span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;color:oklch(36% 0.06 172);background:linear-gradient(160deg,oklch(88% 0.04 165),oklch(70% 0.055 170));">Ви</span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;color:oklch(38% 0.07 108);background:linear-gradient(160deg,oklch(89% 0.045 95),oklch(71% 0.06 105));">Ти</span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;color:oklch(37% 0.06 285);background:linear-gradient(160deg,oklch(88% 0.04 290),oklch(70% 0.05 285));">Юл</span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;color:oklch(39% 0.08 62);background:linear-gradient(160deg,oklch(89% 0.05 70),oklch(71% 0.07 62));">Ма</span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;color:oklch(36% 0.06 205);background:linear-gradient(160deg,oklch(88% 0.035 200),oklch(70% 0.05 205));">Ол</span>
+            </div>
+            <div style="background:oklch(98.5% 0.004 75);border:1px solid oklch(91% 0.006 70);border-radius:12px;overflow:hidden;margin-top:14px;">
+              <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:52px;"><span style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:oklch(38% 0.07 345);background:linear-gradient(160deg,oklch(88% 0.04 350),oklch(71% 0.055 345));flex:none;">Га</span><span style="flex:1;min-width:0;"><span style="display:block;font-size:14px;font-weight:600;">Галя</span><span style="display:block;font-size:12.5px;color:oklch(54% 0.01 60);">платит через Женю</span></span></div>
+              <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:52px;border-top:1px solid oklch(91% 0.006 70);"><span style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:oklch(36% 0.06 255);background:linear-gradient(160deg,oklch(88% 0.035 250),oklch(70% 0.05 255));box-shadow:0 0 0 2px oklch(98.5% 0.004 75),0 0 0 3.5px oklch(64% 0.17 34);flex:none;">То</span><span style="flex:1;min-width:0;"><span style="display:block;font-size:14px;font-weight:600;">Толя</span><span style="display:block;font-size:12.5px;color:oklch(54% 0.01 60);">плательщик · кольцо поверх градиента</span></span></div>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:14px;font-weight:800;">Б · Пиксельные идентиконы</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:oklch(78% 0.09 45 / 0.22);"><svg viewBox="0 0 5 5" width="24" height="24" style="shape-rendering:crispedges;"><g fill="oklch(58% 0.15 34)"><rect x="1" y="0" width="1" height="1"></rect><rect x="3" y="0" width="1" height="1"></rect><rect x="0" y="1" width="1" height="1"></rect><rect x="2" y="1" width="1" height="1"></rect><rect x="4" y="1" width="1" height="1"></rect><rect x="1" y="2" width="1" height="1"></rect><rect x="3" y="2" width="1" height="1"></rect><rect x="0" y="3" width="1" height="1"></rect><rect x="4" y="3" width="1" height="1"></rect><rect x="2" y="4" width="1" height="1"></rect></g></svg></span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:oklch(76% 0.09 10 / 0.22);"><svg viewBox="0 0 5 5" width="24" height="24" style="shape-rendering:crispedges;"><g fill="oklch(54% 0.12 340)"><rect x="2" y="0" width="1" height="1"></rect><rect x="1" y="1" width="1" height="1"></rect><rect x="3" y="1" width="1" height="1"></rect><rect x="0" y="2" width="1" height="1"></rect><rect x="4" y="2" width="1" height="1"></rect><rect x="1" y="3" width="1" height="1"></rect><rect x="3" y="3" width="1" height="1"></rect><rect x="2" y="4" width="1" height="1"></rect></g></svg></span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:oklch(78% 0.07 230 / 0.25);"><svg viewBox="0 0 5 5" width="24" height="24" style="shape-rendering:crispedges;"><g fill="oklch(52% 0.10 255)"><rect x="0" y="0" width="1" height="1"></rect><rect x="4" y="0" width="1" height="1"></rect><rect x="2" y="1" width="1" height="1"></rect><rect x="1" y="2" width="1" height="1"></rect><rect x="3" y="2" width="1" height="1"></rect><rect x="2" y="3" width="1" height="1"></rect><rect x="0" y="4" width="1" height="1"></rect><rect x="4" y="4" width="1" height="1"></rect></g></svg></span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:oklch(80% 0.08 165 / 0.25);"><svg viewBox="0 0 5 5" width="24" height="24" style="shape-rendering:crispedges;"><g fill="oklch(52% 0.10 175)"><rect x="1" y="0" width="1" height="1"></rect><rect x="3" y="0" width="1" height="1"></rect><rect x="0" y="1" width="1" height="1"></rect><rect x="4" y="1" width="1" height="1"></rect><rect x="2" y="2" width="1" height="1"></rect><rect x="0" y="3" width="1" height="1"></rect><rect x="4" y="3" width="1" height="1"></rect><rect x="1" y="4" width="1" height="1"></rect><rect x="3" y="4" width="1" height="1"></rect></g></svg></span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:oklch(80% 0.07 85 / 0.28);"><svg viewBox="0 0 5 5" width="24" height="24" style="shape-rendering:crispedges;"><g fill="oklch(54% 0.09 120)"><rect x="2" y="0" width="1" height="1"></rect><rect x="2" y="1" width="1" height="1"></rect><rect x="0" y="2" width="1" height="1"></rect><rect x="2" y="2" width="1" height="1"></rect><rect x="4" y="2" width="1" height="1"></rect><rect x="2" y="3" width="1" height="1"></rect><rect x="2" y="4" width="1" height="1"></rect></g></svg></span>
+              <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:oklch(74% 0.07 290 / 0.25);"><svg viewBox="0 0 5 5" width="24" height="24" style="shape-rendering:crispedges;"><g fill="oklch(50% 0.11 275)"><rect x="0" y="0" width="1" height="1"></rect><rect x="2" y="0" width="1" height="1"></rect><rect x="4" y="0" width="1" height="1"></rect><rect x="0" y="2" width="1" height="1"></rect><rect x="2" y="2" width="1" height="1"></rect><rect x="4" y="2" width="1" height="1"></rect><rect x="0" y="4" width="1" height="1"></rect><rect x="2" y="4" width="1" height="1"></rect><rect x="4" y="4" width="1" height="1"></rect></g></svg></span>
+            </div>
+            <div style="background:oklch(98.5% 0.004 75);border:1px solid oklch(91% 0.006 70);border-radius:12px;overflow:hidden;margin-top:14px;">
+              <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:52px;"><span style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:oklch(76% 0.09 10 / 0.22);flex:none;"><svg viewBox="0 0 5 5" width="19" height="19" style="shape-rendering:crispedges;"><g fill="oklch(54% 0.12 340)"><rect x="2" y="0" width="1" height="1"></rect><rect x="1" y="1" width="1" height="1"></rect><rect x="3" y="1" width="1" height="1"></rect><rect x="0" y="2" width="1" height="1"></rect><rect x="4" y="2" width="1" height="1"></rect><rect x="1" y="3" width="1" height="1"></rect><rect x="3" y="3" width="1" height="1"></rect><rect x="2" y="4" width="1" height="1"></rect></g></svg></span><span style="flex:1;min-width:0;"><span style="display:block;font-size:14px;font-weight:600;">Галя</span><span style="display:block;font-size:12.5px;color:oklch(54% 0.01 60);">узнаётся по узору и цвету, но без инициалов</span></span></div>
+              <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:52px;border-top:1px solid oklch(91% 0.006 70);"><span style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:oklch(78% 0.07 230 / 0.25);box-shadow:0 0 0 2px oklch(98.5% 0.004 75),0 0 0 3.5px oklch(64% 0.17 34);flex:none;"><svg viewBox="0 0 5 5" width="19" height="19" style="shape-rendering:crispedges;"><g fill="oklch(52% 0.10 255)"><rect x="0" y="0" width="1" height="1"></rect><rect x="4" y="0" width="1" height="1"></rect><rect x="2" y="1" width="1" height="1"></rect><rect x="1" y="2" width="1" height="1"></rect><rect x="3" y="2" width="1" height="1"></rect><rect x="2" y="3" width="1" height="1"></rect><rect x="0" y="4" width="1" height="1"></rect><rect x="4" y="4" width="1" height="1"></rect></g></svg></span><span style="flex:1;min-width:0;"><span style="display:block;font-size:14px;font-weight:600;">Толя</span><span style="display:block;font-size:12.5px;color:oklch(54% 0.01 60);">плательщик · кольцо работает так же</span></span></div>
+            </div>
+          </div>
+        </div>
+        <div style="font-size:12px;color:oklch(54% 0.01 60);margin-top:16px;font-family:ui-monospace,'SF Mono',Menlo,monospace;">узор идентикона: 5×5, зеркальная симметрия, из того же hash · градиенты тон-в-тон (один hue, chroma 0.035–0.07, свет 88→70), инициалы — глубокий тон того же hue · не спорят с кораллом-акцентом и статусами teal/amber</div>
+        <div style="font-size:12.5px;color:oklch(48% 0.012 56);margin-top:8px;line-height:1.55;max-width:80ch;"><b>Рекомендация — А как основной:</b> инициалы сохраняют мгновенную узнаваемость в плотных списках (балансы, доли), градиенты спокойны в массе. Б — характернее, но без инициалов узнавание медленнее; хорош как опция «стиль аватарок» в профиле.</div>
+      </div>
+    </div>
+
+    <div data-screen-label="P1 · Профиль" style="width:390px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(64% 0.17 34);">P1</span><span style="font-size:13px;font-weight:600;color:oklch(48% 0.012 56);">Экран профиля — фото, тема, выход</span></div>
+      <div style="width:390px;height:844px;display:flex;flex-direction:column;background:oklch(98.5% 0.004 75);border:1px solid oklch(87% 0.007 70);border-radius:14px;overflow:hidden;box-shadow:0 18px 44px -20px oklch(28% 0.02 50 / 0.28);font-size:16px;line-height:1.5;">
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid oklch(91% 0.006 70);">
+          <span style="width:44px;height:44px;display:grid;place-items:center;color:oklch(48% 0.012 56);margin-left:-12px;"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg></span>
+          <span style="flex:1;font-size:18px;font-weight:700;letter-spacing:-0.02em;">Профиль</span>
+        </div>
+        <div style="padding:24px 16px;flex:1;">
+          <div style="display:flex;flex-direction:column;align-items:center;">
+            <span style="position:relative;width:96px;height:96px;">
+              <span style="width:96px;height:96px;border-radius:50%;display:grid;place-items:center;font-size:32px;font-weight:700;background:linear-gradient(160deg,oklch(88% 0.045 40),oklch(70% 0.07 35));color:oklch(38% 0.08 35);">Же</span>
+              <span style="position:absolute;right:-2px;bottom:-2px;width:32px;height:32px;border-radius:50%;background:oklch(64% 0.17 34);display:grid;place-items:center;box-shadow:0 0 0 3px oklch(98.5% 0.004 75);"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v12H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg></span>
+            </span>
+            <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;margin-top:12px;">Женя Смирнов</div>
+            <div style="font-size:13.5px;color:oklch(54% 0.01 60);margin-top:2px;">REDACTED-EMAIL</div>
+          </div>
+          <div style="background:#fff;border:1px solid oklch(91% 0.006 70);border-radius:12px;box-shadow:0 1px 2px oklch(28% 0.02 50 / 0.05),0 1px 3px oklch(28% 0.02 50 / 0.06);overflow:hidden;margin-top:24px;">
+            <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:54px;box-sizing:border-box;"><span style="flex:1;font-size:14.5px;color:oklch(48% 0.012 56);">Имя</span><span style="font-weight:600;font-size:14.5px;">Женя Смирнов</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="oklch(54% 0.01 60)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M9 6l6 6-6 6"></path></svg></div>
+            <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:54px;box-sizing:border-box;border-top:1px solid oklch(91% 0.006 70);"><span style="flex:1;font-size:14.5px;color:oklch(48% 0.012 56);">Фото</span><span style="font-weight:600;font-size:14.5px;color:oklch(57% 0.165 33);">Заменить</span><span style="font-weight:600;font-size:14.5px;color:oklch(56% 0.185 27);margin-left:8px;">Удалить</span></div>
+          </div>
+          <div style="font-size:13px;font-weight:700;color:oklch(48% 0.012 56);margin:20px 0 8px 2px;">Тема</div>
+          <div style="display:flex;background:oklch(97% 0.005 75);border:1px solid oklch(91% 0.006 70);border-radius:8px;padding:3px;gap:2px;">
+            <span style="flex:1;display:flex;align-items:center;justify-content:center;min-height:42px;font-size:13.5px;font-weight:700;color:oklch(48% 0.012 56);">Светлая</span>
+            <span style="flex:1;display:flex;align-items:center;justify-content:center;min-height:42px;font-size:13.5px;font-weight:700;color:oklch(48% 0.012 56);">Тёмная</span>
+            <span style="flex:1;display:flex;align-items:center;justify-content:center;min-height:42px;background:#fff;border-radius:7px;box-shadow:0 1px 2px oklch(28% 0.02 50 / 0.05),0 1px 3px oklch(28% 0.02 50 / 0.06);font-size:13.5px;font-weight:700;">Системная</span>
+          </div>
+          <div style="font-size:12px;color:oklch(54% 0.01 60);margin:6px 2px 0;">Тема — настройка этого устройства, не поездки.</div>
+          <div style="background:#fff;border:1px solid oklch(91% 0.006 70);border-radius:12px;box-shadow:0 1px 2px oklch(28% 0.02 50 / 0.05),0 1px 3px oklch(28% 0.02 50 / 0.06);overflow:hidden;margin-top:20px;">
+            <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:54px;box-sizing:border-box;"><span style="flex:1;font-size:14.5px;">Сменить пароль</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="oklch(54% 0.01 60)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M9 6l6 6-6 6"></path></svg></div>
+            <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:54px;box-sizing:border-box;border-top:1px solid oklch(91% 0.006 70);"><span style="flex:1;font-size:14.5px;color:oklch(56% 0.185 27);">Удалить аккаунт</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="oklch(54% 0.01 60)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M9 6l6 6-6 6"></path></svg></div>
+          </div>
+          <div style="min-height:48px;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid oklch(84% 0.008 68);border-radius:8px;font-size:15px;font-weight:700;margin-top:20px;">Выйти из аккаунта</div>
+        </div>
+      </div>
+      <div style="max-width:390px;font-size:12.5px;color:oklch(48% 0.012 56);line-height:1.55;margin-top:10px;"><b>Закрывает:</b> топ-7 (нет выхода на мобиле, нет профиля); здесь же живёт переключатель темы (требование 6 тёмной темы). «Сменить пароль» и «Удалить аккаунт» — заглушки-строки под будущие флоу.</div>
+    </div>
+
+    <div data-screen-label="P2 · Загрузка аватарки" style="width:640px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(64% 0.17 34);">P2</span><span style="font-size:13px;font-weight:600;color:oklch(48% 0.012 56);">Флоу фото: тап → кадр → кольцо-прогресс → готово / ошибка</span></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+        <div style="background:oklch(98.5% 0.004 75);border:1px solid oklch(87% 0.007 70);border-radius:12px;padding:20px;text-align:center;">
+          <span style="position:relative;display:inline-block;width:96px;height:96px;">
+            <span style="width:96px;height:96px;border-radius:50%;display:grid;place-items:center;font-size:32px;font-weight:700;background:oklch(97% 0.005 75);border:1px solid oklch(91% 0.006 70);box-sizing:border-box;">Же</span>
+            <span style="position:absolute;right:-2px;bottom:-2px;width:32px;height:32px;border-radius:50%;background:oklch(64% 0.17 34);display:grid;place-items:center;box-shadow:0 0 0 3px oklch(98.5% 0.004 75);"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v12H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg></span>
+          </span>
+          <div style="font-size:13px;font-weight:700;margin-top:12px;">1 · Пусто — инициалы</div>
+          <div style="font-size:12px;color:oklch(54% 0.01 60);margin-top:4px;line-height:1.5;">Тап по кругу → системный выбор: Камера / Галерея.</div>
+        </div>
+        <div style="background:oklch(20% 0.01 60);border:1px solid oklch(30% 0.012 60);border-radius:12px;padding:20px;text-align:center;color:oklch(93% 0.008 75);">
+          <span style="position:relative;display:inline-block;width:120px;height:96px;">
+            <span style="position:absolute;inset:0;border-radius:8px;background:linear-gradient(120deg,oklch(45% 0.06 250),oklch(70% 0.07 60) 55%,oklch(58% 0.08 150));"></span>
+            <span style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:84px;height:84px;border-radius:50%;box-shadow:0 0 0 400px oklch(10% 0.005 60 / 0.55);border:2px solid #fff;"></span>
+          </span>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:12px;">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;opacity:0.7;"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3M8 11h6"></path></svg>
+            <span style="flex:1;height:4px;border-radius:2px;background:oklch(35% 0.013 62);position:relative;"><span style="position:absolute;left:0;top:0;height:100%;width:45%;border-radius:2px;background:oklch(72% 0.14 38);"></span><span style="position:absolute;left:45%;top:50%;transform:translate(-50%,-50%);width:16px;height:16px;border-radius:50%;background:#fff;"></span></span>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;opacity:0.7;"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3M8 11h6M11 8v6"></path></svg>
+          </div>
+          <div style="font-size:13px;font-weight:700;margin-top:10px;">2 · Кадр в круг</div>
+          <div style="font-size:12px;color:oklch(64% 0.012 66);margin-top:4px;line-height:1.5;">Pinch-zoom + перетаскивание; центр-кроп квадрата. «Готово» — primary.</div>
+        </div>
+        <div style="background:oklch(98.5% 0.004 75);border:1px solid oklch(87% 0.007 70);border-radius:12px;padding:20px;text-align:center;">
+          <span style="position:relative;display:inline-block;width:96px;height:96px;">
+            <span style="position:absolute;inset:-5px;border-radius:50%;background:conic-gradient(oklch(64% 0.17 34) 0 68%,oklch(92% 0.008 70) 68% 100%);"></span>
+            <span style="position:absolute;inset:-1px;border-radius:50%;background:oklch(98.5% 0.004 75);"></span>
+            <span style="position:absolute;inset:2px;border-radius:50%;display:grid;place-items:center;font-size:30px;font-weight:700;background:linear-gradient(160deg,oklch(88% 0.045 40),oklch(70% 0.07 35));color:oklch(38% 0.08 35);opacity:0.85;">Же</span>
+          </span>
+          <div style="font-size:13px;font-weight:700;margin-top:12px;">3 · Загрузка — кольцо-прогресс</div>
+          <div style="font-size:12px;color:oklch(54% 0.01 60);margin-top:4px;line-height:1.5;">Прогресс на кольце вокруг круга; интерфейс не блокируется.</div>
+        </div>
+        <div style="background:oklch(98.5% 0.004 75);border:1px solid oklch(87% 0.007 70);border-radius:12px;padding:20px;text-align:center;">
+          <span style="position:relative;display:inline-block;width:96px;height:96px;">
+            <span style="width:96px;height:96px;border-radius:50%;display:grid;place-items:center;font-size:32px;font-weight:700;background:oklch(97% 0.005 75);border:2px solid oklch(56% 0.185 27);box-sizing:border-box;color:oklch(56% 0.185 27);">!</span>
+          </span>
+          <div style="font-size:13px;font-weight:700;margin-top:12px;">4 · Ошибка загрузки</div>
+          <div style="font-size:12px;color:oklch(54% 0.01 60);margin-top:4px;line-height:1.5;">«Не удалось загрузить фото» + кнопки «Повторить» / «Отмена»; инициалы остаются. Замена и удаление — строкой «Фото» в P1.</div>
+        </div>
+      </div>
+    </div>
+
+    <div data-screen-label="P3 · Каскад по приложению" style="width:640px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(64% 0.17 34);">P3</span><span style="font-size:13px;font-weight:600;color:oklch(48% 0.012 56);">Каскад: фото появляется везде, где были инициалы</span></div>
+      <div style="background:#fff;border:1px solid oklch(89% 0.006 70);border-radius:14px;padding:20px;box-sizing:border-box;">
+        <div style="display:flex;gap:22px;flex-wrap:wrap;align-items:flex-end;">
+          <span style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="position:relative;width:52px;height:52px;"><span style="width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:16px;font-weight:700;background:linear-gradient(160deg,oklch(88% 0.045 40),oklch(70% 0.07 35));color:oklch(38% 0.08 35);box-shadow:0 0 0 2px #fff,0 0 0 4px oklch(64% 0.17 34);">Же</span><span style="position:absolute;right:-2px;bottom:-2px;width:18px;height:18px;border-radius:50%;background:oklch(64% 0.17 34);display:grid;place-items:center;box-shadow:0 0 0 2px #fff;"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg></span></span><span style="font-size:11px;color:oklch(54% 0.01 60);">чип формы</span></span>
+          <span style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="display:inline-flex;"><span style="width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:700;background:linear-gradient(160deg,oklch(88% 0.045 40),oklch(70% 0.07 35));color:oklch(38% 0.08 35);box-shadow:0 0 0 2px #fff,0 0 0 3.5px oklch(64% 0.17 34);">Же</span><span style="width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:700;background:linear-gradient(160deg,oklch(88% 0.04 350),oklch(71% 0.055 345));color:oklch(38% 0.07 345);margin-left:-8px;box-shadow:0 0 0 2px #fff;">Га</span></span><span style="font-size:11px;color:oklch(54% 0.01 60);">карточка плательщика</span></span>
+          <span style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="display:inline-flex;align-items:center;"><span style="width:30px;height:30px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:linear-gradient(160deg,oklch(88% 0.035 250),oklch(70% 0.05 255));color:oklch(36% 0.06 255);">То</span><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="oklch(64% 0.17 34)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="margin:0 3px;"><path d="M5 12h14M13 6l6 6-6 6"></path></svg><span style="width:30px;height:30px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:linear-gradient(160deg,oklch(88% 0.045 40),oklch(70% 0.07 35));color:oklch(38% 0.08 35);">Же</span></span><span style="font-size:11px;color:oklch(54% 0.01 60);">ребро долга</span></span>
+          <span style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:16px;font-weight:700;background:linear-gradient(160deg,oklch(88% 0.04 165),oklch(70% 0.055 170));color:oklch(36% 0.06 172);box-shadow:0 0 0 2px #fff,0 0 0 3.5px oklch(64% 0.17 34);">Ви</span><span style="font-size:11px;color:oklch(54% 0.01 60);">settle-шторка</span></span>
+          <span style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;background:linear-gradient(160deg,oklch(89% 0.045 95),oklch(71% 0.06 105));color:oklch(38% 0.07 108);">Ти</span><span style="font-size:11px;color:oklch(54% 0.01 60);">участники</span></span>
+          <span style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;background:linear-gradient(160deg,oklch(88% 0.04 290),oklch(70% 0.05 285));color:oklch(37% 0.06 285);">Юл</span><span style="font-size:11px;color:oklch(54% 0.01 60);">доли в карточке</span></span>
+          <span style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:9px;font-weight:700;background:linear-gradient(160deg,oklch(88% 0.045 40),oklch(70% 0.07 35));color:oklch(38% 0.08 35);">Же</span><span style="font-size:11px;color:oklch(54% 0.01 60);">строки таблиц · 24px</span></span>
+        </div>
+        <div style="display:flex;align-items:center;gap:16px;margin-top:18px;border-top:1px solid oklch(91% 0.006 70);padding-top:16px;">
+          <span style="display:inline-flex;align-items:center;gap:10px;background:oklch(17.5% 0.008 60);border-radius:10px;padding:10px 14px;">
+            <span style="width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:700;background:linear-gradient(135deg,oklch(45% 0.05 250),oklch(30% 0.03 250));color:#fff;box-shadow:0 0 0 1px oklch(35% 0.013 62);">Же</span>
+            <span style="width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:700;background:oklch(25% 0.011 60);border:1px solid oklch(35% 0.013 62);color:oklch(93% 0.008 75);">Га</span>
+            <span style="font-size:11.5px;color:oklch(64% 0.012 66);">тёмная тема: обводка 1px, чтобы тёмное фото не сливалось</span>
+          </span>
+          <span style="font-size:12.5px;color:oklch(48% 0.012 56);line-height:1.55;flex:1;min-width:220px;">Смешанный случай — норма: у Жени и Вики фото, у остальных инициалы того же размера и с теми же кольцами. Кольцо-обводка выбранного/плательщика работает одинаково для обоих.</span>
+        </div>
+      </div>
+    </div>
+
+    <div data-screen-label="P4 · Клейм подхватывает фото" style="width:640px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(64% 0.17 34);">P4</span><span style="font-size:13px;font-weight:600;color:oklch(48% 0.012 56);">Связка с клеймом «Это я»</span></div>
+      <div style="background:#fff;border:1px solid oklch(89% 0.006 70);border-radius:14px;padding:20px;box-sizing:border-box;display:flex;align-items:center;gap:20px;flex-wrap:wrap;">
+        <span style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:16px;font-weight:700;background:linear-gradient(160deg,oklch(89% 0.05 70),oklch(71% 0.07 62));color:oklch(39% 0.08 62);box-sizing:border-box;">Ма</span><span style="font-size:11px;color:oklch(54% 0.01 60);">до клейма — инициалы</span></span>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="oklch(64% 0.17 34)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
+        <span style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:16px;font-weight:700;background:linear-gradient(135deg,oklch(75% 0.08 20),oklch(60% 0.09 300));color:#fff;">Ма</span><span style="font-size:11px;color:oklch(54% 0.01 60);">после «Это я» / инвайта</span></span>
+        <span style="font-size:12.5px;color:oklch(48% 0.012 56);line-height:1.6;flex:1;min-width:260px;">Человек проходит по инвайту (или жмёт «Это я») → участник привязывается к аккаунту, и фото профиля подхватывается автоматически во всех местах каскада. На инвайт-лендинге будущий кружок показан заранее (см. R16) — связка видна ещё до входа. Участник без аккаунта фото не имеет — только инициалы: никто не назначает чужие лица.</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+</x-dc>
+</body>
+</html>

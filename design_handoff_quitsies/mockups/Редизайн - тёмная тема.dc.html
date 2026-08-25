@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:oklch(14% 0.006 60);}
+a{color:inherit;text-decoration:none;}a:hover{color:inherit;}
+</style>
+</helmet>
+<div style="padding:44px 48px 120px;font-family:'Plus Jakarta Sans',-apple-system,'Segoe UI',system-ui,sans-serif;color:oklch(93% 0.008 75);">
+  <div style="max-width:900px;margin-bottom:36px;">
+    <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:oklch(62% 0.012 66);margin-bottom:8px;">Quitsies · проход 2 · тёмная тема</div>
+    <div style="font-size:30px;font-weight:800;letter-spacing:-0.025em;line-height:1.1;">Тёмная тема — вторые значения тех же токенов</div>
+    <div style="font-size:14px;color:oklch(73% 0.01 70);margin-top:10px;line-height:1.6;max-width:78ch;">Не инверсия и не новые цвета по месту: второй набор значений для существующих имён Style Dictionary, включается через prefers-color-scheme (media-запрос на :root) + ручной переключатель «светлая / тёмная / как в системе» — он живёт в <b>профиле пользователя</b> (это настройка устройства/человека, не поездки; см. лист «Профиль»). Фон — тёплый почти-чёрный в тон кремовой айдентике; иерархия поверхностей — ступенями светлоты (тени в темноте не читаются); коралл поднят по светлоте и приспущен по насыщенности — текст им ≥4.5:1, крупные элементы ≥3:1. theme-color / статус-бар PWA / оверлеи переключаются тем же токен-сетом.</div>
+  </div>
+
+  <div style="max-width:900px;background:oklch(19.5% 0.009 60);border:1px solid oklch(29% 0.012 60);border-radius:14px;overflow:hidden;margin-bottom:56px;">
+    <div style="padding:16px 20px 10px;font-size:17px;font-weight:800;letter-spacing:-0.015em;">Таблица токенов: light → dark</div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;padding:0 20px 8px;font-size:10.5px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:oklch(62% 0.012 66);"><span>Токен</span><span>Light</span><span>Dark</span><span>Заметка</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--bg</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(98.5% 0.004 75);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">98.5% 0.004 75</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(17.5% 0.008 60);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">17.5% 0.008 60</span></span><span style="color:oklch(73% 0.01 70);">тёплый почти-чёрный, не #000; тот же hue-семейство, что и крем</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--surface</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:#fff;border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">100% 0 0</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(21.5% 0.01 60);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">21.5% 0.010 60</span></span><span style="color:oklch(73% 0.01 70);">карточки СВЕТЛЕЕ фона на +4L — иерархия светлотой, не тенью</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--surface-sunken</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(97% 0.005 75);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">97% 0.005 75</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(19.5% 0.009 60);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">19.5% 0.009 60</span></span><span style="color:oklch(73% 0.01 70);">между фоном и карточкой (гейты, скелетоны, ячейки)</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--surface-raised</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:#fff;border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">100% 0 0</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(25% 0.011 60);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">25% 0.011 60</span></span><span style="color:oklch(73% 0.01 70);">шторки, поповеры, тосты — верхняя ступень</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--fg</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(23% 0.012 50);flex:none;"></span><span style="color:oklch(73% 0.01 70);">23% 0.012 50</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(93% 0.008 75);flex:none;"></span><span style="color:oklch(73% 0.01 70);">93% 0.008 75</span></span><span style="color:oklch(73% 0.01 70);">тёплый почти-белый; не 100% — меньше ореолов на OLED</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--fg-muted</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(48% 0.012 56);flex:none;"></span><span style="color:oklch(73% 0.01 70);">48% 0.012 56</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(73% 0.01 70);flex:none;"></span><span style="color:oklch(73% 0.01 70);">73% 0.010 70</span></span><span style="color:oklch(73% 0.01 70);">вторичный текст, ~7:1 на surface</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--fg-subtle</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(54% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">54% 0.010 60</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(64% 0.012 66);flex:none;"></span><span style="color:oklch(73% 0.01 70);">64% 0.012 66</span></span><span style="color:oklch(73% 0.01 70);">подписи/плейсхолдеры — держит ≥4.5:1 на surface (та же дисциплина, что в light)</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--border / --border-strong</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(91% 0.006 70);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">91% / 84%</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(29% 0.012 60);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">29% / 37%</span></span><span style="color:oklch(73% 0.01 70);">хейрлайны чуть светлее поверхностей; strong — контуры инпутов</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--accent</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(64% 0.17 34);flex:none;"></span><span style="color:oklch(73% 0.01 70);">64% 0.170 34</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(72% 0.14 38);flex:none;"></span><span style="color:oklch(73% 0.01 70);">72% 0.140 38</span></span><span style="color:oklch(73% 0.01 70);">светлее и спокойнее — не вибрирует; текст им на bg ≥4.5:1</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--on-accent</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:#fff;border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">белый</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(17% 0.015 45);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">17% 0.015 45</span></span><span style="color:oklch(73% 0.01 70);">на посветлевшем коралле белый падает до ~2:1 — текст кнопок становится тёмным (~7:1)</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--accent-weak</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(96.5% 0.024 42);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">96.5% 0.024 42</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(27% 0.045 40);flex:none;"></span><span style="color:oklch(73% 0.01 70);">27% 0.045 40</span></span><span style="color:oklch(73% 0.01 70);">персиковые плашки (баннеры, выбранные чипы, активная навигация)</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--credit / --credit-weak</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(46% 0.082 172);flex:none;"></span><span style="color:oklch(73% 0.01 70);">46% / 95.5%</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(78% 0.10 165);flex:none;"></span><span style="width:22px;height:22px;border-radius:6px;background:oklch(24.5% 0.035 170);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">78% / 24.5%</span></span><span style="color:oklch(73% 0.01 70);">«+ получает»: светлый минт на тёмной плашке; знак+слово сохраняются</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--debit / --debit-weak</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(56% 0.13 52);flex:none;"></span><span style="color:oklch(73% 0.01 70);">56% / 96%</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(80% 0.10 70);flex:none;"></span><span style="width:22px;height:22px;border-radius:6px;background:oklch(26.5% 0.04 65);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">80% / 26.5%</span></span><span style="color:oklch(73% 0.01 70);">«− отдаёт»: тёплый янтарь; hue разнесён с кораллом и минтом для дефицита цветовосприятия</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--danger / --danger-weak</span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(56% 0.185 27);flex:none;"></span><span style="color:oklch(73% 0.01 70);">56% / 96%</span></span><span style="display:flex;align-items:center;gap:8px;"><span style="width:22px;height:22px;border-radius:6px;background:oklch(72% 0.15 25);flex:none;"></span><span style="width:22px;height:22px;border-radius:6px;background:oklch(25.5% 0.05 25);border:1px solid oklch(40% 0.01 60);flex:none;"></span><span style="color:oklch(73% 0.01 70);">72% / 25.5%</span></span><span style="color:oklch(73% 0.01 70);">красная зона удаления, ошибки полей</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">--e1…e3 (тени)</span><span style="color:oklch(73% 0.01 70);">мягкие тени</span><span style="color:oklch(73% 0.01 70);">почти нулевые + светлотные ступени</span><span style="color:oklch(73% 0.01 70);">тени в темноте не читаются — глубину дают surface-ступени и хейрлайны</span></div>
+    <div style="display:grid;grid-template-columns:172px 1fr 1fr 1.3fr;gap:8px;align-items:center;padding:8px 20px 16px;border-top:1px solid oklch(26% 0.01 60);font-size:12px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:oklch(73% 0.01 70);">theme-color / scrim</span><span style="color:oklch(73% 0.01 70);">#FCFAF7 · 23% / .34</span><span style="color:oklch(73% 0.01 70);">#231F1B · 8% / .55</span><span style="color:oklch(73% 0.01 70);">статус-бар PWA и оверлей шторок переключаются тем же media-запросом; manifest получает пару theme_color</span></div>
+  </div>
+</div>
+
+<div style="padding:0 48px 120px;font-family:'Plus Jakarta Sans',-apple-system,'Segoe UI',system-ui,sans-serif;color:oklch(93% 0.008 75);">
+  <div style="font-size:13px;font-weight:700;color:oklch(73% 0.01 70);margin:0 0 16px 2px;">Приоритетные тёмные экраны: балансы и форма расхода</div>
+  <div style="display:flex;gap:40px;align-items:flex-start;flex-wrap:wrap;">
+
+    <div data-screen-label="D1 · Балансы (тёмная)" style="width:390px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(72% 0.14 38);">D1</span><span style="font-size:13px;font-weight:600;color:oklch(73% 0.01 70);">Балансы — вечер в таверне</span></div>
+      <div style="width:390px;height:844px;display:flex;flex-direction:column;background:oklch(17.5% 0.008 60);border:1px solid oklch(30% 0.012 60);border-radius:14px;overflow:hidden;box-shadow:0 18px 44px -18px oklch(5% 0.005 60 / 0.8);font-size:16px;line-height:1.5;">
+        <div style="display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid oklch(29% 0.012 60);">
+          <span style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;"><span style="font-size:18px;font-weight:700;letter-spacing:-0.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Греция, июнь 2026</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="oklch(64% 0.012 66)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M6 9l6 6 6-6"></path></svg></span>
+          <span style="display:inline-flex;align-items:center;flex:none;">
+            <span style="width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;font-size:10px;font-weight:700;background:linear-gradient(160deg,oklch(48% 0.07 35),oklch(34% 0.055 35));color:oklch(90% 0.04 40);border:2px solid oklch(17.5% 0.008 60);">Же</span>
+            <span style="width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;font-size:10px;font-weight:700;background:linear-gradient(160deg,oklch(45% 0.05 255),oklch(32% 0.04 255));color:oklch(88% 0.03 250);box-shadow:0 0 0 2px oklch(17.5% 0.008 60);margin-left:-8px;">То</span>
+            <span style="width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;font-size:10px;font-weight:700;background:oklch(25% 0.011 60);border:2px solid oklch(17.5% 0.008 60);box-shadow:inset 0 0 0 1px oklch(33% 0.012 60);margin-left:-8px;color:oklch(73% 0.01 70);">+4</span>
+          </span>
+          <span style="width:40px;height:40px;display:grid;place-items:center;color:oklch(73% 0.01 70);margin-right:-8px;flex:none;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></span>
+        </div>
+        <div style="padding:16px;flex:1;">
+          <div style="background:oklch(21.5% 0.01 60);border:1px solid oklch(29% 0.012 60);border-radius:12px;overflow:hidden;">
+            <div style="text-align:center;padding:24px 16px 20px;">
+              <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:oklch(64% 0.012 66);margin-bottom:10px;">Ваш итог · Женя</div>
+              <div style="font-size:44px;line-height:1;font-weight:800;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;display:inline-flex;align-items:baseline;color:oklch(78% 0.10 165);"><span style="font-size:23px;font-weight:600;opacity:0.65;">+€</span>142<span style="font-size:23px;font-weight:600;opacity:0.65;">.50</span></div>
+              <div style="font-size:15px;font-weight:600;color:oklch(73% 0.01 70);margin-top:10px;">вам должны итого</div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:center;gap:6px;padding:10px 16px;font-size:12px;font-weight:600;color:oklch(78% 0.10 165);background:oklch(24.5% 0.035 170);border-top:1px solid oklch(29% 0.012 60);">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg>
+              Всё сходится
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;margin:24px 0 12px;">
+            <span style="font-size:19px;font-weight:700;letter-spacing:-0.015em;">Плательщики</span>
+            <span style="font-size:14px;color:oklch(64% 0.012 66);">3 кошелька · 6 человек</span>
+          </div>
+          <div style="background:oklch(21.5% 0.01 60);border:1px solid oklch(29% 0.012 60);border-radius:12px;display:grid;grid-template-columns:1fr 1fr 1fr;overflow:hidden;">
+            <div style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 6px;text-align:center;">
+              <span style="display:inline-flex;"><span style="width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:700;background:linear-gradient(160deg,oklch(48% 0.07 35),oklch(34% 0.055 35));color:oklch(90% 0.04 40);box-shadow:0 0 0 2px oklch(21.5% 0.01 60),0 0 0 3.5px oklch(72% 0.14 38);">Же</span><span style="width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:700;background:linear-gradient(160deg,oklch(46% 0.06 345),oklch(33% 0.05 345));color:oklch(89% 0.035 350);box-shadow:0 0 0 2px oklch(17.5% 0.008 60);margin-left:-8px;box-shadow:0 0 0 2px oklch(21.5% 0.01 60);">Га</span></span>
+              <span style="font-size:13px;font-weight:600;">Женя</span>
+              <span style="font-size:11px;color:oklch(64% 0.012 66);margin-top:-4px;">за себя и Галю</span>
+              <span style="font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:oklch(78% 0.10 165);">+€142.50</span>
+              <span style="font-size:10.5px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:oklch(64% 0.012 66);margin-top:-4px;">получает</span>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 6px;text-align:center;border-left:1px solid oklch(29% 0.012 60);">
+              <span style="display:inline-flex;"><span style="width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:700;background:linear-gradient(160deg,oklch(45% 0.05 255),oklch(32% 0.04 255));color:oklch(88% 0.03 250);box-shadow:0 0 0 2px oklch(21.5% 0.01 60),0 0 0 3.5px oklch(72% 0.14 38);">То</span><span style="width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:700;background:linear-gradient(160deg,oklch(45% 0.055 170),oklch(32% 0.045 170));color:oklch(88% 0.04 165);box-shadow:0 0 0 2px oklch(17.5% 0.008 60);margin-left:-8px;box-shadow:0 0 0 2px oklch(21.5% 0.01 60);">Ви</span></span>
+              <span style="font-size:13px;font-weight:600;">Толя</span>
+              <span style="font-size:11px;color:oklch(64% 0.012 66);margin-top:-4px;">за себя и Вику</span>
+              <span style="font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:oklch(80% 0.10 70);">−€118.00</span>
+              <span style="font-size:10.5px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:oklch(64% 0.012 66);margin-top:-4px;">отдаёт</span>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 6px;text-align:center;border-left:1px solid oklch(29% 0.012 60);">
+              <span style="display:inline-flex;"><span style="width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:700;background:linear-gradient(160deg,oklch(47% 0.055 105),oklch(33% 0.045 105));color:oklch(89% 0.04 95);box-shadow:0 0 0 2px oklch(21.5% 0.01 60),0 0 0 3.5px oklch(72% 0.14 38);">Ти</span><span style="width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:12px;font-weight:700;background:linear-gradient(160deg,oklch(46% 0.05 285),oklch(33% 0.04 285));color:oklch(88% 0.035 290);box-shadow:0 0 0 2px oklch(17.5% 0.008 60);margin-left:-8px;box-shadow:0 0 0 2px oklch(21.5% 0.01 60);">Юл</span></span>
+              <span style="font-size:13px;font-weight:600;">Тима</span>
+              <span style="font-size:11px;color:oklch(64% 0.012 66);margin-top:-4px;">за себя и Юлю</span>
+              <span style="font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:oklch(80% 0.10 70);">−€24.50</span>
+              <span style="font-size:10.5px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:oklch(64% 0.012 66);margin-top:-4px;">отдаёт</span>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;margin:24px 0 12px;">
+            <span style="font-size:19px;font-weight:700;letter-spacing:-0.015em;">Кто кому должен</span>
+            <span style="font-size:14px;color:oklch(64% 0.012 66);">3 перевода</span>
+          </div>
+          <div style="background:oklch(21.5% 0.01 60);border:1px solid oklch(29% 0.012 60);border-radius:12px;overflow:hidden;">
+            <div style="display:flex;align-items:center;gap:10px;padding:14px 16px;min-height:60px;box-sizing:border-box;">
+              <span style="display:inline-flex;align-items:center;flex:none;"><span style="width:32px;height:32px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:linear-gradient(160deg,oklch(45% 0.05 255),oklch(32% 0.04 255));color:oklch(88% 0.03 250);">То</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="oklch(72% 0.14 38)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="margin:0 3px;"><path d="M5 12h14M13 6l6 6-6 6"></path></svg><span style="width:32px;height:32px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:linear-gradient(160deg,oklch(48% 0.07 35),oklch(34% 0.055 35));color:oklch(90% 0.04 40);">Же</span></span>
+              <span style="flex:1;min-width:0;font-size:14px;color:oklch(73% 0.01 70);"><b style="color:oklch(93% 0.008 75);">Толя</b> → <b style="color:oklch(93% 0.008 75);">Женя</b></span>
+              <span style="font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;"><span style="color:oklch(64% 0.012 66);font-weight:600;font-size:15px;">€</span>100<span style="color:oklch(64% 0.012 66);font-weight:600;font-size:15px;">.00</span></span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="oklch(64% 0.012 66)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M9 6l6 6-6 6"></path></svg>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;padding:14px 16px;min-height:60px;box-sizing:border-box;border-top:1px solid oklch(29% 0.012 60);">
+              <span style="display:inline-flex;align-items:center;flex:none;"><span style="width:32px;height:32px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:linear-gradient(160deg,oklch(47% 0.055 105),oklch(33% 0.045 105));color:oklch(89% 0.04 95);">Ти</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="oklch(72% 0.14 38)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="margin:0 3px;"><path d="M5 12h14M13 6l6 6-6 6"></path></svg><span style="width:32px;height:32px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:linear-gradient(160deg,oklch(48% 0.07 35),oklch(34% 0.055 35));color:oklch(90% 0.04 40);">Же</span></span>
+              <span style="flex:1;min-width:0;font-size:14px;color:oklch(73% 0.01 70);"><b style="color:oklch(93% 0.008 75);">Тима</b> → <b style="color:oklch(93% 0.008 75);">Женя</b></span>
+              <span style="font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;"><span style="color:oklch(64% 0.012 66);font-weight:600;font-size:15px;">€</span>42<span style="color:oklch(64% 0.012 66);font-weight:600;font-size:15px;">.50</span></span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="oklch(64% 0.012 66)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M9 6l6 6-6 6"></path></svg>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;padding:14px 16px;min-height:60px;box-sizing:border-box;border-top:1px solid oklch(29% 0.012 60);">
+              <span style="display:inline-flex;align-items:center;flex:none;"><span style="width:32px;height:32px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:linear-gradient(160deg,oklch(45% 0.05 255),oklch(32% 0.04 255));color:oklch(88% 0.03 250);">То</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="oklch(72% 0.14 38)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="margin:0 3px;"><path d="M5 12h14M13 6l6 6-6 6"></path></svg><span style="width:32px;height:32px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:linear-gradient(160deg,oklch(47% 0.055 105),oklch(33% 0.045 105));color:oklch(89% 0.04 95);">Ти</span></span>
+              <span style="flex:1;min-width:0;font-size:14px;color:oklch(73% 0.01 70);"><b style="color:oklch(93% 0.008 75);">Толя</b> → <b style="color:oklch(93% 0.008 75);">Тима</b></span>
+              <span style="font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;"><span style="color:oklch(64% 0.012 66);font-weight:600;font-size:15px;">€</span>18<span style="color:oklch(64% 0.012 66);font-weight:600;font-size:15px;">.00</span></span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="oklch(64% 0.012 66)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M9 6l6 6-6 6"></path></svg>
+            </div>
+          </div>
+          <div style="font-size:12.5px;color:oklch(64% 0.012 66);margin-top:8px;text-align:center;">Тап по строке — записать оплату</div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);align-items:center;border-top:1px solid oklch(29% 0.012 60);background:oklch(20% 0.009 60 / 0.96);padding:8px 8px 12px;">
+          <span style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:48px;font-size:11px;font-weight:600;color:oklch(72% 0.14 38);"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 7h18M6 7l-3 6h6zM18 7l-3 6h6z"></path></svg><span>Балансы</span></span>
+          <span style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:48px;font-size:11px;font-weight:600;color:oklch(64% 0.012 66);"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><span>История</span></span>
+          <span style="display:flex;align-items:center;justify-content:center;min-height:48px;"><span style="width:46px;height:46px;border-radius:12px;background:oklch(72% 0.14 38);display:grid;place-items:center;"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="oklch(17% 0.015 45)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg></span></span>
+          <span style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:48px;font-size:11px;font-weight:600;color:oklch(64% 0.012 66);"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18M8 14v4M13 9v9M18 5v13"></path></svg><span>Отчёты</span></span>
+          <span style="display:flex;flex-direction:column;align-items:center;gap:3px;min-height:48px;justify-content:center;color:oklch(64% 0.012 66);font-size:11px;font-weight:600;"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h3l2.2 11h11.3l2-8H6"></path><circle cx="9" cy="20" r="1.4"></circle><circle cx="17" cy="20" r="1.4"></circle></svg>Покупки</span></span>
+        </div>
+      </div>
+      <div style="max-width:390px;font-size:12.5px;color:oklch(73% 0.01 70);line-height:1.55;margin-top:10px;"><b>Заметки:</b> глубина — ступенями светлоты (фон 17.5 → ячейки 19.5 → карточки 21.5 → шторки 25), теней нет; минт «+получает» и янтарь «−отдаёт» различимы и по слову; кольцо плательщика — приподнятый коралл; фото-аватары не затемняются, только получают обводку цвета поверхности; текст на FAB — тёмный (белый на светлом коралле не проходит контраст).</div>
+    </div>
+
+    <div data-screen-label="D2 · Форма расхода (тёмная)" style="width:390px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(72% 0.14 38);">D2</span><span style="font-size:13px;font-weight:600;color:oklch(73% 0.01 70);">Новый расход — все секции, алкоголь раскрыт</span></div>
+      <div style="width:390px;display:flex;flex-direction:column;background:oklch(17.5% 0.008 60);border:1px solid oklch(30% 0.012 60);border-radius:14px;overflow:hidden;box-shadow:0 18px 44px -18px oklch(5% 0.005 60 / 0.8);font-size:16px;line-height:1.5;">
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid oklch(29% 0.012 60);">
+          <span style="flex:1;font-size:18px;font-weight:700;letter-spacing:-0.02em;">Новый расход</span>
+          <span style="width:44px;height:44px;display:grid;place-items:center;color:oklch(73% 0.01 70);margin-right:-12px;"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"></path></svg></span>
+        </div>
+        <div style="padding:16px;">
+          <div style="background:oklch(21.5% 0.01 60);border:1px solid oklch(29% 0.012 60);border-radius:12px;padding:16px;">
+            <div style="display:flex;align-items:baseline;justify-content:space-between;">
+              <span style="font-size:13px;font-weight:700;color:oklch(73% 0.01 70);">Сумма по чеку</span>
+              <span style="font-size:13px;color:oklch(64% 0.012 66);">EUR</span>
+            </div>
+            <div style="display:flex;align-items:baseline;justify-content:flex-end;margin-top:6px;font-variant-numeric:tabular-nums;">
+              <span style="font-size:40px;font-weight:800;letter-spacing:-0.02em;">186<span style="font-size:22px;color:oklch(73% 0.01 70);">.40</span></span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;border-top:1px solid oklch(27% 0.011 60);padding-top:10px;">
+              <span style="font-size:13.5px;color:oklch(73% 0.01 70);flex:none;white-space:nowrap;">Дата: <b style="color:oklch(93% 0.008 75);">сегодня</b></span>
+              <span style="display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;flex:1;min-width:0;"><span style="font-size:13.5px;color:oklch(64% 0.012 66);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Ужин в пятницу, 21.08</span><span style="width:44px;height:44px;display:grid;place-items:center;color:oklch(64% 0.012 66);flex:none;margin:-10px -12px -10px -6px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"></path></svg></span></span>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:14px;">
+            <span style="display:inline-flex;align-items:center;gap:6px;min-height:42px;padding:0 14px;border-radius:999px;border:1.5px solid oklch(72% 0.14 38);background:oklch(27% 0.045 40);font-size:14px;font-weight:700;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="oklch(72% 0.14 38)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7a3 3 0 0 0 3 3v10M6 2v6M9 2v6M9 2v7a3 3 0 0 1-3 3M17 2c-1.5 0-3 2-3 6 0 3 1 4 3 4v10"></path></svg>Еда</span>
+            <span style="display:inline-flex;align-items:center;gap:6px;min-height:42px;padding:0 14px;border-radius:999px;border:1.5px solid oklch(37% 0.014 62);background:oklch(21.5% 0.01 60);font-size:14px;font-weight:600;color:oklch(73% 0.01 70);">Магазин</span>
+            <span style="display:inline-flex;align-items:center;gap:6px;min-height:42px;padding:0 14px;border-radius:999px;border:1.5px solid oklch(37% 0.014 62);background:oklch(21.5% 0.01 60);font-size:14px;font-weight:600;color:oklch(73% 0.01 70);">Экскурсия</span>
+          </div>
+          <div style="background:oklch(21.5% 0.01 60);border:1px solid oklch(29% 0.012 60);border-radius:12px;overflow:hidden;margin-top:16px;">
+            <div style="display:flex;align-items:center;gap:6px;padding:0 4px 0 16px;min-height:52px;"><span style="font-size:14.5px;color:oklch(73% 0.01 70);flex:1;">Участвуют <b style="color:oklch(93% 0.008 75);">все 6</b></span><span style="width:44px;height:44px;display:grid;place-items:center;color:oklch(64% 0.012 66);"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></span></div>
+          </div>
+          <div style="display:none;">
+            <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(48% 0.07 35),oklch(34% 0.055 35));color:oklch(90% 0.04 40);box-shadow:0 0 0 2px oklch(17.5% 0.008 60),0 0 0 3.5px oklch(72% 0.14 38);">Же</span>
+            <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(46% 0.06 345),oklch(33% 0.05 345));color:oklch(89% 0.035 350);box-sizing:border-box;box-shadow:0 0 0 2px oklch(17.5% 0.008 60),0 0 0 3.5px oklch(72% 0.14 38);">Га</span>
+            <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(45% 0.05 255),oklch(32% 0.04 255));color:oklch(88% 0.03 250);box-sizing:border-box;box-shadow:0 0 0 2px oklch(17.5% 0.008 60),0 0 0 3.5px oklch(72% 0.14 38);">То</span>
+            <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(45% 0.055 170),oklch(32% 0.045 170));color:oklch(88% 0.04 165);box-shadow:0 0 0 2px oklch(17.5% 0.008 60),0 0 0 3.5px oklch(72% 0.14 38);">Ви</span>
+            <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(47% 0.055 105),oklch(33% 0.045 105));color:oklch(89% 0.04 95);box-sizing:border-box;box-shadow:0 0 0 2px oklch(17.5% 0.008 60),0 0 0 3.5px oklch(72% 0.14 38);">Ти</span>
+            <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(46% 0.05 285),oklch(33% 0.04 285));color:oklch(88% 0.035 290);box-sizing:border-box;box-shadow:0 0 0 2px oklch(17.5% 0.008 60),0 0 0 3.5px oklch(72% 0.14 38);">Юл</span>
+          </div>
+          <div style="background:oklch(21.5% 0.01 60);border:1px solid oklch(29% 0.012 60);border-radius:12px;overflow:hidden;margin-top:16px;">
+            <div style="display:flex;align-items:center;gap:10px;padding:0 16px;min-height:52px;"><span style="font-size:14.5px;color:oklch(73% 0.01 70);flex:1;">Ели <b style="color:oklch(93% 0.008 75);">все 6</b></span><span style="width:44px;height:44px;display:grid;place-items:center;color:oklch(64% 0.012 66);"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></span></div>
+          </div>
+          <div style="background:oklch(21.5% 0.01 60);border:1.5px solid oklch(72% 0.14 38);border-radius:12px;overflow:hidden;margin-top:12px;">
+            <div style="display:flex;align-items:center;gap:10px;padding:14px 16px 4px;">
+              <span style="font-size:15px;font-weight:700;flex:1;">Алкоголь в счёте</span>
+              <span style="font-size:13.5px;font-weight:700;color:oklch(64% 0.012 66);">Убрать</span>
+            </div>
+            <div style="padding:8px 16px 0;">
+              <div style="font-size:13px;color:oklch(64% 0.012 66);margin-bottom:8px;">Кто пил — делим алкоголь только между ними</div>
+              <div style="display:flex;gap:6px;">
+                <span style="position:relative;width:44px;height:44px;"><span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(48% 0.07 35),oklch(34% 0.055 35));color:oklch(90% 0.04 40);box-shadow:0 0 0 2px oklch(17.5% 0.008 60),0 0 0 3.5px oklch(72% 0.14 38);">Же</span><span style="position:absolute;right:-2px;bottom:-2px;width:16px;height:16px;border-radius:50%;background:oklch(72% 0.14 38);display:grid;place-items:center;box-shadow:0 0 0 2px oklch(21.5% 0.01 60);"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="oklch(17% 0.015 45)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg></span></span>
+                <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(46% 0.06 345),oklch(33% 0.05 345));color:oklch(89% 0.035 350);box-sizing:border-box;opacity:0.4;">Га</span>
+                <span style="position:relative;width:44px;height:44px;"><span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(45% 0.05 255),oklch(32% 0.04 255));color:oklch(88% 0.03 250);box-sizing:border-box;box-shadow:0 0 0 2px oklch(17.5% 0.008 60),0 0 0 3.5px oklch(72% 0.14 38);">То</span><span style="position:absolute;right:-2px;bottom:-2px;width:16px;height:16px;border-radius:50%;background:oklch(72% 0.14 38);display:grid;place-items:center;box-shadow:0 0 0 2px oklch(21.5% 0.01 60);"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="oklch(17% 0.015 45)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg></span></span>
+                <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(45% 0.055 170),oklch(32% 0.045 170));color:oklch(88% 0.04 165);opacity:0.4;">Ви</span>
+                <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(47% 0.055 105),oklch(33% 0.045 105));color:oklch(89% 0.04 95);box-sizing:border-box;opacity:0.4;">Ти</span>
+                <span style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:linear-gradient(160deg,oklch(46% 0.05 285),oklch(33% 0.04 285));color:oklch(88% 0.035 290);box-sizing:border-box;opacity:0.4;">Юл</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:12px;margin:14px 0 4px;">
+                <span style="flex:1;"><span style="display:block;font-size:13px;font-weight:700;color:oklch(73% 0.01 70);margin-bottom:6px;">Сумма алкоголя из счёта</span><span style="min-height:48px;display:flex;align-items:center;justify-content:flex-end;background:oklch(19.5% 0.009 60);border:1px solid oklch(37% 0.014 62);border-radius:8px;padding:0 16px;font-weight:700;font-size:18px;font-variant-numeric:tabular-nums;">54.00</span></span>
+                <span style="font-size:13px;color:oklch(64% 0.012 66);width:110px;line-height:1.4;">по <b style="color:oklch(93% 0.008 75);">€27.00</b> на пившего</span>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;padding:10px 16px;margin-top:8px;background:oklch(24.5% 0.035 170);font-size:12.5px;font-weight:600;color:oklch(78% 0.10 165);">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M9 12l2 2 4-4"></path><circle cx="12" cy="12" r="9"></circle></svg>
+              еда €132.40 на шестерых + алкоголь €54.00 на двоих
+            </div>
+          </div>
+          <div style="background:oklch(21.5% 0.01 60);border:1px solid oklch(29% 0.012 60);border-radius:12px;overflow:hidden;margin-top:12px;">
+            <div style="display:flex;align-items:center;gap:10px;padding:0 16px;min-height:52px;"><span style="width:26px;height:26px;border-radius:50%;display:inline-grid;place-items:center;font-size:10px;font-weight:700;background:linear-gradient(160deg,oklch(48% 0.07 35),oklch(34% 0.055 35));color:oklch(90% 0.04 40);flex:none;">Же</span><span style="font-size:14.5px;color:oklch(73% 0.01 70);flex:1;">Платил <b style="color:oklch(93% 0.008 75);">Женя (вы)</b> · вся сумма €186.40</span><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="oklch(64% 0.012 66)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M6 9l6 6 6-6"></path></svg></div>
+          </div>
+        </div>
+        <div style="padding:10px 16px 14px;border-top:1px solid oklch(29% 0.012 60);background:oklch(17.5% 0.008 60);">
+          <div style="min-height:52px;display:flex;align-items:center;justify-content:center;background:oklch(72% 0.14 38);color:oklch(17% 0.015 45);border-radius:8px;font-size:16px;font-weight:800;">Записать €186.40</div>
+          <div style="font-size:12px;color:oklch(64% 0.012 66);text-align:center;margin-top:8px;">Доли и «кто кому должен» пересчитает сервер</div>
+        </div>
+      </div>
+      <div style="max-width:390px;font-size:12.5px;color:oklch(73% 0.01 70);line-height:1.55;margin-top:10px;"><b>Заметки:</b> инпуты — на sunken-ступени с контуром border-strong (не «исчезают», как выключенный тумблер на кремовом); выбранная категория — тёмно-персиковая плашка + кораллановая рамка; невыбранные лица — приглушены прозрачностью, а выбранность несёт кольцо + галка (не только цвет). Зелёная строка разбиения — тёмный минт с прежним смыслом.</div>
+    </div>
+  </div>
+</div>
+<div style="padding:0 48px 120px;font-family:'Plus Jakarta Sans',-apple-system,'Segoe UI',system-ui,sans-serif;color:oklch(93% 0.008 75);">
+  <div style="font-size:13px;font-weight:700;color:oklch(73% 0.01 70);margin:0 0 16px 2px;">Остальной минимум: история, карточка, шторка + контрольная панель поверхностей</div>
+  <div style="display:flex;gap:40px;align-items:flex-start;flex-wrap:wrap;">
+
+    <div data-screen-label="D3 · История (тёмная)" style="width:390px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(72% 0.14 38);">D3</span><span style="font-size:13px;font-weight:600;color:oklch(73% 0.01 70);">История — лента и удалённый ряд</span></div>
+      <div style="width:390px;background:oklch(17.5% 0.008 60);border:1px solid oklch(30% 0.012 60);border-radius:14px;overflow:hidden;box-shadow:0 18px 44px -18px oklch(5% 0.005 60 / 0.8);font-size:16px;line-height:1.5;">
+        <div style="display:flex;align-items:baseline;gap:8px;padding:16px 16px 8px;">
+          <span style="font-size:15px;font-weight:700;letter-spacing:-0.01em;">11 июня, четверг</span>
+          <span style="width:3px;height:3px;border-radius:50%;background:oklch(37% 0.014 62);align-self:center;"></span>
+          <span style="font-size:13px;color:oklch(64% 0.012 66);font-weight:500;">3 операции</span>
+        </div>
+        <div style="background:oklch(21.5% 0.01 60);border-top:1px solid oklch(29% 0.012 60);border-bottom:1px solid oklch(29% 0.012 60);">
+          <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:60px;box-sizing:border-box;">
+            <span style="width:38px;height:38px;border-radius:8px;display:grid;place-items:center;flex:none;background:oklch(25% 0.011 60);border:1px solid oklch(31% 0.012 60);color:oklch(73% 0.01 70);"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7a3 3 0 0 0 3 3v10M6 2v6M9 2v6M9 2v7a3 3 0 0 1-3 3M17 2c-1.5 0-3 2-3 6 0 3 1 4 3 4v10"></path></svg></span>
+            <span style="flex:1;min-width:0;"><span style="display:block;font-weight:600;font-size:15px;">Таверна у порта</span><span style="display:block;font-size:13px;color:oklch(64% 0.012 66);margin-top:1px;">Еда · платил Женя</span></span>
+            <span style="font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;"><span style="color:oklch(64% 0.012 66);">€</span>186<span style="color:oklch(64% 0.012 66);">.40</span></span>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="oklch(64% 0.012 66)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M9 6l6 6-6 6"></path></svg>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:60px;box-sizing:border-box;border-top:1px solid oklch(29% 0.012 60);background:oklch(27% 0.045 40);">
+            <span style="width:38px;height:38px;border-radius:8px;display:grid;place-items:center;flex:none;background:oklch(21.5% 0.01 60);border:1px solid oklch(72% 0.14 38);color:oklch(72% 0.14 38);"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></span>
+            <span style="flex:1;min-width:0;"><span style="display:block;font-weight:700;font-size:15px;">Толя → Женя</span><span style="display:block;font-size:13px;color:oklch(76% 0.145 40);margin-top:1px;">Перевод · погашение долга</span></span>
+            <span style="font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;"><span style="color:oklch(64% 0.012 66);">€</span>100<span style="color:oklch(64% 0.012 66);">.00</span></span>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:60px;box-sizing:border-box;border-top:1px solid oklch(29% 0.012 60);background:oklch(19.5% 0.009 60);">
+            <span style="width:38px;height:38px;border-radius:8px;display:grid;place-items:center;flex:none;background:oklch(25% 0.011 60);border:1px solid oklch(31% 0.012 60);color:oklch(73% 0.01 70);opacity:0.55;"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span>
+            <span style="flex:1;min-width:0;"><span style="display:block;font-weight:600;font-size:15px;text-decoration:line-through;color:oklch(64% 0.012 66);">Снеки</span><span style="display:block;font-size:12px;color:oklch(64% 0.012 66);margin-top:2px;">удалил <b style="color:oklch(73% 0.01 70);">Толя</b> · причина: <b style="color:oklch(73% 0.01 70);">дубль</b></span></span>
+            <span style="display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;background:oklch(25% 0.011 60);border:1px solid oklch(37% 0.014 62);border-radius:8px;font-size:13px;font-weight:600;color:oklch(73% 0.01 70);flex:none;">Восстановить</span>
+          </div>
+        </div>
+        <div style="height:16px;"></div>
+      </div>
+    </div>
+
+    <div data-screen-label="D4 · Карточка расхода (тёмная)" style="width:390px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(72% 0.14 38);">D4</span><span style="font-size:13px;font-weight:600;color:oklch(73% 0.01 70);">Карточка расхода — шапка и разбор</span></div>
+      <div style="width:390px;background:oklch(17.5% 0.008 60);border:1px solid oklch(30% 0.012 60);border-radius:14px;overflow:hidden;box-shadow:0 18px 44px -18px oklch(5% 0.005 60 / 0.8);font-size:16px;line-height:1.5;">
+        <div style="padding:16px;">
+          <div style="background:oklch(21.5% 0.01 60);border:1px solid oklch(29% 0.012 60);border-radius:12px;overflow:hidden;">
+            <div style="padding:16px;">
+              <div style="display:flex;align-items:center;gap:12px;">
+                <span style="width:44px;height:44px;border-radius:12px;display:grid;place-items:center;flex:none;background:oklch(27% 0.045 40);color:oklch(76% 0.145 40);"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7a3 3 0 0 0 3 3v10M6 2v6M9 2v6M9 2v7a3 3 0 0 1-3 3M17 2c-1.5 0-3 2-3 6 0 3 1 4 3 4v10"></path></svg></span>
+                <span style="min-width:0;"><span style="display:block;font-size:20px;font-weight:700;letter-spacing:-0.02em;line-height:1.2;">Таверна у порта</span><span style="display:block;font-size:13px;color:oklch(64% 0.012 66);margin-top:2px;">Еда · 11 июня, чт · платил Женя</span></span>
+              </div>
+              <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:16px;">
+                <span style="font-size:13px;font-weight:600;color:oklch(64% 0.012 66);">итого по счёту</span>
+                <span style="font-size:40px;line-height:1;font-weight:800;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;display:inline-flex;align-items:baseline;"><span style="font-size:21px;font-weight:600;color:oklch(64% 0.012 66);">€</span>186<span style="font-size:21px;font-weight:600;color:oklch(64% 0.012 66);">.40</span></span>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid oklch(29% 0.012 60);min-height:48px;box-sizing:border-box;">
+              <span style="width:26px;height:34px;border-radius:5px;border:1.5px dashed oklch(40% 0.015 62);flex:none;"></span>
+              <span style="flex:1;font-size:13.5px;color:oklch(73% 0.01 70);">Чек не прикреплён</span>
+              <span style="font-size:13.5px;font-weight:700;color:oklch(76% 0.145 40);">Прикрепить</span>
+            </div>
+          </div>
+          <div style="background:oklch(21.5% 0.01 60);border:1px solid oklch(29% 0.012 60);border-radius:12px;overflow:hidden;margin-top:16px;">
+            <div style="padding:14px 16px;display:flex;gap:10px;align-items:flex-start;">
+              <span style="width:10px;height:10px;border-radius:3px;background:oklch(72% 0.14 38);flex:none;margin-top:6px;"></span>
+              <span style="font-size:14px;line-height:1.5;"><b>Еда — €132.40.</b> Ели все шестеро → по <b style="font-variant-numeric:tabular-nums;">€22.07</b>.</span>
+            </div>
+            <div style="padding:14px 16px;display:flex;gap:10px;align-items:flex-start;border-top:1px solid oklch(29% 0.012 60);">
+              <span style="width:10px;height:10px;border-radius:3px;background:oklch(35% 0.05 40);border:1px solid oklch(45% 0.05 40);flex:none;margin-top:6px;"></span>
+              <span style="font-size:14px;line-height:1.5;"><b>Алкоголь — €54.00.</b> Пили Женя и Толя → по <b style="font-variant-numeric:tabular-nums;">€27.00</b>.</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;padding:11px 16px;border-top:1px solid oklch(29% 0.012 60);"><span style="width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:linear-gradient(160deg,oklch(48% 0.07 35),oklch(34% 0.055 35));color:oklch(90% 0.04 40);flex:none;">Же</span><span style="font-weight:600;font-size:14.5px;">Женя</span><span style="font-size:11px;font-weight:700;color:oklch(76% 0.145 40);background:oklch(27% 0.045 40);border-radius:8px;padding:2px 7px;">ел · пил</span><span style="margin-left:auto;font-size:14.5px;font-weight:600;font-variant-numeric:tabular-nums;"><span style="color:oklch(64% 0.012 66);">€</span>49<span style="color:oklch(64% 0.012 66);">.07</span></span></div>
+            <div style="display:flex;align-items:center;gap:10px;padding:11px 16px;border-top:1px solid oklch(25% 0.01 60);"><span style="width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:linear-gradient(160deg,oklch(46% 0.06 345),oklch(33% 0.05 345));color:oklch(89% 0.035 350);flex:none;">Га</span><span style="font-weight:600;font-size:14.5px;">Галя</span><span style="margin-left:auto;font-size:14.5px;font-weight:600;font-variant-numeric:tabular-nums;"><span style="color:oklch(64% 0.012 66);">€</span>22<span style="color:oklch(64% 0.012 66);">.07</span></span></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:oklch(78% 0.10 165);background:oklch(24.5% 0.035 170);border-radius:8px;padding:12px 16px;margin-top:16px;">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;"><path d="M20 6L9 17l-5-5"></path></svg>
+            Всё сходится: доли равны сумме счёта
+          </div>
+        </div>
+      </div>
+      <div style="max-width:390px;font-size:12.5px;color:oklch(73% 0.01 70);line-height:1.55;margin-top:10px;"><b>Фото чеков</b> в тёмной теме показываются без затемнения; адаптируется только рамка пустого состояния (пунктир на border-strong) и подложка зоны.</div>
+    </div>
+
+    <div data-screen-label="D5 · Записать оплату (тёмная)" style="width:390px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(72% 0.14 38);">D5</span><span style="font-size:13px;font-weight:600;color:oklch(73% 0.01 70);">Settle-шторка — raised-ступень + плотный скрим</span></div>
+      <div style="width:390px;height:620px;position:relative;background:oklch(17.5% 0.008 60);border:1px solid oklch(30% 0.012 60);border-radius:14px;overflow:hidden;box-shadow:0 18px 44px -18px oklch(5% 0.005 60 / 0.8);font-size:16px;line-height:1.5;">
+        <div style="position:absolute;inset:0;background:oklch(8% 0.005 60 / 0.55);"></div>
+        <div style="position:absolute;left:0;right:0;bottom:0;background:oklch(25% 0.011 60);border-radius:16px 16px 0 0;border-top:1px solid oklch(33% 0.012 60);">
+          <div style="width:40px;height:4px;border-radius:2px;background:oklch(40% 0.015 62);margin:12px auto 4px;"></div>
+          <div style="padding:4px 20px 28px;">
+            <div style="font-size:22px;font-weight:700;letter-spacing:-0.02em;text-align:center;">Записать оплату</div>
+            <div style="color:oklch(73% 0.01 70);font-size:13.5px;text-align:center;margin-top:4px;">Фиксируем перевод, сделанный вне приложения</div>
+            <div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;background:oklch(21.5% 0.01 60);border:1px solid oklch(31% 0.012 60);border-radius:12px;padding:16px 12px;margin-top:16px;">
+              <span style="display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;">
+                <span style="width:52px;height:52px;border-radius:50%;display:inline-grid;place-items:center;font-size:18px;font-weight:700;background:oklch(27% 0.011 60);border:1px solid oklch(35% 0.013 62);box-shadow:0 0 0 2px oklch(21.5% 0.01 60),0 0 0 3.5px oklch(72% 0.14 38);">То</span>
+                <span style="display:inline-flex;align-items:center;gap:4px;font-size:14px;font-weight:700;">Толя<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="oklch(64% 0.012 66)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></span>
+                <span style="font-size:11px;color:oklch(64% 0.012 66);font-weight:700;letter-spacing:0.06em;text-transform:uppercase;margin-top:-4px;">платит</span>
+              </span>
+              <span style="display:grid;place-items:center;color:oklch(72% 0.14 38);"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></span>
+              <span style="display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;">
+                <span style="width:52px;height:52px;border-radius:50%;display:inline-grid;place-items:center;font-size:18px;font-weight:700;background:linear-gradient(160deg,oklch(48% 0.07 35),oklch(34% 0.055 35));color:oklch(90% 0.04 40);box-shadow:0 0 0 2px oklch(21.5% 0.01 60),0 0 0 3.5px oklch(72% 0.14 38);">Же</span>
+                <span style="display:inline-flex;align-items:center;gap:4px;font-size:14px;font-weight:700;">Женя<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="oklch(64% 0.012 66)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></span>
+                <span style="font-size:11px;color:oklch(64% 0.012 66);font-weight:700;letter-spacing:0.06em;text-transform:uppercase;margin-top:-4px;">получает</span>
+              </span>
+            </div>
+            <div style="margin-top:16px;">
+              <span style="display:block;font-size:14px;font-weight:700;color:oklch(73% 0.01 70);margin-bottom:8px;">Сумма</span>
+              <span style="position:relative;min-height:58px;display:flex;align-items:center;justify-content:flex-end;background:oklch(21.5% 0.01 60);border:1px solid oklch(72% 0.14 38);box-shadow:0 0 0 3px oklch(72% 0.14 38 / 0.25);border-radius:8px;padding:0 16px 0 60px;font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;">100.00<span style="position:absolute;left:16px;color:oklch(64% 0.012 66);font-weight:600;font-size:16px;">EUR</span></span>
+              <span style="display:block;font-size:12.5px;color:oklch(64% 0.012 66);margin-top:6px;">долг сейчас — €100.00 · <b style="color:oklch(76% 0.145 40);">вся сумма</b></span>
+            </div>
+            <div style="min-height:52px;display:flex;align-items:center;justify-content:center;background:oklch(72% 0.14 38);color:oklch(17% 0.015 45);border-radius:8px;font-size:16px;font-weight:800;margin-top:20px;">Записать €100.00</div>
+            <div style="font-size:12.5px;color:oklch(64% 0.012 66);text-align:center;margin-top:10px;">Это запись в реестре, деньги не двигаются</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div data-screen-label="D6 · Контрольная панель поверхностей" style="width:390px;flex:none;">
+      <div style="display:flex;align-items:baseline;gap:8px;margin:0 0 10px 2px;"><span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;font-weight:600;color:oklch(72% 0.14 38);">D6</span><span style="font-size:13px;font-weight:600;color:oklch(73% 0.01 70);">Все «цветные» поверхности — проверка разом</span></div>
+      <div style="width:390px;background:oklch(17.5% 0.008 60);border:1px solid oklch(30% 0.012 60);border-radius:14px;overflow:hidden;box-shadow:0 18px 44px -18px oklch(5% 0.005 60 / 0.8);font-size:16px;line-height:1.5;padding:16px;box-sizing:border-box;">
+        <div style="display:flex;gap:10px;align-items:flex-start;background:oklch(27% 0.045 40);border-radius:8px;padding:10px 12px;font-size:13px;color:oklch(76% 0.145 40);"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;margin-top:1px;"><circle cx="12" cy="12" r="9"></circle><path d="M12 16v-5M12 8h.01"></path></svg><span><b>Инфо-баннер.</b> Персиковая плашка стала тёмно-персиковой; текст поднят до 76%.</span></div>
+        <div style="display:flex;gap:10px;align-items:flex-start;background:oklch(25.5% 0.05 25);border-radius:8px;padding:10px 12px;font-size:13px;color:oklch(72% 0.15 25);margin-top:8px;"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none;margin-top:1px;"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg><span><b>Ошибка.</b> Красная зона удаления и error-баннеры.</span></div>
+        <div style="display:flex;align-items:center;gap:8px;background:oklch(24.5% 0.035 170);border-radius:8px;padding:10px 12px;font-size:13px;font-weight:600;color:oklch(78% 0.10 165);margin-top:8px;"><span style="width:8px;height:8px;border-radius:50%;background:oklch(78% 0.10 165);flex:none;"></span>оплачено €186.40 из €186.40 — сходится</div>
+        <div style="display:flex;align-items:center;gap:8px;background:oklch(26.5% 0.04 65);border-radius:8px;padding:10px 12px;font-size:13px;font-weight:600;color:oklch(80% 0.10 70);margin-top:8px;"><span style="width:8px;height:8px;border-radius:50%;background:oklch(80% 0.10 70);flex:none;"></span>оплачено €150.00 из €186.40 · осталось €36.40</div>
+        <div style="display:flex;align-items:center;gap:14px;margin-top:14px;">
+          <span style="font-size:12.5px;color:oklch(64% 0.012 66);width:90px;">Тумблеры</span>
+          <span style="width:44px;height:26px;border-radius:999px;background:oklch(72% 0.14 38);position:relative;"><span style="position:absolute;top:3px;left:21px;width:20px;height:20px;border-radius:50%;background:oklch(17.5% 0.008 60);"></span></span>
+          <span style="width:44px;height:26px;border-radius:999px;background:oklch(33% 0.013 62);border:1px solid oklch(40% 0.015 62);box-sizing:border-box;position:relative;"><span style="position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:oklch(64% 0.012 66);"></span></span>
+          <span style="font-size:12px;color:oklch(64% 0.012 66);">выкл ≠ фон: контур + светлая ручка</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:14px;margin-top:14px;">
+          <span style="font-size:12.5px;color:oklch(64% 0.012 66);width:90px;">Поля</span>
+          <span style="flex:1;min-height:44px;display:flex;align-items:center;background:oklch(19.5% 0.009 60);border:1px solid oklch(37% 0.014 62);border-radius:8px;padding:0 12px;color:oklch(64% 0.012 66);font-size:14px;">плейсхолдер</span>
+          <span style="flex:1;min-height:44px;display:flex;align-items:center;background:oklch(19.5% 0.009 60);border:1px solid oklch(72% 0.15 25);box-shadow:0 0 0 3px oklch(72% 0.15 25 / 0.22);border-radius:8px;padding:0 12px;color:oklch(93% 0.008 75);font-size:14px;">ошибка</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:14px;margin-top:14px;">
+          <span style="font-size:12.5px;color:oklch(64% 0.012 66);width:90px;">Прогресс</span>
+          <span style="flex:1;height:8px;border-radius:8px;background:oklch(23% 0.01 60);overflow:hidden;"><span style="display:block;height:100%;width:62%;border-radius:8px;background:oklch(72% 0.14 38);"></span></span>
+        </div>
+        <div style="display:flex;align-items:center;gap:14px;margin-top:14px;">
+          <span style="font-size:12.5px;color:oklch(64% 0.012 66);width:90px;">Скелетон</span>
+          <span style="flex:1;height:14px;border-radius:7px;background:linear-gradient(90deg,oklch(23% 0.01 60),oklch(27% 0.011 60),oklch(23% 0.01 60));"></span>
+        </div>
+        <div style="display:flex;align-items:center;gap:14px;margin-top:14px;">
+          <span style="font-size:12.5px;color:oklch(64% 0.012 66);width:90px;">Тост</span>
+          <span style="display:inline-flex;align-items:center;gap:8px;background:oklch(93% 0.008 75);color:oklch(20% 0.01 55);padding:10px 14px;border-radius:12px;font-size:13.5px;font-weight:600;"><span style="width:8px;height:8px;border-radius:50%;background:oklch(46% 0.082 172);"></span>Расход добавлен</span>
+        </div>
+        <div style="margin-top:16px;border-top:1px solid oklch(29% 0.012 60);padding-top:14px;font-size:12.5px;color:oklch(73% 0.01 70);line-height:1.6;"><b>Механика темы:</b> по умолчанию — prefers-color-scheme; ручной выбор «Светлая · Тёмная · Как в системе» живёт в <b>профиле</b> (см. лист «Профиль»), не в настройках поездки — тема принадлежит человеку и устройству, а не группе. Выбор хранится локально на устройстве; theme-color обновляется вместе с темой.</div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+</body>
+</html>
