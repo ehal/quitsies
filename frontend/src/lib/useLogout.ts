@@ -69,12 +69,21 @@ export interface UseLogout {
   isPending: boolean;
 }
 
-export function useLogout(): UseLogout {
+/**
+ * @param signOut which server-side sign-out to fire. Defaults to `logout` — THIS device only.
+ *
+ * Parameterised rather than copied so «выйти на всех устройствах» inherits the teardown below
+ * verbatim. That teardown is the part that is easy to get wrong and expensive to get wrong twice:
+ * the localStorage sweep, the remove-everything-but-reset-`['me']` split, and the redirect. The
+ * only difference between the two sign-outs lives on the SERVER (one cookie pair vs every refresh
+ * token this account holds); the browser has exactly the same forgetting to do either way.
+ */
+export function useLogout(signOut: () => Promise<unknown> = logout): UseLogout {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
   const mutation = useMutation({
-    mutationFn: logout,
+    mutationFn: signOut,
     // Same handling either way: a failed logout still means the user asked to leave this device.
     // The refresh cookie may survive a network failure, but keeping them staring at a live
     // session they tried to end is worse than a best-effort local sign-out.

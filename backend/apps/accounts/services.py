@@ -233,3 +233,35 @@ def photo_url_for(user):
         return None
     stem = photo.name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     return f"{reverse('user-photo', args=[user.pk])}?v={stem[-12:]}"
+
+
+def revoke_all_sessions(user) -> int:
+    """Blacklist every outstanding refresh token for ``user``. Returns how many were newly killed.
+
+    THE UNIT IS THE REFRESH TOKEN, not "the session", because that is the only thing the server
+    actually holds. ``OutstandingToken`` is written on every login and every rotation (SimpleJWT's
+    ``token_blacklist`` app, which this project already installs for real logout), so the set below
+    is every credential that could still MINT access for this account — across phones, laptops and
+    the Telegram in-app browser alike.
+
+    Already-blacklisted rows are counted out rather than re-inserted: ``ROTATE_REFRESH_TOKENS`` +
+    ``BLACKLIST_AFTER_ROTATION`` mean a busy account accumulates dozens of spent tokens, and a
+    return value of "47 sessions ended" for one phone and one laptop would be a number that
+    frightens without informing.
+
+    EXPIRED ROWS ARE SKIPPED for the same reason — they cannot mint anything, so blacklisting them
+    is bookkeeping, not security, and it would inflate the count with tokens that died on their own.
+
+    NOT AUDITED, consistent with the rest of this module: ``AuditLogEntry`` is TRIP-scoped (its
+    ``trip`` FK is non-null) and this is an account-level act with no trip in sight.
+    """
+    from django.utils import timezone
+    from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+    revoked = 0
+    live = OutstandingToken.objects.filter(user=user, expires_at__gt=timezone.now())
+    for token in live.iterator():
+        _, created = BlacklistedToken.objects.get_or_create(token=token)
+        if created:
+            revoked += 1
+    return revoked

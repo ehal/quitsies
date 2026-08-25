@@ -16,7 +16,7 @@ cookie is set even on a 401 (an expired-access cold start), which is exactly wha
 refresh-aware bootstrap needs so its subsequent ``POST /auth/token/refresh/`` carries a CSRF token.
 """
 
-from dj_rest_auth.jwt_auth import get_refresh_view
+from dj_rest_auth.jwt_auth import get_refresh_view, unset_jwt_cookies
 from dj_rest_auth.registration.views import RegisterView
 from dj_rest_auth.views import LoginView, UserDetailsView
 from django.contrib.auth import get_user_model
@@ -34,7 +34,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .serializers import UserDetailsSerializer, UserPhotoUploadSerializer
-from .services import clear_user_photo, set_user_photo
+from .services import clear_user_photo, revoke_all_sessions, set_user_photo
 
 User = get_user_model()
 
@@ -176,3 +176,52 @@ class UserPhotoView(APIView):
         # every navigation.
         resp["Cache-Control"] = "private, max-age=86400"
         return resp
+
+
+# =========================================================================== #
+# «Выйти на всех устройствах» — the recovery that changing a password is NOT.
+# =========================================================================== #
+class RevokeAllSessionsView(APIView):
+    """``POST /api/auth/sessions/revoke/`` — blacklist EVERY refresh token this account holds.
+
+    THE COMPANION TO THE PASSWORD CHANGE, AND DELIBERATELY A SEPARATE ACTION. Changing a password
+    evicts nobody: a SimpleJWT refresh token is not derived from the password hash and
+    ``LOGOUT_ON_PASSWORD_CHANGE`` is False, which is exactly what makes the profile's change-password
+    flow usable — the person fixing a forgotten password keeps the session they are fixing it from.
+    The cost of that choice is that «кажется, в моём аккаунте кто-то чужой» had no answer at all.
+    This is that answer, and keeping the two apart means neither has to compromise for the other.
+
+    IT LOGS THE CALLER OUT TOO, on purpose. «All devices» that quietly spared the one device asking
+    would be the one guarantee nobody can verify — and if the caller is the person who was
+    compromised, the attacker's session is indistinguishable from theirs. Signing everyone out and
+    back in with a fresh password is the only state that can be reasoned about.
+
+    WHAT IT CANNOT DO, so the copy must not promise it: an ACCESS token already minted stays valid
+    until it expires (``ACCESS_TOKEN_LIFETIME``, 15 minutes) because JWTs are verified by signature,
+    not by a lookup. Blacklisting kills the ability to MINT more, so the eviction completes within
+    that window rather than instantly.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    # The logout scope, not the login one: this is a sibling of logout (authenticated, acts only on
+    # the caller's own account), and DRF keys a scoped throttle on the USER for authenticated
+    # requests. Borrowing "login" would have read as anti-guessing protection on a route where
+    # guessing is not a thing, and the emergency lever should not share a budget with sign-in.
+    throttle_scope = "dj_rest_auth"
+
+    @extend_schema(
+        request=None,
+        responses={200: OpenApiTypes.OBJECT},
+        description=(
+            "Blacklist every outstanding refresh token for the authenticated account and clear "
+            "this response's auth cookies. Ends the caller's session as well."
+        ),
+    )
+    def post(self, request):
+        revoked = revoke_all_sessions(request.user)
+        response = Response({"revoked": revoked})
+        # Same helper dj-rest-auth's own logout uses, so the cookie names, paths and domain come
+        # from one place and cannot drift apart.
+        unset_jwt_cookies(response)
+        return response

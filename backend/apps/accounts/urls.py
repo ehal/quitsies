@@ -20,6 +20,7 @@ from django.urls import include, path, re_path
 
 from .views import (
     CsrfSeedingUserDetailsView,
+    RevokeAllSessionsView,
     ThrottledLoginView,
     ThrottledRegisterView,
     ThrottledTokenRefreshView,
@@ -48,6 +49,9 @@ urlpatterns = [
     # win URL resolution (both slash and no-slash) for login/registration/token-refresh. No `name=`
     # so the library's canonical url names stay unique; request resolution hits these first. The
     # includes still serve logout/, password/, token/verify/, and the registration verify-email paths.
+    # «Выйти на всех устройствах» — the eviction a password change deliberately is NOT (see the
+    # view). Declared before the library includes for the same optional-slash reason as the rest.
+    re_path(r"^sessions/revoke/?$", RevokeAllSessionsView.as_view(), name="revoke-all-sessions"),
     re_path(r"^login/?$", ThrottledLoginView.as_view()),
     re_path(r"^registration/?$", ThrottledRegisterView.as_view()),
     re_path(r"^token/refresh/?$", ThrottledTokenRefreshView.as_view()),
