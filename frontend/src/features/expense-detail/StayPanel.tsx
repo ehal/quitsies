@@ -39,6 +39,23 @@ export function StayPanel({
   const listing = listingHref(booking.listing_url);
   const deposit = booking.deposit;
   const holder = deposit?.holder != null ? persons.find((p) => p.id === deposit.holder) : undefined;
+  // WHO SAID IT CAME BACK — the twin of BookingPanel's `recordedBySuffix`, and gated the same way.
+  // «Вернули» is open to any member and moves no balance, so the one thing the row cannot afford is
+  // to assert a return with nobody's name on it.
+  //
+  // SAME TWO-ID-SPACE TRAP: `deposit.holder` is a PERSON id, `returned_by.user` an ACCOUNT id. The
+  // bridge is `Person.user`, nullable — a managed participant holds no login, so they can never BE
+  // the account that filed the claim, and the name therefore shows: someone with a login did it for
+  // them. Silent when the holder claimed their own deposit («Толя · вернули 25 авг» needs no
+  // «отметил Толя» under it), when the row predates the column, or when the server could put no
+  // name to the actor — an id («отметил #42») tells the group nothing they can act on.
+  const returnedBy = (() => {
+    const actor = deposit?.returned_by;
+    const name = actor?.name?.trim();
+    if (!actor || !name) return null;
+    if (holder && holder.user !== null && holder.user === actor.user) return null;
+    return name;
+  })();
 
   // Nothing to show for a booking with no place attached (an excursion, or a stay whose optional
   // fields were all left blank) — an empty card with three dividers is worse than no card.
@@ -90,6 +107,7 @@ export function StayPanel({
             <span className="stay-note">
               {/* An INSTANT, not a calendar day — see localDayOf. */}
               вернули {formatDayCompact(localDayOf(deposit.returned_at))}
+              {returnedBy ? ` · отметил ${returnedBy}` : ""}
             </span>
           ) : (
             <>

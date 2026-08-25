@@ -58,6 +58,26 @@ export const Person = z.object({
   photo_url: z.string().nullable().default(null),
 });
 
+// WHO did a thing — serializers.ActorRefSerializer, verbatim: `{user, name}`.
+//
+// An actor is an ACCOUNT (`user`), but every screen names people off the roster, and those are not
+// the same set: a member can hold a login and no roster row, and a managed participant has no login
+// at all. So the server sends both, and `name` is the roster's `display_name` when the account is
+// on the roster, the account's own name otherwise, and NULL when neither exists. It is NEVER the
+// e-mail — that is not exposed to other members anywhere in this API, so no surface may invent it.
+//
+// `user` is an ACCOUNT id and does NOT share a number space with a `person` id. Comparing it to a
+// `payments[].payer` would be nonsense; compare it to `Person.user` (which is itself nullable).
+//
+// IT SITS HERE, DIRECTLY UNDER `Person`, BECAUSE TWO SCHEMAS NEED IT AND ONE OF THEM IS BELOW.
+// `BookingRead.deposit.returned_by` (next block) and `ExpenseDetail.payments[].recorded_by` (far
+// below) both reference it; a `const` used above its own declaration is a load-time TDZ crash, not
+// a type error, so moving this back down would break the module the moment it is imported.
+export const ActorRef = z.object({
+  user: z.number(),
+  name: z.string().nullable(),
+});
+
 // Ф6 — the booking overlay. EVERY derived reading here is server-computed: `remaining` is a
 // money subtraction, `projected_per_head` and `per_night` are per-head nominals from the engine,
 // `nights` and `days_left` are calendar arithmetic the server owns so the card and the balances
@@ -90,6 +110,17 @@ export const BookingRead = z.object({
       amount: z.string(), // MONEY = string
       holder: z.number().nullable(),
       returned_at: z.string().nullable(),
+      // WHO CLAIMED IT BACK (services.py `_serialize_booking`, review-3 finding 16). «Вернули» is
+      // one tap, open to ANY member, and it settles a sum that is not in anyone's share — so until
+      // this reached the screen the €200 nobody watched come back was also the only fact on the
+      // card with no name against it. The server has written the column since «Вернули» existed;
+      // it was the zod schema that silently dropped it, exactly as it dropped
+      // `payments[].recorded_by` before 3294ff1.
+      //
+      // `.nullable().default(null)`, like every other actor field: null both BEFORE the claim and
+      // for a deposit returned before the column existed, and a server that omits the key entirely
+      // (deploy skew) must not take the whole expense card down with a parse error.
+      returned_by: ActorRef.nullable().default(null),
     })
     .nullable(),
 });
@@ -319,21 +350,6 @@ const BreakdownWithComponents = Breakdown.extend({
   // `reconcileEquation`, which builds that equation from the server's COMPONENTS and not from
   // whatever rows the card happened to draw.
   personal_component: z.string().nullable().optional(), // MONEY = string
-});
-
-// WHO did a thing — serializers.ActorRefSerializer, verbatim: `{user, name}`.
-//
-// An actor is an ACCOUNT (`user`), but every screen names people off the roster, and those are not
-// the same set: a member can hold a login and no roster row, and a managed participant has no login
-// at all. So the server sends both, and `name` is the roster's `display_name` when the account is
-// on the roster, the account's own name otherwise, and NULL when neither exists. It is NEVER the
-// e-mail — that is not exposed to other members anywhere in this API, so no surface may invent it.
-//
-// `user` is an ACCOUNT id and does NOT share a number space with a `person` id. Comparing it to a
-// `payments[].payer` would be nonsense; compare it to `Person.user` (which is itself nullable).
-export const ActorRef = z.object({
-  user: z.number(),
-  name: z.string().nullable(),
 });
 
 // GET /api/expenses/:id/ (and create/edit/replay) — the ENRICHED _serialize_expense_result shape

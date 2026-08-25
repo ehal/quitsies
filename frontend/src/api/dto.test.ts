@@ -452,12 +452,17 @@ describe("dto — the booking block survives the parse boundary under the SERVER
     expect(b.per_night).toBe("120.00");
     expect(b.address).toBe("Chania, Theotokopoulou 43");
     expect(b.listing_url).toBe("booking.com/villa-chania-old-town");
-    // The refundable deposit is NOT in the split — it survives as its own three-key object, and
-    // `returned_at` is the whole of what «вернули» changes.
+    // The refundable deposit is NOT in the split — it survives as its own object, and «вернули»
+    // writes BOTH halves of the claim: `returned_at` (when) and `returned_by` (who). Null here
+    // because this villa's deposit is still with the landlord. The `returned_by` key must be
+    // PRESENT even so: it is `.nullable().default(null)`, and the default is what keeps a response
+    // from an older server — which omits the key entirely — from failing the parse and taking the
+    // whole expense card down with it.
     expect(b.deposit).toEqual({
       amount: "200.00",
       holder: greek.PERSON_IDS.tolya,
       returned_at: null,
+      returned_by: null,
     });
   });
 

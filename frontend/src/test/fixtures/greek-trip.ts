@@ -518,7 +518,14 @@ export const villaStayDetail: ExpenseDetailT = {
     per_night: "120.00",
     address: "Chania, Theotokopoulou 43",
     listing_url: "booking.com/villa-chania-old-town",
-    deposit: { amount: "200.00", holder: PERSON_IDS.tolya, returned_at: null },
+    // `returned_by` is null because the deposit has NOT come back yet — it is the actor who claims
+    // the return, so it only ever arrives together with `returned_at`.
+    deposit: {
+      amount: "200.00",
+      holder: PERSON_IDS.tolya,
+      returned_at: null,
+      returned_by: null,
+    },
   },
   balances,
 };

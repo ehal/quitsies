@@ -196,7 +196,15 @@ describe("StayPanel — the place, and the deposit that is not a share", () => {
       ...greek.villaStayDetail,
       booking: {
         ...greek.villaStayDetail.booking!,
-        deposit: { amount: "200.00", holder: greek.PERSON_IDS.tolya, returned_at: "2026-08-26T10:00:00Z" },
+        // `returned_by: null` on purpose — a deposit returned BEFORE the actor column existed. The
+        // row must still read «вернули 26 авг» with no dangling «· отметил», which is what keeps
+        // this assertion about the date-instead-of-button swap and nothing else.
+        deposit: {
+          amount: "200.00",
+          holder: greek.PERSON_IDS.tolya,
+          returned_at: "2026-08-26T10:00:00Z",
+          returned_by: null,
+        },
       },
     });
     const panel = await screen.findByLabelText("Жильё");
