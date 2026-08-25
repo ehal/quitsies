@@ -35,7 +35,6 @@ import * as greek from "../../test/fixtures/greek-trip";
 import { ActiveTripProvider } from "../../app/ActiveTripProvider";
 import { SessionProvider } from "../../app/SessionProvider";
 import { AddExpensePage, EditExpensePage } from "./AddExpensePage";
-import { formatLocalDay } from "./expenseFormReducer";
 
 function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -68,9 +67,20 @@ beforeEach(() => {
   vi.stubGlobal("scrollTo", vi.fn());
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+/**
+ * A fixed clock for the headline, built from LOCAL components and never from a `Z` literal:
+ * `mealForTime` and `formatLocalDay` both read a LOCAL clock, so "2026-08-21T20:15:00Z" would name a
+ * different meal — and, west of Greenwich, a different calendar day — in every timezone the suite
+ * runs in (lastLikeYesterday.test.ts states the same rule in capitals). Friday 21.08.2026 20:15 is
+ * inside the «Ужин» window.
+ */
+const FRIDAY_DINNER = new Date(2026, 7, 21, 20, 15, 0);
+const FRIDAY_DINNER_DAY = "2026-08-21";
 
 /** The amount card's big field — first on the screen and focused on open (Ш1). */
 const amountField = () => screen.getByLabelText("Сумма по чеку") as HTMLInputElement;
@@ -157,6 +167,11 @@ describe("AddExpensePage — the trip's own category list (UX-10)", () => {
 
 describe("AddExpensePage — the headline: a typical dinner is 5 in-form taps and 2 numbers", () => {
   it("records the bill with five pointer interactions, no typed text, and an exact POST body", async () => {
+    // Pin the clock BEFORE the mount: `initialFormState` reads `new Date()` ONCE, at mount, for
+    // both «сегодня» and the meal window. Only `Date` is faked, so `setTimeout` stays real and
+    // RTL/user-event behave normally — the same `toFake` the «Как вчера» suite below uses.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(FRIDAY_DINNER);
     const user = userEvent.setup();
     let captured: Record<string, unknown> | null = null;
     let idemHeader: string | null = null;
@@ -201,8 +216,21 @@ describe("AddExpensePage — the headline: a typical dinner is 5 in-form taps an
     expect(alcohol.value).toBe("54.00");
 
     // The title was never touched — it wrote itself (pattern 12), and it is what gets submitted.
+    // The optional «о» is LOAD-BEARING and must not be tidied away: `autoTitle.ts` stores the
+    // preposition together with the weekday because Russian needs «во» before «вторник» (the «вт»
+    // cluster) and «в» on the other six days. This assertion reads the REAL system clock, so a
+    // regex that only accepts «в » is green six days a week and red every Tuesday — which is
+    // exactly how it reached master.
     const autoTitle = titleField().value;
-    expect(autoTitle).toMatch(/^(Завтрак|Обед|Ужин|Поздний ужин) в .+, \d{2}\.\d{2}$/);
+    // AN EXACT STRING, AND THE PINNED CLOCK ABOVE IS WHAT BUYS IT. This used to be a shape regex
+    // reading the REAL system clock — `/^(Завтрак|Обед|Ужин|Поздний ужин) в .+, \d{2}\.\d{2}$/` —
+    // and it was green six days a week and RED EVERY TUESDAY: `autoTitle.ts` keeps the preposition
+    // with the weekday because Russian needs «во» before «вторник» (the «вт» cluster), and « в »
+    // cannot match «во вторник». It reached master that way and survived five review rounds,
+    // because the day it fails is a property of the calendar, not of the diff. The grammar itself
+    // is pinned one level down in autoTitle.test.ts (all seven weekdays); what THIS assertion owes
+    // the suite is that the field filled itself and that the same string reaches the POST body.
+    expect(autoTitle).toBe("Ужин в пятницу, 21.08");
 
     // TAP 5 — «Записать €186.40».
     await tap(screen.getByRole("button", { name: "Записать €186.40" }));
@@ -221,7 +249,10 @@ describe("AddExpensePage — the headline: a typical dinner is 5 in-form taps an
       trip: greek.TRIP_ID,
       category: greek.CATEGORY_IDS.food,
       title: autoTitle,
-      date: formatLocalDay(new Date()),
+      // The pinned day, NOT a fresh `formatLocalDay(new Date())`: the component captured `today`
+      // once at mount and this assertion runs seconds later, so recomputing it here made the test
+      // fail whenever a run happened to straddle local midnight.
+      date: FRIDAY_DINNER_DAY,
       total: "186.40",
       participations: [
         { person: greek.PERSON_IDS.zhenya, ate: true, drank: true },
