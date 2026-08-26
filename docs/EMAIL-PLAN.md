@@ -276,6 +276,23 @@ gets cookies, and `POST /api/auth/registration/verify-email/ {"key": ...}` flips
 
 It needs the same sender, it is already half-wired, and it is the live defect from §0.1.
 
+**And it is needed sooner than "when the app goes public", for a reason nothing in the code says
+out loud.** The product does have a password recovery today, and it is deliberate: the profile's
+«Сменить пароль» asks for no old password, because *being signed in is the proof*
+(`OLD_PASSWORD_FIELD_ENABLED` is left at its False default, so dj-rest-auth pops the field —
+pinned by `test_password_change_needs_no_old_password`). The person locked out of a second browser
+fixes it from the one that still holds the cookie. `ProfilePage.tsx` says so in its header, and
+`test_password_change_keeps_other_devices_signed_in` proves the half that makes it «я забыл свой»
+rather than «у меня кто-то чужой».
+
+**That path has a shelf life of `REFRESH_TOKEN_LIFETIME` — 7 days** (`SIMPLE_JWT`,
+`config/settings/base.py`). It is renewed on every visit, so it holds for as long as the group is
+actively using the app, and expires everywhere at once about a week after they stop. Which is
+precisely when someone comes back to settle up: they arrive not as "locked out of the second
+browser" but as "locked out of all of them", and for that state there is nothing at all except the
+author and the Django admin. Between the end of a trip and the settling-up is exactly the window
+this step covers.
+
 - Custom `PASSWORD_RESET_SERIALIZER` overriding `get_email_options()`
   (`dj_rest_auth/serializers.py:235`) to pass a `url_generator` that returns
   `f"{FRONTEND_URL}/reset-password/{uid}/{token}"`. This replaces the broken
