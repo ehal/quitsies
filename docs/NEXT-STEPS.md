@@ -116,6 +116,13 @@ equals «Кто участвует?» (the common case) and reveal it on demand.
 
 ## 3. Open registration has no email verification — close it before the app is public
 
+> **Superseded by `docs/EMAIL-PLAN.md` (2026-08-26).** The shape below (Option A / Option B, and
+> "do not do either before the trip") still holds; the plan adds the three traps that make Option B
+> a week rather than a settings flip — the flip alone signs every existing account out — and
+> corrects one detail: `POST /api/auth/password/reset/` does not 500 because of the missing SMTP
+> sender. It 500s earlier, on `NoReverseMatch` for `password_reset_confirm`, so adding an
+> `EMAIL_BACKEND` does not fix it. Measured, not inferred.
+
 **State today, verified in the code:** `ACCOUNT_EMAIL_VERIFICATION = "none"`
 (`backend/config/settings/base.py`). Anyone who reaches `/register` gets an account immediately,
 with an address nobody proved they own. The only brake is the DRF throttle
