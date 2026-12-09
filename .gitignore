@@ -61,3 +61,4 @@ node_modules/
 .claude/
 .import_linter_cache/
 проверка планера.txt
+.planning/ui-reviews/
