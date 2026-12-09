@@ -53,3 +53,11 @@ frontend/coverage/
 frontend/*.local
 npm-debug.log*
 pnpm-debug.log*
+
+# Root-level node deps (only frontend/node_modules was covered above)
+node_modules/
+
+# Local tooling, caches and scratch notes — never publish
+.claude/
+.import_linter_cache/
+проверка планера.txt
